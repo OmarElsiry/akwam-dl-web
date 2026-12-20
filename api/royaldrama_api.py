@@ -6,7 +6,7 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 from bs4 import BeautifulSoup
 from curl_cffi import requests as _req
 
-from .provider_links import download_links, web_link
+from .provider_links import log_provider_failure, download_links, web_link
 
 BASE = "https://w13.royal-drama.com"
 HOMEPAGE = BASE + "/home16"
@@ -34,9 +34,11 @@ def _fetch(url: str, timeout: int = 10, *, data: dict | None = None) -> str | No
             headers["X-Requested-With"] = "XMLHttpRequest"
             response = _req.post(url, data=data, headers=headers, timeout=timeout)
         response.raise_for_status()
-    except _req.RequestsError:
+    except _req.RequestsError as exc:
+        log_provider_failure('Royal Drama', error=exc)
         return None
     if response.headers.get("cf-mitigated") == "challenge" or "Just a moment..." in response.text:
+        log_provider_failure('Royal Drama', response)
         return None
     return response.text
 

@@ -9,9 +9,13 @@ def run():
     root = Path(__file__).parent
     errors = []
     pending = []
+    loading_player = []
 
     def respond(route):
         url = urlsplit(route.request.url)
+        if url.hostname == 'slow-player.example':
+            loading_player.append(route)
+            return
         if url.hostname != 'app.test' or url.path.startswith('/static/'):
             return route.abort()
         if not url.path.startswith('/api/'):
@@ -24,6 +28,23 @@ def run():
             return route.fulfill(json={'items': []})
         if params.get('q') == ['partial'] and 'wecima' in url.path:
             return route.fulfill(status=503, json={'detail': 'offline'})
+        if params.get('q') == ['Interstellar'] and 'wecima' in url.path:
+            return route.fulfill(status=502, json={'detail': 'unavailable'})
+        if params.get('q') == ['groups']:
+            if 'sahid4u' in url.path:
+                return route.fulfill(json={'results': [
+                    {'name': 'فيلم Sample 2024 مترجم', 'type': 'movie', 'url': 'https://example.org/film'},
+                    *[{'name': f'Show الموسم الاول الحلقة {n}', 'type': 'episode',
+                       'url': f'https://example.org/ep/{n}'} for n in (10, 2, 1)]
+                ]})
+            if 'faselhd' in url.path:
+                return route.fulfill(json={'results': [
+                    {'name': 'Sample', 'year': '2024', 'type': 'movie', 'post_id': 7,
+                     'url': 'https://faselhd.online/movie/sample'}
+                ]})
+            return route.fulfill(json={'results': []})
+        if url.path == '/api/faselhd/post/7':
+            return route.fulfill(json={'servers': [{'name': 'Host', 'url': 'https://slow-player.example/embed'}]})
         if not url.path.endswith('/search'):
             return route.fulfill(status=502, json={})
         source = url.path.split('/')[-2]
@@ -41,6 +62,16 @@ def run():
         for width in [320, 390, 640, 768, 1120, 1440]:
             page.set_viewport_size({'width': width, 'height': 800})
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+        page.wait_for_function("document.querySelector('.backdrop img').naturalWidth > 0")
+        page.get_by_role('button', name='Next featured movie').click()
+        expect(page.locator('.film-logo')).to_have_attribute('alt', 'The Batman')
+        page.get_by_role('button', name='Previous featured movie').click()
+        expect(page.locator('.film-logo')).to_have_attribute('alt', 'Dune: Part Two')
+        page.locator('#navigation [data-view=series]').click()
+        expect(page.locator('.pick')).to_have_count(12)
+        page.locator('#navigation [data-view=movies]').click()
+        expect(page.locator('.pick')).to_have_count(22)
+        page.locator('#navigation [data-view=home]').click()
         field = page.locator('#searchInput')
         cards = page.locator('.result-item')
         field.fill('فيلم & movie')
@@ -84,6 +115,36 @@ def run():
         expect(page.locator('#modalList')).to_contain_text('Could not load')
         page.keyboard.press('Escape')
         expect(page.locator('#overlay')).to_be_hidden()
+        field.fill('Interstellar')
+        field.press('Enter')
+        expect(cards).to_contain_text('Listing only')
+        cards.click()
+        expect(page.get_by_role('link', name='Open Wecima')).to_have_attribute(
+            'href', 'https://wecima.tips/watch/interstellar-2014-movie')
+        expect(page.get_by_role('button', name='Watch on Akwam')).to_be_visible()
+        page.keyboard.press('Escape')
+        field.fill('groups')
+        page.locator('#sourceToggle').click()
+        page.locator('#providerAll').click()
+        expect(cards).to_have_count(2)
+        expect(cards.filter(has_text='Sample')).to_contain_text('2 sources')
+        cards.filter(has_text='3 episodes').click()
+        expect(page.locator('.choice .list-item')).to_have_text(['Episode 1', 'Episode 2', 'Episode 10'])
+        page.keyboard.press('Escape')
+        cards.filter(has_text='Sample').click()
+        with page.expect_request('https://slow-player.example/embed'):
+            page.locator('.choice .list-item').filter(has_text='FaselHD').click()
+        # Playback can begin before a third-party frame fires its load event.
+        frame = page.locator('.embed-frame-stage iframe')
+        expect(frame).to_be_visible()
+        assert frame.evaluate('''frame => {
+            const rect = frame.getBoundingClientRect();
+            return document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2) === frame;
+        }''')
+        loading_player.pop().fulfill(content_type='text/html', body='<button>Play</button>')
+        page.frame_locator('.embed-frame-stage iframe').get_by_role('button').click()
+        page.locator('#modalBackBtn').click()
+        expect(page.locator('.choice')).to_have_count(2)
         assert not errors, errors
         browser.close()
 

@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
-from .provider_links import card_poster, web_link
+from .provider_links import log_provider_failure, card_poster, web_link
 
 VIDEO_HOSTS = [
     'uqload', 'dood', 'streamtape', 'upstream', 'vidoza', 'voe.sx',
@@ -122,6 +122,7 @@ class EgyDeadAPI:
         page_url, html = self._response_page(response)
         if self._provider_host(urlsplit(page_url).hostname):
             return page_url, html
+        log_provider_failure('EgyDead', response)
         if response.status_code in (502, 504) and self._provider_host(urlsplit(response.url).hostname):
             if response.headers.get("cf-mitigated") != "challenge":
                 return self._fetch_with_firecrawl(response.url)

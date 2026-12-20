@@ -1,9 +1,22 @@
 """Common handling for provider-published player and download links."""
 import html
+import logging
 import re
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
+
+
+def log_provider_failure(source, response=None, error=None):
+    """Report upstream status without logging searches, signed URLs or cookies."""
+    if response is None:
+        response = getattr(error, 'response', None)
+    status = getattr(response, 'status_code', None)
+    headers = getattr(response, 'headers', {}) or {}
+    logging.getLogger(__name__).warning(
+        'Upstream %s unavailable status=%s challenge=%s error=%s', source, status,
+        headers.get('cf-mitigated') == 'challenge', type(error).__name__ if error else None,
+    )
 
 
 def web_link(raw, page_url):

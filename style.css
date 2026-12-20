@@ -410,7 +410,8 @@ select, .library-filter, .episode-filter-input, .bulk-resolve-num, .links-box {
 }
 .modal-cinema .embed-frame-stage { max-height: 74vh; }
 .embed-frame-stage iframe, .player-direct-video { position: absolute; inset: 0; height: 100%; width: 100%; border: none; background: var(--video-bg); object-fit: contain; }
-.embed-frame-stage iframe:not([data-state=ready]) { visibility: hidden; }
+/* Some hosts begin playback long before their page finishes loading. */
+.embed-frame-stage iframe[src="about:blank"] { visibility: hidden; }
 .player-standby { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; padding: 16px; text-align: center; gap: 6px; }
 .player-standby-ring { color: var(--accent); }
 .player-standby-sub { font-size: 14px; color: var(--muted); }

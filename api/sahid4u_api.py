@@ -10,7 +10,7 @@ we use multiple strategies:
 import re, json, os
 from urllib.parse import quote_plus, urlsplit, urlunsplit
 from bs4 import BeautifulSoup
-from .provider_links import card_poster, download_links, web_link
+from .provider_links import log_provider_failure, card_poster, download_links, web_link
 from html import unescape
 
 FALLBACK_DOMAIN = "https://shahied4u.info"
@@ -151,8 +151,9 @@ def search(query):
         response = client.get(url, headers=HEADERS, timeout=9)
         if response.status_code == 200 and not _is_challenge_page(response.text):
             return _search_cards(response.text, getattr(response, 'url', None) or url, query)
-    except (ImportError, OSError):
-        pass
+        log_provider_failure('Sahid4u', response)
+    except (ImportError, OSError) as exc:
+        log_provider_failure('Sahid4u', error=exc)
     # An optional, configured HTML source can also supply server-rendered cards.
     if os.environ.get('FIRECRAWL_API_KEY'):
         from firecrawl import Firecrawl

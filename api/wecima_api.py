@@ -6,7 +6,7 @@ from urllib.parse import quote_plus, urlsplit
 import requests as _req
 from bs4 import BeautifulSoup
 
-from .provider_links import download_links, web_link
+from .provider_links import log_provider_failure, download_links, web_link
 
 BASE = "https://wecima.tips"
 LEGACY_HOSTS = {"wecima.cx", "wecima.click"}
@@ -58,7 +58,8 @@ def _fetch(url: str, **kw) -> str | None:
     kw.setdefault("timeout", 12)
     try:
         return _response_text(_req.get(url, **kw))
-    except _req.RequestException:
+    except _req.RequestException as exc:
+        log_provider_failure('Wecima', error=exc)
         return None
 
 
@@ -75,7 +76,8 @@ def _post_form(url: str, form: dict) -> str | None:
     try:
         r = _req.post(url, data=form, headers=h, timeout=12, allow_redirects=False)
         return _response_text(r)
-    except _req.RequestException:
+    except _req.RequestException as exc:
+        log_provider_failure('Wecima', error=exc)
         return None
 
 

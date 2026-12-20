@@ -259,7 +259,6 @@ function renderDownloads(data, pageUrl) {
 function renderPlayerFrame(id, url, title, referer, serverName = 'Selected server') {
     const direct = isMediaFile(url);
     const src = direct ? 'about:blank' : url;
-    const frameState = direct ? 'standby' : 'loading';
     const subText = direct
         ? 'Preparing video…'
         : 'Connecting to player…';
@@ -273,7 +272,6 @@ function renderPlayerFrame(id, url, title, referer, serverName = 'Selected serve
                 <div class="player-standby-sub">${escapeHtml(subText)}</div>
             </div>
             <iframe id="${escapeHtml(id)}" src="${escapeHtml(src)}" title="${escapeHtml(title)}"
-                data-state="${frameState}"
                 sandbox="allow-scripts allow-same-origin allow-presentation"
                 allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="origin"></iframe>
         </div>
@@ -286,17 +284,6 @@ function renderPlayerFrame(id, url, title, referer, serverName = 'Selected serve
             <span class="player-resolve-status" role="status"></span>
         </div>
     </div>`;
-}
-
-function wirePlayerFrameState(frame) {
-    if (!frame) return;
-    frame.addEventListener('load', () => {
-        if (frame.getAttribute('src') === 'about:blank') {
-            frame.dataset.state = 'standby';
-            return;
-        }
-        frame.dataset.state = 'ready';
-    });
 }
 
 function renderWatchPanel(source, item, data, navigation = '') {
@@ -334,8 +321,6 @@ function renderWatchPanel(source, item, data, navigation = '') {
     if (open) alternatives.append(dom.modalList.querySelector('.btn-open-page'));
     alternatives.append(others);
     dom.modalList.querySelector('.watch-container').append(alternatives);
-    const frame = document.getElementById(frameId);
-    wirePlayerFrameState(frame);
     const play = wrap.querySelector('.player-resolve-btn');
     const download = wrap.querySelector('.player-download-btn');
     wrap._servers = Array.from(dom.modalList.querySelectorAll('.server-row .server-btn'));
@@ -404,7 +389,6 @@ function switchPlayerServer(btn, frameId) {
         }
         frame.style.display = '';
         const direct = isMediaFile(src);
-        frame.dataset.state = direct ? 'standby' : 'loading';
         frame.src = direct ? 'about:blank' : src;
         const wrap = frame.closest('.embed-frame-wrap');
         const standbyTitle = wrap?.querySelector('.player-standby-title');
