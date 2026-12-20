@@ -28,16 +28,18 @@ def page(url, origins):
             response = httpx.get(url, follow_redirects=False, timeout=httpx.Timeout(6, connect=3))
         except httpx.HTTPError as exc:
             log_provider_failure(urlsplit(url).hostname, error=exc)
-            break
+            raise CatalogueUnavailable("Catalogue connection failed") from exc
         if response.has_redirect_location:
             url = web_link(response.headers["Location"], url)
             continue
         if response.status_code != 200 or response.headers.get("cf-mitigated") == "challenge":
             log_provider_failure(urlsplit(url).hostname, response)
-            break
+            if response.headers.get("cf-mitigated") == "challenge":
+                raise CatalogueUnavailable("The catalogue requires browser verification")
+            raise CatalogueUnavailable(f"Catalogue returned HTTP {response.status_code}")
         soup = BeautifulSoup(response.content.decode("utf-8", errors="replace"), "html.parser")
         if soup.title and soup.title.get_text(strip=True).lower().startswith(("just a moment", "attention required")):
-            break
+            raise CatalogueUnavailable("The catalogue requires browser verification")
         return soup
     raise CatalogueUnavailable("The catalogue did not return the requested page")
 

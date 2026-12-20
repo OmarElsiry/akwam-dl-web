@@ -5,8 +5,8 @@ from urllib.parse import quote, urlsplit
 
 from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
 
-BASE = "https://www.egydead.ca"
-ORIGINS = {BASE}
+BASE = "https://egydead.ca"
+ORIGINS = {BASE, "https://www.egydead.ca"}
 TITLE_PATH = re.compile(
     r"/titles/(?P<title>\d+)/[\w%-]+(?:/season/(?P<season>\d+)(?:/episode/(?P<episode>\d+))?)?/?"
 )

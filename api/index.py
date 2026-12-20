@@ -384,7 +384,9 @@ async def egydead_seasons(req: LinkRequest):
         handler = egydead_ca.seasons if egydead_ca.owns(req.url) else egydead.get_seasons
         seasons = await loop.run_in_executor(None, handler, req.url)
         return {"seasons": seasons}
-    except (EgyDeadUnavailable, public_catalogue.CatalogueUnavailable) as e:
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except EgyDeadUnavailable as e:
         raise HTTPException(status_code=502, detail="EgyDead seasons unavailable") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -397,7 +399,9 @@ async def egydead_episodes(req: LinkRequest):
         handler = egydead_ca.episodes if egydead_ca.owns(req.url) else egydead.get_episodes
         episodes = await loop.run_in_executor(None, handler, req.url)
         return {"episodes": episodes}
-    except (EgyDeadUnavailable, public_catalogue.CatalogueUnavailable) as e:
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except EgyDeadUnavailable as e:
         raise HTTPException(status_code=502, detail="EgyDead episodes unavailable") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -410,7 +414,9 @@ async def egydead_watch(req: LinkRequest):
         handler = egydead_ca.watch if egydead_ca.owns(req.url) else egydead.get_watch_url
         watch_data = await loop.run_in_executor(None, handler, req.url)
         return watch_data
-    except (EgyDeadUnavailable, public_catalogue.CatalogueUnavailable) as e:
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except EgyDeadUnavailable as e:
         raise HTTPException(status_code=502, detail="EgyDead video unavailable") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
