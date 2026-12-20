@@ -6,3 +6,5 @@ server_analysis.md
 test_*.py
 test_*_result.json
 test_*.log
+api/egydead_titles.partial
+api/egydead_titles.tmp

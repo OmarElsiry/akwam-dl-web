@@ -24,6 +24,20 @@ def run():
         if not url.path.startswith('/api/'):
             return route.fulfill(path=root / (url.path[1:] or 'index.html'))
         params = parse_qs(url.query)
+        if params.get('q') == ['Saved search']:
+            return route.fulfill(json={'results': [
+                {'name': 'Example', 'type': 'movie', 'catalogue_date': '2026-12-20',
+                 'url': 'https://egydead.ca/titles/12/example'}
+            ]})
+        if params.get('q') == ['Same season']:
+            base = 'https://myweecima.boats/watch.php?vid='
+            return route.fulfill(json={'results': [
+                {'name': 'مسلسل Example الموسم الثاني', 'type': 'series', 'url': base + 'season'},
+                *[{'name': f'مسلسل Example الموسم الثاني الحلقة {n}', 'type': 'episode',
+                   'url': base + str(n)} for n in (2, 1)]
+            ]})
+        if url.path == '/api/wecima/series' and 'vid=season' in route.request.post_data:
+            return route.fulfill(status=502, json={'detail': 'unavailable'})
         if params.get('q') == ['Season test']:
             source = url.path.split('/')[-2]
             if source == 'api' and params['type'][0] == 'movie':
@@ -169,6 +183,14 @@ def run():
         expect(page.locator('#modalList')).to_contain_text('Could not load')
         page.keyboard.press('Escape')
         expect(page.locator('#overlay')).to_be_hidden()
+        field.fill('Same season')
+        field.press('Enter')
+        expect(cards).to_have_count(1)
+        expect(cards).to_contain_text('Example')
+        cards.click()
+        expect(page.locator('.episode-item')).to_have_count(2)
+        expect(page.locator('.episode-item').first).to_contain_text('الحلقة 1')
+        page.keyboard.press('Escape')
         field.fill('Interstellar')
         field.press('Enter')
         expect(cards).to_contain_text('Listing only')
@@ -280,6 +302,16 @@ def run():
         expect(page.get_by_role('link', name='Open EgyDead')).to_be_visible()
         expect(page.get_by_role('button', name='Watch on Akwam')).to_be_visible()
         page.keyboard.press('Escape')
+        field.fill('Saved search')
+        page.locator('#sourceToggle').click()
+        page.locator('#providerEgydead').click()
+        expect(page.locator('#searchStatus')).to_contain_text('Saved catalogue from 20 Dec 2026')
+        expect(page.locator('#searchStatus a')).to_have_attribute('href', 'https://egydead.ca/search/Saved%20search')
+        cards.click()
+        expect(page.locator('.embed-frame-stage iframe')).to_be_visible()
+        page.keyboard.press('Escape')
+        page.locator('#sourceToggle').click()
+        page.locator('#providerAll').click()
         field.fill('Unavailable & more')
         page.locator('#sourceToggle').click()
         page.locator('#providerEgydead').click()

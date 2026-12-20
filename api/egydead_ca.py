@@ -74,11 +74,17 @@ def search(query):
     data = _loader(f"{BASE}/search/{quote(query, safe='')}", "search")
     if not isinstance(data.get("results"), list):
         raise CatalogueUnavailable("Invalid EgyDead results")
+    return cards(data["results"])
+
+
+def cards(records):
     results = {}
-    for title in data["results"]:
+    for title in records:
         if not isinstance(title, dict) or title.get("model_type") != "title":
             continue
         number = title.get("id")
+        if not title.get("year") and title.get("release_date"):
+            title = {**title, "year": title["release_date"][:4]}
         name = _name(title)
         if not name or not isinstance(number, int):
             continue
@@ -93,6 +99,10 @@ def search(query):
 
 def seasons(url):
     data = _title_page(url, "title")
+    return season_links(url, data)
+
+
+def season_links(url, data):
     numbers = {s["number"] for s in (data.get("seasons") or {}).get("data", [])
                if isinstance(s.get("number"), int)}
     return [{"name": f"Season {n}", "season_number": n, "url": f"{url.rstrip('/')}/season/{n}"}
@@ -101,7 +111,10 @@ def seasons(url):
 
 def episodes(url):
     data = _title_page(url, "season")
-    number = data["season"]["number"]
+    return episode_links(url, data, data["season"]["number"])
+
+
+def episode_links(url, data, number):
     items = {}
     for ep in (data.get("episodes") or {}).get("data", []):
         n = ep.get("episode_number")
@@ -135,6 +148,10 @@ def public_playlist(embed_url):
 def watch(url):
     kind = "episode" if "/episode/" in url else "title"
     data = _title_page(url, kind)
+    return playback(url, data, kind)
+
+
+def playback(url, data, kind):
     title = _name(data["title"])
     entry = data[kind]
     if kind == "episode":

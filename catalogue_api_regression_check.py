@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from api import egydead_ca as egy, index, mywecima as we, public_catalogue as catalog
+from api import egydead_ca as egy, egydead_index, index, mywecima as we, public_catalogue as catalog
 from api import shahid4u_catalogue as sh
 
 
@@ -149,3 +149,57 @@ def test_reject_unknown_redirects_and_non_title_paths(pages):
         with pytest.raises(catalog.CatalogueUnavailable):
             fn(url)
     assert not egy.is_playlist_host("https://s1.egybestvid.com.example/foo")
+
+
+def test_verification_uses_dated_titles_without_repeated_page_requests(pages, monkeypatch):
+    movie = {"name": "Example", "year": "2026", "poster": "https://img.example/p",
+             "type": "movie", "source": "egydead", "url": egy.BASE + "/titles/10/example", "video": "film"}
+    show = {**movie, "url": egy.BASE + "/titles/11/example", "type": "series",
+            "seasons": {"2": {"10": "last", "2": "second"}}}
+    del show["video"]
+    records = {"/titles/10/example": movie, "/titles/11/example": show}
+    monkeypatch.setattr(egydead_index, "read", lambda: ("2026-12-20", records))
+    monkeypatch.setattr(egydead_index, "_retry_after", 0)
+    pages[egy.BASE + "/search/Example"] = httpx.Response(403, headers={"cf-mitigated": "challenge"})
+    movies = asyncio.run(index.egydead_search("Example"))["results"]
+    assert len(movies) == 2
+    assert all(t["catalogue_date"] == "2026-12-20" and "video" not in t and "seasons" not in t for t in movies)
+    # Any further fetch would fail the fixture. Only permanent embed IDs may
+    # survive a catalogue outage, never a previous user's playlist or cookies.
+    pages.clear()
+    data = asyncio.run(index.egydead_watch(index.LinkRequest(url=movie["url"])))
+    assert data["servers"][0]["url"] == "https://egybestvid.com/embed-film.html"
+    season, = asyncio.run(index.egydead_seasons(index.LinkRequest(url=show["url"])))["seasons"]
+    episodes = asyncio.run(index.egydead_episodes(index.LinkRequest(url=season["url"])))["episodes"]
+    assert [ep["episode"] for ep in episodes] == [2, 10]
+    assert egydead_index.watch(episodes[0]["url"])["servers"][0]["url"].endswith("embed-second.html")
+    with pytest.raises(catalog.CatalogueUnavailable):
+        egydead_index.watch(season["url"] + "/episode/3")
+    with pytest.raises(catalog.CatalogueUnavailable):
+        egydead_index.watch("https://other.example/titles/10/example")
+    monkeypatch.setattr(egydead_index, "monotonic", lambda: egydead_index._retry_after + 1)
+    pages[egy.BASE + "/search/Example"] = bootstrap("search", results=[])
+    assert egydead_index.search("Example") == []
+
+
+def test_release_index_only_contains_publishable_metadata():
+    date, titles = egydead_index.read()
+    assert date and titles
+    ids = set()
+    for path, item in titles.items():
+        assert egy.owns(item["url"]) and egy.TITLE_PATH.fullmatch(path)
+        title_id = path.split("/")[2]
+        assert title_id not in ids
+        ids.add(title_id)
+        assert set(item) == {"name", "poster", "type", "source", "year", "url",
+                             "video" if item["type"] == "movie" else "seasons"}
+        assert item["source"] == "egydead" and item["name"]
+        if item["type"] == "movie":
+            assert egydead_index._saved_watch(item["url"])["servers"]
+        else:
+            assert item["seasons"]
+            for season in egydead_index._saved_seasons(item["url"]):
+                episodes = egydead_index._saved_episodes(season["url"])
+                assert episodes
+                for episode in episodes:
+                    assert egydead_index._saved_watch(episode["url"])["servers"]

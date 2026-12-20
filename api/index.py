@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
-from . import egydead_ca, mywecima, public_catalogue, shahid4u_catalogue
+from . import egydead_ca, egydead_index, mywecima, public_catalogue, shahid4u_catalogue
 from .egydead_api import EgyDeadAPI, EgyDeadUnavailable
 from .faselhd_api import FaselhdAPI
 from .wecima_api import (
@@ -368,7 +368,7 @@ async def egydead_search(q: str):
     try:
         loop = asyncio.get_event_loop()
         results = await asyncio.wait_for(loop.run_in_executor(
-            None, public_catalogue.search, q, egydead_ca.search, egydead.search
+            None, public_catalogue.search, q, egydead_index.search, egydead.search
         ), timeout=28)
         return {"results": results}
     except asyncio.TimeoutError as e:
@@ -381,7 +381,7 @@ async def egydead_seasons(req: LinkRequest):
     """Get seasons list for an EgyDead series page."""
     try:
         loop = asyncio.get_event_loop()
-        handler = egydead_ca.seasons if egydead_ca.owns(req.url) else egydead.get_seasons
+        handler = egydead_index.seasons if egydead_ca.owns(req.url) else egydead.get_seasons
         seasons = await loop.run_in_executor(None, handler, req.url)
         return {"seasons": seasons}
     except public_catalogue.CatalogueUnavailable as exc:
@@ -396,7 +396,7 @@ async def egydead_episodes(req: LinkRequest):
     """Get episode list for an EgyDead season page."""
     try:
         loop = asyncio.get_event_loop()
-        handler = egydead_ca.episodes if egydead_ca.owns(req.url) else egydead.get_episodes
+        handler = egydead_index.episodes if egydead_ca.owns(req.url) else egydead.get_episodes
         episodes = await loop.run_in_executor(None, handler, req.url)
         return {"episodes": episodes}
     except public_catalogue.CatalogueUnavailable as exc:
@@ -411,7 +411,7 @@ async def egydead_watch(req: LinkRequest):
     """Extract embed / direct stream URLs from a movie or episode page."""
     try:
         loop = asyncio.get_event_loop()
-        handler = egydead_ca.watch if egydead_ca.owns(req.url) else egydead.get_watch_url
+        handler = egydead_index.watch if egydead_ca.owns(req.url) else egydead.get_watch_url
         watch_data = await loop.run_in_executor(None, handler, req.url)
         return watch_data
     except public_catalogue.CatalogueUnavailable as exc:

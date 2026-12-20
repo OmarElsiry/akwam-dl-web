@@ -11,6 +11,10 @@ class CatalogueUnavailable(RuntimeError):
     """The publisher did not provide a usable page."""
 
 
+class VerificationRequired(CatalogueUnavailable):
+    """The publisher asks the browser to verify access before serving a page."""
+
+
 def on_site(url, origins):
     try:
         parts = urlsplit(url)
@@ -35,11 +39,11 @@ def page(url, origins):
         if response.status_code != 200 or response.headers.get("cf-mitigated") == "challenge":
             log_provider_failure(urlsplit(url).hostname, response)
             if response.headers.get("cf-mitigated") == "challenge":
-                raise CatalogueUnavailable("The catalogue requires browser verification")
+                raise VerificationRequired("The catalogue requires browser verification")
             raise CatalogueUnavailable(f"Catalogue returned HTTP {response.status_code}")
         soup = BeautifulSoup(response.content.decode("utf-8", errors="replace"), "html.parser")
         if soup.title and soup.title.get_text(strip=True).lower().startswith(("just a moment", "attention required")):
-            raise CatalogueUnavailable("The catalogue requires browser verification")
+            raise VerificationRequired("The catalogue requires browser verification")
         return soup
     raise CatalogueUnavailable("The catalogue did not return the requested page")
 

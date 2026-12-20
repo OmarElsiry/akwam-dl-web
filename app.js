@@ -2272,17 +2272,21 @@ async function handleWecimaClick(item) {
 async function wecimaShowSeries(item, cached = null) {
     openModal(item.name, false);
     showModalLoading(!cached);
-    const data = cached || await loadModal(wecimaSeries(item.url));
+    const hits = [...(item.searchEpisodes || [])].sort((a, b) => a.episode - b.episode);
+    const data = cached || await loadModal(wecimaSeries(item.url).catch(error => {
+        if (hits.length) return { episodes: hits };
+        throw error;
+    }));
     if (!data) return;
     showModalLoading(false);
 
     const seasons = data.seasons || [];
-    const episodes = data.episodes || [];
+    const episodes = data.episodes?.length ? data.episodes : hits;
     const postId = data.post_id;
 
     // If single season with episodes already on page, show them directly
     if (seasons.length <= 1 && episodes.length > 0) {
-        await wecimaShowEpisodes(item, seasons[0] || { season_number: 1, name: 'Season 1' }, episodes);
+        await wecimaShowEpisodes(item, seasons[0] || {}, episodes);
         return;
     }
 
@@ -2297,7 +2301,7 @@ async function wecimaShowSeries(item, cached = null) {
 }
 
 async function wecimaShowEpisodes(seriesItem, season, preloadedEpisodes, postId) {
-    openModal(`Season ${season.season_number}`, state.modalHistory.length > 0);
+    openModal(season.name || seriesItem.name, state.modalHistory.length > 0);
     showModalLoading(true);
 
     let episodes = preloadedEpisodes || [];
@@ -2310,7 +2314,7 @@ async function wecimaShowEpisodes(seriesItem, season, preloadedEpisodes, postId)
     }
 
     showModalLoading(false);
-    dom.modalTitle.innerText = `${seriesItem.name} — S${season.season_number}`;
+    dom.modalTitle.innerText = season.season_number ? `${seriesItem.name} — S${season.season_number}` : seriesItem.name;
 
     if (episodes.length === 0) {
         titleUnavailable('No episodes were available for this season.');
@@ -2529,10 +2533,24 @@ async function searchSource(provider, query, type) {
         ]);
         const items = Array.isArray(data) ? data : data.results;
         if (!Array.isArray(items)) throw new Error('Invalid search response');
-        return items.filter(item => typeof item?.name === 'string' && item.name && remoteMediaUrl(item.url)).map(item => ({
+        const results = items.filter(item => typeof item?.name === 'string' && item.name && remoteMediaUrl(item.url)).map(item => ({
             ...item, source: provider, type: provider === 'akwam' ? type : item.type || 'movie',
             post_id: item.post_id ?? item.id
         }));
+        if (provider !== 'wecima' || /الحلق[ةه]|\bepisode\b/i.test(query)) return results;
+
+        // Show each complete season once. Keep matching episode hits as a
+        // fallback if the season page cannot be loaded.
+        const series = new Map(results.filter(item => item.type === 'series' && catalogueHost(item))
+            .map(item => [titleMeta(item).title, item]));
+        return results.filter(item => {
+            if (item.type !== 'episode') return true;
+            groupKey(item);
+            const parent = series.get(item.collection);
+            if (!parent || catalogueHost(parent) !== catalogueHost(item)) return true;
+            (parent.searchEpisodes ||= []).push(item);
+            return false;
+        });
     } finally { clearTimeout(timer); }
 }
 
@@ -2640,6 +2658,20 @@ async function doSearch(push = true) {
         dom.searchStatus.textContent = `${count} ${count === 1 ? 'match' : 'matches'}`;
         const site = !all && catalogueHost(fresh[0]);
         if (site) dom.searchStatus.append(' · ' + site);
+        const saved = state.results.find(item => item.source === 'egydead' && item.catalogue_date);
+        if (saved) {
+            const checked = new Date(saved.catalogue_date + 'T00:00:00Z');
+            const date = checked.toLocaleDateString('en-GB', {
+                day:'numeric', month:'short', year:'numeric', timeZone:'UTC'
+            });
+            dom.searchStatus.append(' · ' + (all ? 'EgyDead catalogue' : 'Saved catalogue') + ' from ' + date + ' · ');
+            const original = document.createElement('a');
+            original.textContent = 'Search on EgyDead ↗';
+            original.href = 'https://egydead.ca/search/' + encodeURIComponent(query);
+            original.target = '_blank';
+            original.rel = 'noopener noreferrer';
+            dom.searchStatus.append(original);
+        }
         if (failed.length) {
             dom.searchStatus.append(' · Live search unavailable on ');
             failed.forEach((link, index) => {
