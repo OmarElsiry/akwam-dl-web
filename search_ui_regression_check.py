@@ -11,6 +11,8 @@ def run():
     pending = []
     loading_player = []
     waiting_for_video = []
+    long_link = 'https://egydead.ca/titles/74/' + 'long-series-' * 14 + 'example'
+    episode_requests = []
 
     def respond(route):
         url = urlsplit(route.request.url)
@@ -24,6 +26,28 @@ def run():
         if not url.path.startswith('/api/'):
             return route.fulfill(path=root / (url.path[1:] or 'index.html'))
         params = parse_qs(url.query)
+        if params.get('q') == [long_link]:
+            assert url.path == '/api/egydead/search'
+            return route.fulfill(json={'results': [
+                {'name': 'Long series', 'type': 'series', 'url': long_link}
+            ]})
+        if url.path == '/api/egydead/seasons' and long_link in route.request.post_data:
+            def season(n):
+                return {'name': f'Season {n}', 'season_number': n, 'url': f'{long_link}/season/{n}'}
+            if params.get('offset') == ['6']:
+                return route.fulfill(json={'seasons': [season(1), season(2)]})
+            return route.fulfill(json={'seasons': [season(2), season(3)], 'next_offset': 6})
+        if url.path == '/api/egydead/episodes' and long_link in route.request.post_data:
+            def episode(n):
+                return {'name': f'Episode {n}', 'episode': n, 'url': f'{long_link}/season/1/episode/{n}'}
+            if params.get('offset') == ['6']:
+                episode_requests.append(route)
+                if len(episode_requests) == 1:
+                    return route.fulfill(status=502, json={'detail': 'temporary failure'})
+                if len(episode_requests) == 3:
+                    return
+                return route.fulfill(json={'episodes': [episode(36), episode(37), episode(38)]})
+            return route.fulfill(json={'episodes': [episode(n) for n in range(1, 37)], 'next_offset': 6})
         if params.get('q') == ['Saved search']:
             return route.fulfill(json={'results': [
                 {'name': 'Example', 'type': 'movie', 'catalogue_date': '2026-12-20',
@@ -321,6 +345,44 @@ def run():
         expect(open_site).to_have_attribute('href', 'https://egydead.ca/search/Unavailable%20%26%20more')
         page.get_by_role('button', name='Search all sources').click()
         expect(cards).to_have_count(6)
+        field.fill(long_link + '?tracking=private#anchor')
+        field.press('Enter')
+        expect(cards).to_have_count(1)
+        expect(field).to_have_value(long_link)
+        expect(page.locator('#sourceToggle')).to_contain_text('EgyDead')
+        assert 'private' not in page.url and 'anchor' not in page.url
+        page.reload()
+        expect(page.locator('#resultsTitle')).to_have_text('EgyDead title')
+        cards.click()
+        page.get_by_role('button', name='Load more seasons').click()
+        seasons = page.locator('#modalList .list-item')
+        expect(seasons).to_have_count(3)
+        expect(seasons.first).to_have_text('Season 1')
+        seasons.first.click()
+        episodes = page.locator('.episode-item')
+        expect(episodes).to_have_count(36)
+        page.locator('.episode-filter-input').fill('37')
+        page.get_by_role('button', name='Load more episodes').click()
+        page.get_by_role('button', name='Retry loading episodes').click()
+        expect(episodes).to_have_count(38)
+        expect(page.locator('.episode-filter-input')).to_have_value('37')
+        expect(episodes.nth(36)).to_be_focused()
+        episodes.nth(36).press('Enter')
+        expect(page.locator('.ep-nav-title')).to_have_text('Episode 37')
+        page.locator('.episode-nav').get_by_text('Next').click()
+        expect(page.locator('.ep-nav-title')).to_have_text('Episode 38')
+        page.locator('#modalBackBtn').click()
+        expect(episodes).to_have_count(38)
+        page.locator('#modalBackBtn').click()
+        expect(seasons).to_have_count(3)
+        seasons.first.click()
+        with page.expect_request('**/api/egydead/episodes?offset=6'):
+            page.get_by_role('button', name='Load more episodes').click()
+        page.locator('#modalBackBtn').click()
+        episode_requests[-1].fulfill(json={'episodes': []})
+        expect(seasons).to_have_count(3)
+        expect(episodes).to_have_count(0)
+        page.keyboard.press('Escape')
         for provider in ('faselhd', 'wecima', 'egydead', 'sahid4u', 'akwam'):
             field.fill('Season test')
             page.locator('#sourceToggle').click()

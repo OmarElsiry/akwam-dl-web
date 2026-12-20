@@ -11,7 +11,7 @@ The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Checks bel
 | Royal Drama | Paper Tiger played on Uqload. After seeking to 1:20, playback advanced past 1:23 at 1280 × 532. Search and season navigation returned all 30 episodes of الطبعة. | The Uqload files for الطبعة episode 4 and سندس في عالم قندس had expired. The latter played locally on Voe at 1334 × 720, but Voe refused the production request. |
 | Sahid4u | Onslaught and Sunshine Girls S1 E1 played and continued after seeking. Next opened episode 2 and Back returned to ten episodes. Onslaught offered 57 download links grouped by quality. | Live search uses shfu.cam. Host availability and playback resolution vary. |
 | Wecima | Batman Knightfall Part 2 and Batman Caped Crusader S2 E1 played and continued after seeking. The season appeared once with ten episodes. | Live search uses myweecima.boats and wemycimaa.lifestyle. The TV Shows category was empty at the source. |
-| EgyDead | The Dark Knight and Batman Caped Crusader S1 E1 played and continued after seeking. Next and Back worked. Breaking Bad S5 E16 played and sought on a phone-sized screen. | The production server sometimes receives a verification page from egydead.ca. The app identifies saved results by date and links to the full publisher search. |
+| EgyDead | The Dark Knight and Batman Caped Crusader S1 E1 played and continued after seeking. Next and Back worked. Breaking Bad S5 E16 played and sought on a phone-sized screen. | Availability depends on the public catalogue and the video host. Dated results indicate a catalogue outage. |
 
 ## Completed work
 
@@ -34,11 +34,21 @@ The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Checks bel
 
 These three integrations use alternate public catalogues. Their domains appear in the app. The original addresses still returned verification pages or access errors during testing. The alternate sites may have different owners and selections.
 
-### Updating the EgyDead catalogue
+### Live EgyDead catalogue
+
+- [x] With no saved catalogue installed, check live search and matching players for Fight Club, Prison Break, La Casa de Papel, هذا البحر سوف يفيض and حلم أشرف on a Vercel preview.
+- [x] Check all 11 seasons of The Walking Dead and episodes beyond the first 30 for two longer seasons. Include only verified extra pages and let the viewer retry incomplete lookups.
+- [x] Accept direct egydead.ca title, season and episode links in the search field. Preserve merged results when navigating back from a player.
+
+Search by title in English or Arabic. For a title outside the first page of matches, paste its public EgyDead link. The app strips query strings and fragments and selects EgyDead automatically. Lists with more entries offer a button to continue.
+
+Production reads live public metadata through the private Cloudflare Worker in `workers/egydead.mjs`. The Worker accepts only catalogue paths. It filters the returned data, checks title and episode IDs and caches successful results for two minutes. It never sends the app token to the provider. Keep the Worker secret `CATALOGUE_TOKEN` and the server-only Vercel variable `EGYDEAD_CATALOGUE_TOKEN` in sync. Set `EGYDEAD_CATALOGUE_URL` to the deployed Worker origin. Without these settings the app reads the public pages directly.
+
+### Updating the outage fallback
 
 The 20 December 2026 release includes 169 movies and 43 series with 84 seasons and 753 episodes. Live search takes precedence. The saved index covers selected titles and stores public metadata and player identifiers. Playback still needs a working host. Other titles may be absent during an outage.
 
-Run `python -m scripts.refresh_egydead` from the repository root to refresh the index before a release. It uses ordinary public pages, spaces requests a second apart and resumes from its partial file after an interruption. If verification is required, keep the last complete index. Review the generated changes and run the checks below before deploying.
+New titles appear through live search without a release. To refresh the optional outage fallback, run `python -m scripts.refresh_egydead` from the repository root. It uses ordinary public pages, spaces requests a second apart and resumes from its partial file after an interruption. If verification is required, keep the last complete index. Review the generated changes and run the checks below before deploying.
 
 ## Repeatable checks
 
@@ -46,6 +56,7 @@ With the Python environment active, Chromium installed for Playwright and FFmpeg
 
 ```sh
 python -m pytest -q *_api_regression_check.py
+node --test workers/egydead.test.mjs
 for check in wecima_api faselhd_api egydead_api sahid4u_api provider playback search_ui media_flow
 do
     python "${check}_regression_check.py" || exit 1

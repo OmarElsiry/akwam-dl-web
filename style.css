@@ -387,6 +387,7 @@ select, .library-filter, .episode-filter-input, .bulk-resolve-num, .links-box {
 .episode-item .missing-art { display: none; }
 .episode-filter-input { flex: 1; min-width: 0; }
 .episode-filter-bar, .bulk-options { margin-bottom: 12px; }
+.catalogue-more { width: 100%; margin-top: 12px; }
 .bulk-options summary { cursor: pointer; font-size: 14px; color: var(--muted); padding-block: 10px; }
 .bulk-options summary:hover { color: white; }
 .bulk-options .btn-primary { white-space: nowrap; }

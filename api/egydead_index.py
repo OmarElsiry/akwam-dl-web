@@ -82,7 +82,7 @@ def _item(url):
 
 
 def seasons(url):
-    return _with_fallback(egydead_ca.seasons, _saved_seasons, url)
+    return listing(url, "seasons")["seasons"]
 
 
 def _saved_seasons(url):
@@ -94,7 +94,15 @@ def _saved_seasons(url):
 
 
 def episodes(url):
-    return _with_fallback(egydead_ca.episodes, _saved_episodes, url)
+    return listing(url, "episodes")["episodes"]
+
+
+def listing(url, collection, offset=0):
+    if offset:
+        return egydead_ca.listing(url, collection, offset)
+    saved = _saved_seasons if collection == "seasons" else _saved_episodes
+    return _with_fallback(lambda u: egydead_ca.listing(u, collection),
+                          lambda u: {collection: saved(u)}, url)
 
 
 def _saved_episodes(url):

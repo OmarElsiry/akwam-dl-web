@@ -897,7 +897,7 @@ function rememberView(params) {
 
 function restoreView() {
     const params = new URLSearchParams(location.search);
-    const query = params.get('q')?.trim().slice(0,140);
+    const query = params.get('q')?.trim().slice(0,2048);
     const view = params.get('view');
     if (query) {
         selectSource(params.get('source'));
@@ -935,6 +935,7 @@ function showRecent() {
 
 function selectSource(source) {
     state.provider = Object.hasOwn(sourceLabels, source) ? source : 'all';
+    dom.searchInput.placeholder = state.provider === 'egydead' ? 'Title or EgyDead link' : 'Search titles';
     dom.providerOpts.forEach(option => {
         const selected = state.provider === option.dataset.value;
         option.classList.toggle('active', selected);
@@ -1238,12 +1239,12 @@ async function egyDeadSearch(query) {
     const res = await fetch(`/api/egydead/search?q=${encodeURIComponent(query)}`);
     return readResponse(res);
 }
-async function egyDeadGetSeasons(url) {
-    const res = await fetch('/api/egydead/seasons', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}) });
-    return readResponse(res);
-}
-async function egyDeadGetEpisodes(url) {
-    const res = await fetch('/api/egydead/episodes', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}) });
+async function egyDeadGetList(url, collection, offset = 0) {
+    const page = offset ? '?offset=' + offset : '';
+    const res = await fetch('/api/egydead/' + collection + page, {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}),
+        signal: AbortSignal.timeout(35000)
+    });
     return readResponse(res);
 }
 async function egyDeadGetWatch(url) {
@@ -2146,12 +2147,12 @@ async function handleEgyDeadClick(item) {
 async function egyDeadShowSeasons(item, cached = null) {
     openModal(`${item.name}`, false);
     showModalLoading(!cached);
-    const data = cached || await loadModal(egyDeadGetSeasons(item.url));
+    const data = cached || await loadModal(egyDeadGetList(item.url, 'seasons'));
     if (!data) return;
     showModalLoading(false);
 
     const seasons = data.seasons || [];
-    if (seasons.length === 0) {
+    if (!seasons.length && data.next_offset == null) {
         // No seasons page – treat as direct watchable
         await egyDeadShowWatch(item);
         return;
@@ -2159,24 +2160,69 @@ async function egyDeadShowSeasons(item, cached = null) {
 
     dom.modalTitle.innerText = item.name + ' — Seasons';
     renderSeasons(seasons, () => egyDeadShowSeasons(item, data), season => egyDeadShowEpisodes(season));
+    appendEgyDeadMore(item, data, 'seasons', egyDeadShowSeasons);
 }
 
 async function egyDeadShowEpisodes(item, cached = null) {
     openModal(`${item.name}`, state.modalHistory.length > 0);
     showModalLoading(!cached);
-    const data = cached || await loadModal(egyDeadGetEpisodes(item.url));
+    const data = cached || await loadModal(egyDeadGetList(item.url, 'episodes'));
     if (!data) return;
     showModalLoading(false);
 
     const episodes = data.episodes || [];
     dom.modalTitle.innerText = `${item.name} — Episodes`;
 
-    if (episodes.length === 0) {
+    if (!episodes.length && data.next_offset == null) {
         titleUnavailable('No episodes were available for this season.');
         return;
     }
 
     showSeasonEpisodes('egydead', episodes, () => egyDeadShowEpisodes(item, data), egyDeadShowWatch);
+    appendEgyDeadMore(item, data, 'episodes', egyDeadShowEpisodes);
+}
+
+function appendEgyDeadMore(item, data, collection, showList) {
+    if (!Number.isInteger(data.next_offset)) return;
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'btn-secondary catalogue-more';
+    more.textContent = (data.partial ? 'Retry missing ' : 'Load more ') + collection;
+    more.onclick = async () => {
+        const version = modalVersion;
+        more.disabled = true;
+        more.textContent = 'Loading ' + collection + '…';
+        try {
+            const page = await egyDeadGetList(item.url, collection, data.next_offset);
+            if (version !== modalVersion) return;
+            const key = collection === 'seasons' ? 'season_number' : 'episode';
+            const rows = new Map(data[collection].map(row => [row.url, row]));
+            const added = page[collection].filter(row => !rows.has(row.url));
+            for (const row of added) rows.set(row.url, row);
+            const merged = [...rows.values()].sort((a,b) => a[key] - b[key]);
+            const filter = dom.modalList.querySelector('.episode-filter-input')?.value;
+            const scroll = dom.modalList.scrollTop;
+            showList(item, {...page, [collection]:merged});
+            const input = dom.modalList.querySelector('.episode-filter-input');
+            if (input && filter) {
+                input.value = filter;
+                input.dispatchEvent(new Event('input'));
+            }
+            const buttons = dom.modalList.querySelectorAll('.list-item');
+            const target = added.map(row => buttons[merged.indexOf(row)]).find(row => row?.style.display !== 'none')
+                || dom.modalList.querySelector('.catalogue-more') || input || buttons[buttons.length - 1];
+            requestAnimationFrame(() => {
+                if (modalVersion !== version + 1) return;
+                dom.modalList.scrollTop = scroll;
+                target?.focus();
+            });
+        } catch {
+            if (version !== modalVersion) return;
+            more.disabled = false;
+            more.textContent = 'Retry loading ' + collection;
+        }
+    };
+    dom.modalList.append(more);
 }
 
 async function egyDeadShowWatch(item) {
@@ -2511,11 +2557,22 @@ const searches = {
     royaldrama: royaldramaSearch
 };
 
+function egyDeadLink(query) {
+    if (!/^https:\/\/(?:www\.)?egydead\.ca\/titles\//i.test(query)) return '';
+    try {
+        const path = new URL(query).pathname;
+        if (/^\/titles\/\d+\/[\w%-]+(?:\/season\/\d+(?:\/episode\/\d+)?)?\/?$/.test(path)) {
+            return 'https://egydead.ca' + path;
+        }
+    } catch {}
+    return '';
+}
+
 function sourceSearchUrl(source, query, type) {
     const q = encodeURIComponent(query);
     return {
         akwam: `https://akwam.ss/search?q=${q}&section=${type}`,
-        egydead: `https://egydead.ca/search/${q}`,
+        egydead: egyDeadLink(query) || `https://egydead.ca/search/${q}`,
         sahid4u: `https://shfu.cam/?s=${q}`,
         wecima: `https://myweecima.boats/search.php?keywords=${q}`,
         faselhd: `https://faselhd.online/search?q=${q}`,
@@ -2578,14 +2635,17 @@ function catalogMatches(source, query, type) {
 
 function showEmptyResults(all, failed) {
     const source = state.provider;
+    const link = egyDeadLink(state.query);
     const text = failed ? (all ? 'Couldn’t reach the selected sources.' :
         sourceLabels[source] + ' search is unavailable here.') : 'No matching titles found.';
-    const hint = all ? 'Try another title or a shorter spelling.' : failed ?
+    const hint = link ? 'Check the link or search by title.' :
+        source === 'egydead' && !failed ? 'Try a shorter title or paste an EgyDead title link.' :
+        all ? 'Try another title or a shorter spelling.' : failed ?
         'Open the provider’s website or look for the same title on other sources.' :
         'Try searching across all six sources.';
     dom.noMatches.hidden = false;
     dom.noMatches.innerHTML = `<h2>${escapeHtml(text)}</h2><p>${hint}</p><div class="recovery">
-        <button class="btn-primary">${all ? 'Edit search' : 'Search all sources'}</button></div>`;
+        <button class="btn-primary">${all || link ? 'Edit search' : 'Search all sources'}</button></div>`;
     if (!all && failed) {
         const open = document.createElement('a');
         open.className = 'btn-secondary';
@@ -2596,7 +2656,7 @@ function showEmptyResults(all, failed) {
         dom.noMatches.querySelector('.recovery').append(open);
     }
     dom.noMatches.querySelector('button').onclick = () => {
-        if (all) {
+        if (all || link) {
             dom.searchInput.focus();
             dom.searchInput.select();
         } else {
@@ -2607,18 +2667,22 @@ function showEmptyResults(all, failed) {
 }
 
 async function doSearch(push = true) {
-    const query = dom.searchInput.value.trim();
+    const raw = dom.searchInput.value.trim();
+    const link = egyDeadLink(raw);
+    const query = link || raw.slice(0,140);
     if (!query) {
         dom.searchInput.focus();
         return;
     }
     const version = ++searchVersion;
-    saveRecentSearch(query);
+    if (link) selectSource('egydead');
+    else saveRecentSearch(query);
+    dom.searchInput.value = query;
     state.query = query;
     const all = state.provider === 'all';
     setView('search');
     if (push) rememberView(all ? {q:query} : {q:query, source:state.provider});
-    dom.resultsTitle.textContent = `Results for “${query}”`;
+    dom.resultsTitle.textContent = link ? 'EgyDead title' : `Results for “${query}”`;
     const providers = all ? Object.keys(searches) : [state.provider];
     const jobs = providers.flatMap(p => p === 'akwam' ? [[p, 'movie'], [p, 'series']] : [[p, 'movie']]);
     const failed = [];
@@ -2662,6 +2726,9 @@ async function doSearch(push = true) {
         dom.searchStatus.textContent = `${count} ${count === 1 ? 'match' : 'matches'}`;
         const site = !all && catalogueHost(fresh[0]);
         if (site) dom.searchStatus.append(' · ' + site);
+        if (!all && site === 'egydead.ca' && fresh.length >= 20 && !fresh[0].catalogue_date) {
+            dom.searchStatus.append(' · For more matches, refine your search or paste an EgyDead link.');
+        }
         const saved = state.results.find(item => item.source === 'egydead' && item.catalogue_date);
         if (saved) {
             const checked = new Date(saved.catalogue_date + 'T00:00:00Z');

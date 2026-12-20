@@ -12,6 +12,8 @@ from api import shahid4u_catalogue as sh
 
 @pytest.fixture
 def pages(monkeypatch):
+    monkeypatch.delenv("EGYDEAD_CATALOGUE_URL", raising=False)
+    monkeypatch.delenv("EGYDEAD_CATALOGUE_TOKEN", raising=False)
     answers = {}
 
     def fetch(url, **kwargs):
@@ -26,6 +28,114 @@ def pages(monkeypatch):
 def bootstrap(key, **fields):
     data = {"loaders": {key + "Page": fields}}
     return f"<script>window.bootstrapData = {json.dumps(data)};</script>"
+
+
+@pytest.fixture
+def live_service(monkeypatch):
+    endpoint = "https://lazyus-egydead-catalogue.example.workers.dev"
+    monkeypatch.setenv("EGYDEAD_CATALOGUE_URL", endpoint + "/")
+    monkeypatch.setenv("EGYDEAD_CATALOGUE_TOKEN", "fixture")
+    monkeypatch.setattr(egydead_index, "_retry_after", 0)
+    monkeypatch.setattr(egydead_index, "read", lambda: pytest.fail("Unexpected saved index read"))
+    monkeypatch.setattr(index.egydead, "search", lambda q: pytest.fail("Unexpected legacy search"))
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: pytest.fail("Unexpected direct request"))
+    answers = {}
+
+    def request(url, *, json, headers, follow_redirects, timeout):
+        assert url == endpoint + "/v1/catalogue" and not follow_redirects
+        assert headers == {"Authorization": "Bearer fixture"}
+        assert set(json) == {"path"}
+        answer = answers[json["path"]]
+        if isinstance(answer, list):
+            answer = answer.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer) if isinstance(answer, int) else httpx.Response(200, json=answer)
+
+    monkeypatch.setattr(httpx, "post", request)
+    return answers
+
+
+def test_live_service_search_watch_and_pasted_links_without_index(live_service):
+    movie = {"name": "New Film", "year": 2026, "id": 73, "model_type": "title"}
+    series = {**movie, "id": 74, "name": "New Series", "is_series": True}
+    live_service["/search/New%20%26%20Now"] = [httpx.ConnectError("transient"), {"results": [movie, series]}]
+    film, show = asyncio.run(index.egydead_search("New & Now"))["results"]
+    assert film["type"] == "movie" and show["type"] == "series"
+    assert "catalogue_date" not in film and "catalogue_date" not in show
+    video = {"category": "full", "approved": True, "title_id": 73, "src": "https://video.example/film"}
+    live_service["/titles/73/new-film"] = {"title": {**movie, "videos": [
+        {**video, "episode_id": 2, "src": "https://video.example/wrong"}, video]}}
+    assert asyncio.run(index.egydead_search(film["url"] + "?ref=private#fragment"))["results"] == [film]
+    assert asyncio.run(index.egydead_watch(index.LinkRequest(url=film["url"])))["servers"] == [
+        {"name": "video.example", "url": video["src"]}]
+    path = "/titles/74/new-series"
+    live_service[path] = {"title": series, "seasons": {"data": [{"number": 1, "title_id": 74}]}}
+    season, = asyncio.run(index.egydead_seasons(index.LinkRequest(url=show["url"])))["seasons"]
+    path += "/season/1"
+    ep = {"id": 80, "season_number": 1, "title_id": 74, "episode_number": 3}
+    live_service[path] = {"title": series, "season": {"number": 1}, "episodes": {"data": [ep]}}
+    assert egy.search(season["url"])[0]["type"] == "season"
+    item, = asyncio.run(index.egydead_episodes(index.LinkRequest(url=season["url"])))["episodes"]
+    path += "/episode/3"
+    stream = {**video, "episode_id": 80, "title_id": 74, "src": "https://video.example/episode"}
+    live_service[path] = {"title": series, "episode": {**ep, "videos": [stream]}}
+    linked, = asyncio.run(index.egydead_search(item["url"] + "?tracking=unneeded"))["results"]
+    assert linked["type"] == "episode" and linked["url"] == egy.BASE + path
+    watch = asyncio.run(index.egydead_watch(index.LinkRequest(url=linked["url"])))
+    assert watch["title"] == "New Series · S1 E3" and watch["servers"][0]["url"] == stream["src"]
+    for invalid in ["https://other.example" + path, "https://egydead.ca@other.example" + path,
+                    "https://egydead.ca.evil.example" + path, egy.BASE + "/titles/1/%2E%2E"]:
+        assert asyncio.run(index.egydead_search(invalid)) == {"results": []}
+    live_service[path] = 410
+    assert asyncio.run(index.egydead_search(item["url"])) == {"results": []}
+
+
+def test_live_service_pagination_only_adds_verified_pages(live_service):
+    title = {"id": 100, "name": "Long Series", "is_series": True, "model_type": "title"}
+    path = "/titles/100/long-series"
+    live_service[path] = {"title": title, "seasons": {
+        "next_page": 2, "total": 11, "data": [{"number": n} for n in range(11, 3, -1)]}}
+    for n in range(1, 4):
+        live_service[f"{path}/season/{n}"] = {"title": title, "season": {"title_id": 100, "number": n}}
+    seasons = asyncio.run(index.egydead_seasons(index.LinkRequest(url=egy.BASE + path)))["seasons"]
+    assert [s["season_number"] for s in seasons] == list(range(1, 12))
+    path += "/season/1"
+    req = index.LinkRequest(url=seasons[0]["url"])
+    ep = {"title_id": 100, "season_number": 1}
+    live_service[path].update(season={"number": 1, "episodes_count": 40}, episodes={
+        "next_page": 2, "data": [{**ep, "episode_number": n} for n in range(1, 31)]})
+    for n in range(31, 41):
+        video = {"title_id": 100, "episode_id": n, "category": "full", "approved": True,
+                 "src": f"https://video.example/{n}"}
+        live_service[f"{path}/episode/{n}"] = {"title": title, "episode": {
+            **ep, "episode_number": n, "id": n, "videos": [video] if n < 39 else []}}
+    live_service[path + "/episode/40"] = 410
+    first = asyncio.run(index.egydead_episodes(req))
+    assert [e["episode"] for e in first["episodes"]] == list(range(1, 37))
+    assert first["next_offset"] == 6
+    live_service[path + "/episode/37"] = [503, live_service[path + "/episode/37"]]
+    partial = asyncio.run(index.egydead_episodes(req, first["next_offset"]))
+    assert partial["partial"] and partial["next_offset"] == 6
+    assert [e["episode"] for e in partial["episodes"]] == [38]
+    last = asyncio.run(index.egydead_episodes(req, partial["next_offset"]))
+    assert "next_offset" not in last
+    assert [e["episode"] for e in last["episodes"]] == [37, 38]
+    for offset in (-1, 3, 120):
+        with pytest.raises(catalog.CatalogueUnavailable):
+            egy.listing(req.url, "episodes", offset)
+
+
+def test_service_outage_uses_saved_results_only_until_next_live_response(live_service, monkeypatch):
+    movie = {"name": "Example", "year": "2026", "poster": "", "type": "movie", "source": "egydead",
+             "url": egy.BASE + "/titles/10/example"}
+    monkeypatch.setattr(egydead_index, "read", lambda: ("2026-12-20", {"/titles/10/example": movie}))
+    live_service["/search/Example"] = [503, {"results": []}]
+    assert egydead_index.search("Example")[0]["catalogue_date"] == "2026-12-20"
+    assert egydead_index.search("Example") == []
+    monkeypatch.setenv("EGYDEAD_CATALOGUE_URL", "https://other.example")
+    with pytest.raises(catalog.CatalogueUnavailable, match="configuration"):
+        egy.search("Example")
 
 
 def test_egydead_search_and_watch(pages):

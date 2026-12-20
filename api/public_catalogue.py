@@ -11,6 +11,10 @@ class CatalogueUnavailable(RuntimeError):
     """The publisher did not provide a usable page."""
 
 
+class CatalogueNotFound(CatalogueUnavailable):
+    """A listing is missing or has been removed by the publisher."""
+
+
 class VerificationRequired(CatalogueUnavailable):
     """The publisher asks the browser to verify access before serving a page."""
 
@@ -40,6 +44,8 @@ def page(url, origins):
             log_provider_failure(urlsplit(url).hostname, response)
             if response.headers.get("cf-mitigated") == "challenge":
                 raise VerificationRequired("The catalogue requires browser verification")
+            if response.status_code in (404, 410):
+                raise CatalogueNotFound("Catalogue page not found")
             raise CatalogueUnavailable(f"Catalogue returned HTTP {response.status_code}")
         soup = BeautifulSoup(response.content.decode("utf-8", errors="replace"), "html.parser")
         if soup.title and soup.title.get_text(strip=True).lower().startswith(("just a moment", "attention required")):

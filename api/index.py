@@ -366,23 +366,29 @@ async def bulk_resolve(req: BulkResolveRequest):
 async def egydead_search(q: str):
     """Search EgyDead for movies, series, seasons and episodes."""
     try:
-        loop = asyncio.get_event_loop()
-        results = await asyncio.wait_for(loop.run_in_executor(
-            None, public_catalogue.search, q, egydead_index.search, egydead.search
-        ), timeout=28)
+        q = q.strip()
+        if q.lower().startswith(("http://", "https://")):
+            # A provider link belongs only to that catalogue. Never send it to legacy search.
+            search = asyncio.to_thread(egydead_ca.search, q)
+        else:
+            search = asyncio.to_thread(public_catalogue.search, q, egydead_index.search, egydead.search)
+        results = await asyncio.wait_for(search, timeout=28)
         return {"results": results}
+    except public_catalogue.CatalogueNotFound:
+        return {"results": []}
     except asyncio.TimeoutError as e:
         raise HTTPException(status_code=504, detail="Source search timed out") from e
     except Exception as e:
         raise HTTPException(status_code=502, detail="Source search unavailable") from e
 
 @app.post("/api/egydead/seasons")
-async def egydead_seasons(req: LinkRequest):
+async def egydead_seasons(req: LinkRequest, offset: int = 0):
     """Get seasons list for an EgyDead series page."""
     try:
         loop = asyncio.get_event_loop()
-        handler = egydead_index.seasons if egydead_ca.owns(req.url) else egydead.get_seasons
-        seasons = await loop.run_in_executor(None, handler, req.url)
+        if egydead_ca.owns(req.url):
+            return await loop.run_in_executor(None, egydead_index.listing, req.url, "seasons", offset)
+        seasons = await loop.run_in_executor(None, egydead.get_seasons, req.url)
         return {"seasons": seasons}
     except public_catalogue.CatalogueUnavailable as exc:
         raise HTTPException(502, str(exc)) from exc
@@ -392,12 +398,13 @@ async def egydead_seasons(req: LinkRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/egydead/episodes")
-async def egydead_episodes(req: LinkRequest):
+async def egydead_episodes(req: LinkRequest, offset: int = 0):
     """Get episode list for an EgyDead season page."""
     try:
         loop = asyncio.get_event_loop()
-        handler = egydead_index.episodes if egydead_ca.owns(req.url) else egydead.get_episodes
-        episodes = await loop.run_in_executor(None, handler, req.url)
+        if egydead_ca.owns(req.url):
+            return await loop.run_in_executor(None, egydead_index.listing, req.url, "episodes", offset)
+        episodes = await loop.run_in_executor(None, egydead.get_episodes, req.url)
         return {"episodes": episodes}
     except public_catalogue.CatalogueUnavailable as exc:
         raise HTTPException(502, str(exc)) from exc
