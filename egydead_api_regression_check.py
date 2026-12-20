@@ -107,6 +107,18 @@ def check_search_fallback():
     assert get.call_args.kwargs["params"] == {"q": "Batman"}
     firecrawl.assert_not_called()
 
+    teaser = """
+    <div class="tgme_widget_message" data-post="egydead2/234">
+      <div class="tgme_widget_message_video_thumb" style="background-image:url('https://cdn.example/teaser.jpg')"></div>
+      <div class="tgme_widget_message_text">حصريا <i class="emoji">🔥</i><br>
+        فيلم <mark>Dune</mark> Part 3 2026<br>نسخة HDCAM<br>
+        <a href="https://tv11.egydead.live/dune-3-2026/">Watch</a>
+      </div>
+    </div>"""
+    announcement = api._parse_announcements(teaser)[0]
+    assert announcement["name"] == "Dune Part 3 2026"
+    assert announcement["thumbnail"] == "https://cdn.example/teaser.jpg"
+
     with patch("api.egydead_api.requests.get", side_effect=[blocked, response(ANNOUNCEMENTS_URL, "<html/>")]):
         try:
             api.search("No announcements")

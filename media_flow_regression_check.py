@@ -262,6 +262,14 @@ def run():
                     const v = document.querySelector('video');
                     return v && v.currentTime > 3.1 && !v.seeking;
                 }""")
+                if provider == 'akwam':
+                    page.get_by_role('button', name='Change quality').click()
+                    expect(page.locator('.panel-label')).to_contain_text('Resume at 0:0')
+                    page.get_by_text('720p', exact=True).first.click()
+                    page.wait_for_function("""() => {
+                        const v = document.querySelector('video');
+                        return v && v.videoWidth && v.currentTime > 3 && !v.paused && !v.seeking;
+                    }""", timeout=2800)
                 assert page.locator('#mainModal').evaluate('(m) => m.scrollWidth <= m.clientWidth + 1')
                 if provider == 'egydead':
                     # The selected URL has expired since playback began. The next

@@ -206,8 +206,8 @@ function playableServers(data, pageUrl) {
     const priority = ({url}) => {
         if (isMediaFile(url)) return 0;
         const host = new URL(url).hostname;
-        if (/(^|\.)voe\.sx$/i.test(host)) return 1;
-        if (/(^|\.)uqload\./i.test(host)) return 2;
+        if (/(^|\.)uqload\./i.test(host)) return 1;
+        if (needsHostPage(url)) return 2;
         if (/(^|\.)vidmoly\./i.test(host)) return 3;
         if (/(^|\.)(?:vidara|hgcloud|morencius|bysezoxexe)\./i.test(host)) return 6;
         if (/(^|\.)ok\.ru$/i.test(host)) return 5;
@@ -217,6 +217,8 @@ function playableServers(data, pageUrl) {
         const raw = typeof entry === 'string' ? entry : entry?.embed_url || entry?.url;
         const url = remoteMediaUrl(raw, pageUrl);
         if (!url || seen.has(url)) return [];
+        // This former host now redirects to a parked search domain.
+        if (/(^|\.)strmup\.cc$/i.test(new URL(url).hostname)) return [];
         seen.add(url);
         return [{ name: String(entry?.name || `Server ${index + 1}`), url }];
     }).sort((a,b) => priority(a) - priority(b));
@@ -256,8 +258,14 @@ function renderDownloads(data, pageUrl) {
         <div class="dl-quality-list">${rows}</div></section>`;
 }
 
+// Voe refuses sandboxed frames. Keep the sandbox for all embedded players
+// and offer the publisher's own page if native playback is unavailable.
+function needsHostPage(url) {
+    return /(^|\.)voe\.sx$/i.test(new URL(url).hostname);
+}
+
 function renderPlayerFrame(id, url, title, referer, serverName = 'Selected server') {
-    const direct = isMediaFile(url);
+    const direct = isMediaFile(url) || needsHostPage(url);
     const src = direct ? 'about:blank' : url;
     const subText = direct
         ? 'Preparing video…'
@@ -340,6 +348,7 @@ function renderWatchPanel(source, item, data, navigation = '') {
     play.onclick = () => window.vortexResolvePlayerStream(play);
     download.onclick = () => window.vortexResolvePlayerStream(play, true);
     if (data.akwamPage) wrap._akwamPage = data.akwamPage;
+    if (data.resumeAt > 0) wrap._resumeAt = data.resumeAt;
     if (prefersDirect(servers[0].url)) window.vortexResolvePlayerStream(play, false, true);
 }
 
@@ -387,10 +396,14 @@ function switchPlayerServer(btn, frameId) {
             teardownPlayerVideo(directVideo);
             directVideo.remove();
         }
-        frame.style.display = '';
-        const direct = isMediaFile(src);
-        frame.src = direct ? 'about:blank' : src;
+        // A slow replacement navigation otherwise keeps the previous player's
+        // picture, audio or error page alive under the newly selected name.
         const wrap = frame.closest('.embed-frame-wrap');
+        const replacement = frame.cloneNode(false);
+        const direct = isMediaFile(src) || needsHostPage(src);
+        replacement.style.display = '';
+        replacement.src = direct ? 'about:blank' : src;
+        frame.replaceWith(replacement);
         const standbyTitle = wrap?.querySelector('.player-standby-title');
         const standbySub = wrap?.querySelector('.player-standby-sub');
         if (standbyTitle) standbyTitle.textContent = btn.textContent.trim() || 'Selected server';
@@ -401,6 +414,9 @@ function switchPlayerServer(btn, frameId) {
         }
         if (wrap?._resolveController) wrap._resolveController.abort();
         if (wrap) {
+            wrap.querySelector('.host-recovery')?.remove();
+            wrap.querySelector('.player-standby').hidden = false;
+            wrap.querySelector('.player-open-link').hidden = false;
             wrap._resolveController = null;
             wrap._cachedMedia = null;
             wrap._downloadFrame = null;
@@ -520,13 +536,46 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
     button.disabled = true;
     const download = wrap.querySelector('.player-download-btn');
     download.disabled = true;
-    status.textContent = downloadOnly ? 'Preparing download…' : 'Resolving host…';
+    if (!downloadOnly) {
+        wrap.querySelector('.host-recovery')?.remove();
+        wrap.querySelector('.player-standby').hidden = false;
+        wrap.querySelector('.player-open-link').hidden = false;
+    }
+    status.textContent = downloadOnly ? 'Preparing download…' : 'Connecting to the player…';
     let cleanupDirect = null;
     let started = false;
     const recover = message => {
         if (wrap._resolveController && wrap._resolveController !== controller) return;
         if (!wrap.isConnected || button.dataset.src !== embedUrl) return;
         wrap._cachedMedia = null;
+        if (needsHostPage(embedUrl) && !isMediaFile(embedUrl)) {
+            frame.src = 'about:blank';
+            button.hidden = false;
+            button.textContent = 'Retry playback';
+            status.textContent = '';
+            wrap.querySelector('.player-standby').hidden = true;
+            const recovery = document.createElement('div');
+            recovery.className = 'host-recovery';
+            const note = document.createElement('p');
+            note.setAttribute('role', 'status');
+            note.textContent = 'Voe couldn’t play this video here.';
+            const open = wrap.querySelector('.player-open-link');
+            const link = open.cloneNode(false);
+            open.hidden = true;
+            link.className = 'btn-primary';
+            link.textContent = 'Open Voe ↗';
+            recovery.append(note, link);
+            const next = wrap.querySelector('.next-server');
+            if (next) {
+                const retry = document.createElement('button');
+                retry.className = 'btn-secondary';
+                retry.textContent = 'Try next server';
+                retry.onclick = () => next.click();
+                recovery.append(retry);
+            }
+            frame.after(recovery);
+            return;
+        }
         // Only the initial automatic selection may change servers. Never interrupt
         // a stream that has started, a download or a user's explicit selection.
         if (initial && !started && wrap._servers.length > 1) {
@@ -595,6 +644,13 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         video.addEventListener('progress', checkProgress);
         checkProgress();
 
+        if (wrap._resumeAt) {
+            video.addEventListener('loadedmetadata', () => {
+                if (!video._tearingDown && wrap._resumeAt < video.duration) {
+                    video.currentTime = wrap._resumeAt;
+                }
+            }, { once: true });
+        }
         video.addEventListener('playing', () => {
             started = true;
             clearTimeout(video._playbackTimer);
@@ -1233,8 +1289,10 @@ if (dom.modalExpandBtn) {
 dom.modalBackBtn.onclick = () => {
     if (state.modalHistory.length > 0) {
         const prev = state.modalHistory.pop();
+        const video = dom.modalList.querySelector('video');
+        const position = video && !video.ended ? video.currentTime : 0;
         teardownPlayerContent(dom.modalList);
-        prev();
+        prev(position);
     }
 };
 dom.closeModal.onclick = closeModal;
@@ -1487,7 +1545,8 @@ function groupKey(item) {
     const name = title.toLowerCase().replace(/\s+/g, ' ');
     if (item.type === 'movie' && /^(?:19|20)\d{2}$/.test(year)) {
         const edition = /مدبلج/.test(item.name) ? 'dubbed' : 'original';
-        return JSON.stringify(['movie', name, String(year), edition]);
+        const normalized = name.replace(/[:\s–—-]+/g, ' ').trim();
+        return JSON.stringify(['movie', normalized, String(year), edition]);
     }
     if (item.type === 'episode') {
         const match = title.match(/^(.+?)\s+(?:الحلق[ةه]|حلقة|Episode)\s*(\d+)(?:\s|$)/i);
@@ -1584,9 +1643,22 @@ function updateGroup(entry) {
     // Saving a choice must preserve its actual provider, season and URL.
     shell.querySelector('.fav-toggle')?.remove();
     if (group.some(item => !item.catalogue_only) && +shell.dataset.rank >= 4) shell.dataset.rank -= 4;
-    if (shell.querySelector('.missing-art')) {
-        const art = group.find(it => it.poster || it.thumbnail);
-        if (art) open.querySelector('.poster').replaceWith(poster(art));
+    // Prefer posters over a cropped landscape still, irrespective of which
+    // search request returned first. Keep the previous image if a swap fails.
+    const candidates = group.filter(it => it.poster || it.thumbnail);
+    const art = candidates.find(it => it.source === 'akwam') ||
+        candidates.find(it => it.source !== 'royaldrama') || candidates[0];
+    if (art && art !== (entry.art || first)) {
+        entry.art = art;
+        const current = open.querySelector('.poster');
+        const replacement = poster(art);
+        const image = replacement.querySelector('img');
+        if (image) {
+            image.loading = 'eager';
+            image.onload = () => {
+                if (entry.art === art) current.replaceWith(replacement);
+            };
+        }
     }
 }
 
@@ -1770,7 +1842,7 @@ async function handleAkwamClick(item, type, playNow = false) {
     }
 }
 
-async function handleQualitySelect(url, autoPlay = false, cached = null) {
+async function handleQualitySelect(url, autoPlay = false, cached = null, resumeAt = 0) {
     openModal(state.activeItem?.name || 'Select quality', state.modalHistory.length > 0);
     showModalLoading(!cached);
     const data = cached || await loadModal(apiGetQualities(url));
@@ -1780,13 +1852,18 @@ async function handleQualitySelect(url, autoPlay = false, cached = null) {
         return;
     }
     const select = q => {
-        state.modalHistory.push(() => handleQualitySelect(url, false, data));
-        return resolveFinalUrl(q);
+        state.modalHistory.push(position => handleQualitySelect(url, false, data, position || resumeAt));
+        return resolveFinalUrl(q, resumeAt);
     };
     if (autoPlay) return select(data.qualities.find(q => q.quality === '720p') || data.qualities[0]);
     const heading = document.createElement('h3');
     heading.className = 'panel-label';
     heading.textContent = 'Select quality · Akwam';
+    if (resumeAt > 0) {
+        const minutes = Math.floor(resumeAt / 60);
+        const seconds = String(Math.floor(resumeAt % 60)).padStart(2, '0');
+        heading.textContent += ' · Resume at ' + minutes + ':' + seconds;
+    }
     dom.modalList.append(heading);
     data.qualities.forEach(q => {
         const row = document.createElement('button');
@@ -1797,7 +1874,7 @@ async function handleQualitySelect(url, autoPlay = false, cached = null) {
     });
 }
 
-async function resolveFinalUrl(choice) {
+async function resolveFinalUrl(choice, resumeAt) {
     openModal('Preparing video…', state.modalHistory.length > 0);
     showModalLoading(true);
     const page = choice.download_url || choice.watch_url || choice.link_id;
@@ -1814,6 +1891,7 @@ async function resolveFinalUrl(choice) {
     const item = { ...active, name: [active?.name, choice.quality].filter(Boolean).join(' · ') };
     const isDownet = media && /(^|\.)(?:downet\.net|dl365s\.com)$/i.test(new URL(media).hostname);
     renderWatchPanel('akwam', item, {
+        resumeAt,
         direct_urls: media ? [media] : [],
         akwamPage: isDownet ? link : null,
         servers: !media && choice.watch_url ? [{url: choice.watch_url, name: 'Watch'}] : [],
@@ -2422,7 +2500,8 @@ function catalogMatches(source, query, type) {
 }
 
 function showEmptyResults(all, failed) {
-    const text = failed ? 'Couldn’t reach the selected sources.' : 'No matching titles found.';
+    const text = failed ? (all ? 'Couldn’t reach the selected sources.' :
+        sourceLabels[state.provider] + ' search is unavailable here.') : 'No matching titles found.';
     dom.noMatches.hidden = false;
     dom.noMatches.innerHTML = `<h2>${text}</h2><p>${all ? 'Try another title or a shorter spelling.' : 'Try searching across all six sources.'}</p>
         <button class="btn-primary">${all ? 'Edit search' : 'Search all sources'}</button>`;

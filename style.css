@@ -416,6 +416,20 @@ select, .library-filter, .episode-filter-input, .bulk-resolve-num, .links-box {
 /* Some hosts begin playback long before their page finishes loading. */
 .embed-frame-stage iframe[src="about:blank"] { visibility: hidden; }
 .player-standby { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; padding: 16px; text-align: center; gap: 6px; }
+.host-recovery {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-content: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px;
+    text-align: center;
+    background: var(--video-bg);
+}
+.host-recovery p { flex-basis: 100%; margin-bottom: 6px; }
+.host-recovery .btn-primary, .host-recovery .btn-secondary { padding: 9px 12px; }
 .player-standby-ring { color: var(--accent); }
 .player-standby-sub { font-size: 14px; color: var(--muted); }
 .player-resolve-tools { margin-top: 12px; }

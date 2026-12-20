@@ -13,6 +13,8 @@ def run():
 
     def respond(route):
         url = urlsplit(route.request.url)
+        if url.hostname == 'otherhost.example':
+            return route.fulfill(content_type='text/html', body='<button>Play</button>')
         if url.hostname == 'slow-player.example':
             loading_player.append(route)
             return
@@ -41,18 +43,22 @@ def run():
                 for n in range(30, 0, -1)
             ]
             if url.path == '/api/royaldrama/detail':
-                return route.fulfill(json={'episodes': episodes, 'type': 'episode', 'servers': []})
+                return route.fulfill(json={'episodes': episodes, 'type': 'episode', 'servers': [
+                    {'name': 'Voe', 'url': 'https://voe.sx/e/mock'},
+                    {'name': 'Retired', 'url': 'https://strmup.cc/e/old'},
+                    {'name': 'Working host', 'url': 'https://otherhost.example/embed'}
+                ]})
             return route.fulfill(json={'results': episodes[:10] if 'royaldrama' in url.path else []})
         if params.get('q') == ['groups']:
             if 'sahid4u' in url.path:
                 return route.fulfill(json={'results': [
-                    {'name': 'فيلم Sample 2024 مترجم', 'type': 'movie', 'url': 'https://example.org/film'},
+                    {'name': 'فيلم Sample: The Return 2024 مترجم', 'type': 'movie', 'url': 'https://example.org/film'},
                     *[{'name': f'Show الموسم الاول الحلقة {n}', 'type': 'episode',
                        'url': f'https://example.org/ep/{n}'} for n in (10, 2, 1)]
                 ]})
             if 'faselhd' in url.path:
                 return route.fulfill(json={'results': [
-                    {'name': 'Sample', 'year': '2024', 'type': 'movie', 'post_id': 7,
+                    {'name': 'Sample – The Return', 'year': '2024', 'type': 'movie', 'post_id': 7,
                      'url': 'https://faselhd.online/movie/sample'}
                 ]})
             return route.fulfill(json={'results': []})
@@ -169,6 +175,18 @@ def run():
         expect(page.locator('.choice:visible')).to_have_count(3)
         page.get_by_role('button', name='Episode 4', exact=True).click()
         expect(page.locator('.ep-nav-title')).to_have_text('Episode 4')
+        fallback = page.locator('.host-recovery')
+        expect(fallback.locator('a')).to_have_attribute('href', 'https://voe.sx/e/mock')
+        expect(fallback.locator('a')).to_have_attribute('rel', 'noopener noreferrer')
+        expect(page.locator('.server-row .server-btn')).to_have_count(2)
+        page.locator('.player-resolve-btn').click()
+        expect(fallback.locator('a')).to_be_visible()
+        fallback.get_by_role('button', name='Try next server').click()
+        expect(fallback).to_have_count(0)
+        expect(frame).to_be_visible()
+        expect(frame).to_have_attribute('sandbox', 'allow-scripts allow-same-origin allow-presentation')
+        expect(frame).to_have_attribute('src', 'https://otherhost.example/embed')
+        page.frame_locator('.embed-frame-stage iframe').get_by_role('button').click()
         page.locator('.episode-nav').get_by_text('Next').click()
         expect(page.locator('.ep-nav-title')).to_have_text('Episode 5')
         page.locator('.episode-nav').get_by_text('Previous').click()

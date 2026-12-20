@@ -202,7 +202,8 @@ class EgyDeadAPI:
             text = message.select_one(".tgme_widget_message_text")
             if not text:
                 continue
-            photo = message.select_one(".tgme_widget_message_photo_wrap[style]")
+            photo = message.select_one(".tgme_widget_message_photo_wrap[style]") or message.select_one(
+                ".tgme_widget_message_video_thumb[style], .link_preview_right_image[style]")
             poster = ""
             if photo:
                 match = re.search(r"""background-image:\s*url\(['"]?([^)'"]+)""", photo["style"])
@@ -210,12 +211,17 @@ class EgyDeadAPI:
                     poster = web_link(match.group(1), ANNOUNCEMENTS_URL)
             for emoji in text.select("tg-emoji, .emoji"):
                 emoji.decompose()
-            headline = []
-            for part in text.children:
-                if part.name == "br":
-                    break
-                headline.append(part.get_text() if part.name else str(part))
-            name = self._clean_title("".join(headline).strip())
+            # A promotional line can precede the title. Preserve inline search
+            # highlights while splitting actual line breaks in the announcement.
+            for br in text.select("br"):
+                br.replace_with("\n")
+            lines = [line.strip() for line in text.get_text().splitlines() if line.strip()]
+            heading = next((line for line in lines if re.match(
+                r"^(?:مشاهدة\s+)?(?:فيلم|مسلسل|انمي|كرتون|سلسلة|جميع مواسم|كل مواسم)\s", line)), "")
+            if not heading:
+                heading = next((line for line in lines
+                                if not re.match(r"^(?:حصري[ااً]*|جديد|عاجل|الرابط|https?://)", line)), "")
+            name = self._clean_title(heading)
             for link in text.select("a[href]"):
                 url = self._title_link(link["href"], ANNOUNCEMENTS_URL)
                 if not url or url in results:
