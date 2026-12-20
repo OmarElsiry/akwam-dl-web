@@ -1,5 +1,6 @@
 import re, requests, html as html_mod, time
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, quote_plus
+from .provider_links import download_links, web_link
 
 WP_API = 'https://faselhd.rip/wp-json/wp/v2'
 AJAX_URL = 'https://faselhd.rip/wp-content/themes/timemovies/ajax.php'
@@ -75,12 +76,12 @@ def detect_type(title, slug, categories):
 
 class FaselhdAPI:
     def search(self, query, page=1):
-        url = f'{WP_API}/posts?search={query}&page={page}&per_page=20&_embed=1'
-        try:
-            r = safe_get(url)
-            posts = r.json()
-        except:
-            return []
+        url = f'{WP_API}/posts?search={quote_plus(query)}&page={page}&per_page=20&_embed=1'
+        r = safe_get(url, timeout=10)
+        r.raise_for_status()
+        posts = r.json()
+        if not isinstance(posts, list):
+            raise ValueError('Invalid FaselHD search response')
 
         results = []
         for p in posts:
@@ -190,7 +191,8 @@ class FaselhdAPI:
 
         item_type = detect_type(title, slug, categories)
 
-        servers = self._get_servers(post_id, link)
+        downloads = download_links(content, link or SITE_URL)
+        servers = self._get_servers(post_id, link, downloads)
 
         return {
             'id': post_id,
@@ -201,9 +203,11 @@ class FaselhdAPI:
             'type': item_type,
             'categories': categories,
             'servers': servers,
+            'downloads': list({d['url']: d for d in downloads}.values()),
+            'url': link,
         }
 
-    def _get_servers(self, post_id, page_url=None):
+    def _get_servers(self, post_id, page_url=None, downloads=None):
         """Get embed servers for a FaselHD post.
 
         The theme loads servers via AJAX using a POST_ID that differs from
@@ -221,6 +225,8 @@ class FaselhdAPI:
                 r = safe_get(page_url)
                 page_html = r.content.decode('utf-8', errors='replace')
 
+                if downloads is not None:
+                    downloads.extend(download_links(page_html, page_url))
                 pid_match = re.search(r'var\s+POST_ID\s*=\s*(\d+)', page_html)
                 if pid_match:
                     real_post_id = pid_match.group(1)
@@ -241,12 +247,12 @@ class FaselhdAPI:
         from concurrent.futures import ThreadPoolExecutor
         def _ajax(idx):
             try:
-                r = safe_post(AJAX_URL, {'post_id': real_post_id, 'server': str(idx)})
+                r = safe_post(AJAX_URL, {'post_id': real_post_id, 'server': str(idx)}, timeout=6)
                 d = r.json()
                 if not d.get('success'):
                     return idx, None
                 srcs = re.findall(r'src=["\']([^"\']+)["\']', d.get('iframe', ''))
-                return idx, (srcs[0] if srcs else None)
+                return idx, (web_link(srcs[0], page_url or SITE_URL) if srcs else None)
             except Exception:
                 return idx, None
 

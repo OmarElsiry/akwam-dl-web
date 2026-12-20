@@ -1,0 +1,90 @@
+"""Offline browser checks. Install Chromium with playwright install chromium."""
+from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
+
+from playwright.sync_api import sync_playwright, expect
+
+
+def run():
+    root = Path(__file__).parent
+    errors = []
+    pending = []
+
+    def respond(route):
+        url = urlsplit(route.request.url)
+        if url.hostname != 'app.test' or url.path.startswith('/static/'):
+            return route.abort()
+        if not url.path.startswith('/api/'):
+            return route.fulfill(path=root / (url.path[1:] or 'index.html'))
+        params = parse_qs(url.query)
+        if params.get('q') == ['slow']:
+            pending.append(route)
+            return
+        if url.path.endswith('/home'):
+            return route.fulfill(json={'items': []})
+        if params.get('q') == ['partial'] and 'wecima' in url.path:
+            return route.fulfill(status=503, json={'detail': 'offline'})
+        if not url.path.endswith('/search'):
+            return route.fulfill(status=502, json={})
+        source = url.path.split('/')[-2]
+        name = params['type'][0] if source == 'api' else source
+        item = {'name': name, 'url': 'https://example.org/' + name, 'type': 'movie'}
+        route.fulfill(json={'results': [item, item]})
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.route('**/*', respond)
+        page.add_init_script("localStorage.setItem('vortexFavorites', 'broken')")
+        page.goto('http://app.test/')
+        for width in [320, 390, 640, 768, 1120, 1440]:
+            page.set_viewport_size({'width': width, 'height': 800})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+        field = page.locator('#searchInput')
+        cards = page.locator('.result-item')
+        field.fill('فيلم & movie')
+        field.press('Enter')
+        expect(cards).to_have_count(7)
+        page.locator('.fav-toggle').first.click()
+        expect(page.locator('.fav-toggle.active')).to_have_count(1)
+        expect(page.locator('.fav-toggle.active')).to_be_focused()
+        library = page.locator('#favoritesBtn')
+        library.click()
+        filter_field = page.locator('#libraryFilter')
+        filter_field.fill('no matching title')
+        expect(page.locator('#favoritesList')).to_contain_text('No saved titles match')
+        filter_field.fill('')
+        expect(page.locator('.drawer-item')).to_have_count(1)
+        page.locator('#favoritesList .fav-toggle').click()
+        expect(filter_field).to_be_hidden()
+        expect(page.locator('#closeDrawer')).to_be_focused()
+        expect(page.locator('#resultsGrid .fav-toggle.active')).to_have_count(0)
+        page.keyboard.press('Escape')
+        expect(library).to_be_focused()
+        expect(page.get_by_role('button', name='Open series', exact=True).locator('.type-badge')).to_have_text('series')
+        field.fill('partial')
+        field.press('Enter')
+        expect(cards).to_have_count(6)
+        expect(page.locator('#searchStatus a')).to_have_attribute('href', 'https://wecima.cx/?s=partial')
+        page.locator('#providerEgydead').click()
+        field.fill('slow')
+        with page.expect_request('**/api/egydead/search?q=slow'):
+            field.press('Enter')
+        page.locator('#providerWecima').click()
+        field.fill('second')
+        field.press('Enter')
+        expect(cards).to_have_count(1)
+        with page.expect_response('**/api/egydead/search?q=slow'):
+            pending[0].fulfill(json={'results': []})
+        expect(cards).to_contain_text('wecima')
+        cards.click()
+        expect(page.locator('#modalList')).to_contain_text('Could not load')
+        page.keyboard.press('Escape')
+        expect(page.locator('#overlay')).to_be_hidden()
+        assert not errors, errors
+        browser.close()
+
+
+if __name__ == '__main__':
+    run()

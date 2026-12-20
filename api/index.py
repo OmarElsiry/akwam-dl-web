@@ -35,18 +35,21 @@ from .royaldrama_api import (
     get_category_items as royaldrama_category_items,
     get_detail as royaldrama_detail,
 )
-from .video_resolver import VideoResolver, ResolvedVideo
+from .video_resolver import VideoResolver, ResolvedVideo, media_extension
+from .media_files import attachment, check_public_request, download_media, file_type
 from fastapi.middleware.cors import CORSMiddleware
 
 from fastapi.responses import HTMLResponse, FileResponse, Response
 import os
 import httpx
 import uuid
+import urllib.parse as _up
 import time
 
 app = FastAPI(title="Vortex Media API")
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PUBLIC_ASSETS = {
+    "hls-1.6.13.min.js": "vendor/hls-1.6.13.min.js",
     "binance id  425075013.jpg": "binance id  425075013.jpg",
     "0xe21e3f2149caae5330702ca0e6cf6e66f668433f.jpg": "0xe21e3f2149caae5330702ca0e6cf6e66f668433f.jpg",
 }
@@ -124,7 +127,7 @@ class DownloadRequest(BaseModel):
 # ------------------------------------------------------------------ #
 
 @app.get("/api/search")
-async def search(q: str, type: str = "movie"):
+def search(q: str, type: str = "movie"):
     try:
         results = akwam.search(q, type)
         # Tag each result with its source
@@ -132,10 +135,10 @@ async def search(q: str, type: str = "movie"):
             r['source'] = 'akwam'
         return {"results": results}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail="Source search unavailable") from e
 
 @app.post("/api/episodes")
-async def get_episodes(req: LinkRequest):
+def get_episodes(req: LinkRequest):
     try:
         episodes = akwam.get_episodes(req.url)
         return {"episodes": episodes}
@@ -143,7 +146,7 @@ async def get_episodes(req: LinkRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/qualities")
-async def get_qualities(req: LinkRequest):
+def get_qualities(req: LinkRequest):
     try:
         qualities = akwam.get_qualities(req.url)
         return {"qualities": qualities}
@@ -151,7 +154,7 @@ async def get_qualities(req: LinkRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/resolve")
-async def resolve(req: LinkRequest):
+def resolve(req: LinkRequest):
     try:
         url = akwam.resolve_direct_url(req.url)
         return {"url": url}
@@ -159,46 +162,7 @@ async def resolve(req: LinkRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 def _resolve_watch_url(target_url: str):
-    """Extract direct MP4 URL from an Akwam watch/download page.
-
-    New site structure:
-      Watch page: <source src="https://s{id}.downet.net/.../{slug}.mp4" ...>
-      Download page: <a href="https://s{id}.downet.net/.../{slug}.mp4" download ...>
-
-    Returns (mp4_url, page_url) or (None, None).
-    """
-    import re as _re
-    import requests as _req
-
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-                      'AppleWebKit/537.36 (KHTML, like Gecko) '
-                      'Chrome/120.0.0.0 Safari/537.36',
-    }
-
-    try:
-        r = _req.get(target_url, headers=headers, timeout=30)
-        html = r.content.decode('utf-8', errors='replace')
-
-        src = _re.search(r'<source\s+src=["\']([^"\']+\.mp4)["\']', html)
-        if src:
-            return src.group(1), target_url
-
-        href = _re.search(r'href=["\']([^"\']+\.mp4)["\'][^>]*download', html)
-        if href:
-            return href.group(1), target_url
-
-        any_mp4 = _re.search(r'href=["\']([^"\']+\.mp4)["\']', html)
-        if any_mp4:
-            return any_mp4.group(1), target_url
-
-        any_mkv = _re.search(r'href=["\']([^"\']+\.mkv)["\']', html)
-        if any_mkv:
-            return any_mkv.group(1), target_url
-
-        return None, None
-    except Exception:
-        return None, None
+    return akwam.resolve_direct_url(target_url), target_url
 
 
 @app.get("/api/akwam-resolve-stream")
@@ -227,7 +191,7 @@ async def akwam_resolve_stream(url: str):
 
 
 @app.get("/api/akwam-stream")
-async def akwam_stream(url: str, request: Request):
+async def akwam_stream(url: str, request: Request, download: str = ""):
     """Resolve an Akwam page and proxy its media with byte-range support.
 
     Some Downet shards currently present an incomplete TLS chain, which makes
@@ -241,7 +205,7 @@ async def akwam_stream(url: str, request: Request):
     hostname = (parsed.hostname or '').lower().rstrip('.')
     if parsed.scheme not in ('http', 'https') or not hostname:
         raise HTTPException(status_code=400, detail="Invalid Akwam URL")
-    allowed_akwam_hosts = {'ak.sv', 'akwam.it', 'akwam.to'}
+    allowed_akwam_hosts = {'ak.sv', 'akwam.it', 'akwam.to', 'akwam.ss'}
     if hostname not in allowed_akwam_hosts:
         raise HTTPException(status_code=403, detail="Only Akwam pages are allowed")
 
@@ -264,9 +228,27 @@ async def akwam_stream(url: str, request: Request):
     if info.get('content_range'):
         response_headers['Content-Range'] = info['content_range']
 
+    chunks = upstream.iter_content(chunk_size=65536)
+    first = None
+    if info['status_code'] in (200, 206):
+        if 'text/html' in info['content_type'] or 'json' in info['content_type']:
+            upstream.close()
+            raise HTTPException(502, 'Akwam returned a page instead of video')
+        if download:
+            ext = 'mkv' if 'matroska' in info['content_type'] else 'mp4'
+            if info['status_code'] == 200 or (info.get('content_range') or '').startswith('bytes 0-'):
+                first = await asyncio.to_thread(next, chunks, b'')
+                ext = file_type(first, url)
+                if not ext:
+                    upstream.close()
+                    raise HTTPException(502, 'Invalid video response')
+            response_headers['Content-Disposition'] = attachment(download, ext)
+
     def stream_body():
         try:
-            yield from upstream.iter_content(chunk_size=65536)
+            if first:
+                yield first
+            yield from chunks
         finally:
             upstream.close()
 
@@ -360,10 +342,12 @@ async def egydead_search(q: str):
     """Search EgyDead for movies, series, seasons and episodes."""
     try:
         loop = asyncio.get_event_loop()
-        results = await loop.run_in_executor(None, egydead.search, q)
+        results = await asyncio.wait_for(loop.run_in_executor(None, egydead.search, q), timeout=28)
         return {"results": results}
+    except asyncio.TimeoutError as e:
+        raise HTTPException(status_code=504, detail="Source search timed out") from e
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail="Source search unavailable") from e
 
 @app.post("/api/egydead/seasons")
 async def egydead_seasons(req: LinkRequest):
@@ -412,10 +396,12 @@ async def wecima_search_ep(q: str):
     """Search Wecima for movies and series."""
     try:
         loop = asyncio.get_event_loop()
-        results = await loop.run_in_executor(None, wecima_search, q)
+        results = await asyncio.wait_for(loop.run_in_executor(None, wecima_search, q), timeout=28)
         return {"results": results}
+    except asyncio.TimeoutError as e:
+        raise HTTPException(status_code=504, detail="Source search timed out") from e
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail="Source search unavailable") from e
 
 @app.get("/api/wecima/categories")
 async def wecima_list_categories():
@@ -498,10 +484,12 @@ async def sahid4u_search_ep(q: str):
     """Search Sahid4u for movies and series."""
     try:
         loop = asyncio.get_event_loop()
-        results = await loop.run_in_executor(None, sahid4u_search, q)
+        results = await asyncio.wait_for(loop.run_in_executor(None, sahid4u_search, q), timeout=28)
         return {"results": results}
+    except asyncio.TimeoutError as e:
+        raise HTTPException(status_code=504, detail="Source search timed out") from e
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail="Source search unavailable") from e
 
 @app.post("/api/sahid4u/seasons")
 async def sahid4u_seasons_ep(req: LinkRequest):
@@ -556,10 +544,12 @@ async def faselhd_search(q: str):
     """Search FaselHD."""
     try:
         loop = asyncio.get_event_loop()
-        results = await loop.run_in_executor(None, faselhd.search, q)
+        results = await asyncio.wait_for(loop.run_in_executor(None, faselhd.search, q), timeout=28)
         return {"results": results}
+    except asyncio.TimeoutError as e:
+        raise HTTPException(status_code=504, detail="Source search timed out") from e
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail="Source search unavailable") from e
 
 @app.get("/api/faselhd/categories")
 async def faselhd_categories():
@@ -659,10 +649,12 @@ async def royaldrama_search_ep(q: str):
     """Search Royal-Drama (best-effort — the site's search is bot-protected)."""
     try:
         loop = asyncio.get_event_loop()
-        results = await loop.run_in_executor(None, royaldrama_search, q)
+        results = await asyncio.wait_for(loop.run_in_executor(None, royaldrama_search, q), timeout=28)
         return {"results": results}
+    except asyncio.TimeoutError as e:
+        raise HTTPException(status_code=504, detail="Source search timed out") from e
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail="Source search unavailable") from e
 
 @app.get("/api/royaldrama/home")
 async def royaldrama_home_ep():
@@ -771,7 +763,9 @@ async def resolve_embed(req: ResolveEmbedRequest):
         result = None
         used_specific_resolver = False
         embed_hostname = (_up.urlparse(req.url).hostname or '').lower()
-        if embed_hostname == 'govid.live' or embed_hostname.endswith('.govid.live'):
+        if not embed_hostname or _up.urlsplit(req.url).scheme not in ('http', 'https'):
+            raise HTTPException(400, 'Invalid player URL')
+        if not media_extension(req.url) and (embed_hostname == 'govid.live' or embed_hostname.endswith('.govid.live')):
             # FaselHD's Govid wrapper exposes the real HLS source as hex JS.
             # Its focused extractor is much faster and more reliable than the
             # generic yt-dlp/browser chain.
@@ -785,9 +779,9 @@ async def resolve_embed(req: ResolveEmbedRequest):
                     ext='m3u8' if specific['type'] == 'hls' else 'mp4',
                 )
         if result is None:
-            result = await video_resolver.resolve(
-                req.url, cookies=req.cookies, referer=req.referer)
-        if not result:
+            result = await asyncio.wait_for(video_resolver.resolve(
+                req.url, cookies=req.cookies, referer=req.referer), timeout=30)
+        if not result or not result.url:
             raise HTTPException(
                 status_code=502, 
                 detail="Could not resolve video URL from embed"
@@ -806,8 +800,14 @@ async def resolve_embed(req: ResolveEmbedRequest):
         # Cookie-backed results need the session proxy.  Media CDNs generally
         # validate the embed origin, while req.referer is only the partner page
         # used to unlock the embed itself.
-        if req.cookies:
-            sid = _store_session(req.cookies, embed_host + '/', embed_host)
+        media_ref = result.media_referer or (req.url if used_specific_resolver else embed_host + '/')
+        ref_parts = _up.urlsplit(media_ref)
+        origin = f'{ref_parts.scheme}://{ref_parts.netloc}'
+        cookies = result.media_cookies or req.cookies or []
+        sid = _store_session(cookies, media_ref, origin)
+        SESSION_STORE[sid]['media_url'] = result.url
+        response['download_url'] = f'/api/download/{sid}'
+        if cookies:
             # result.url is the captured media URL (m3u8 manifest OR direct file).
             target = result.url
             response["proxy_url"] = (
@@ -815,7 +815,12 @@ async def resolve_embed(req: ResolveEmbedRequest):
             )
         elif result.ext == 'm3u8':
             from .browser_extractor import _host_is_sahid4u
-            if _host_is_sahid4u(req.url):
+            if result.media_referer or media_extension(req.url) == 'm3u8':
+                response["proxy_url"] = (
+                    f"/api/hls-seg?url={quote(result.url, safe='')}"
+                    f"&ref={quote(media_ref, safe='')}"
+                )
+            elif _host_is_sahid4u(req.url):
                 # Sahid4u capture already produced the final signed master; the
                 # generic hls-proxy browser pass would rerun a consumed click.
                 response["proxy_url"] = (
@@ -841,9 +846,11 @@ async def resolve_embed(req: ResolveEmbedRequest):
             # consistent across hosts and byte-range seeking keeps working.
             response["proxy_url"] = (
                 f"/api/proxy-stream?url={quote(result.url, safe='')}"
-                f"&referer={quote(embed_host + '/', safe='')}"
+                f"&referer={quote(media_ref, safe='')}"
             )
         return response
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(504, 'The video host timed out') from exc
     except HTTPException:
         raise
     except Exception as e:
@@ -854,47 +861,27 @@ async def resolve_embed(req: ResolveEmbedRequest):
 #  Resolves embed URL and streams video directly as a file download.
 # ------------------------------------------------------------------ #
 
+@app.get("/api/download/{sid}")
+async def download_video(sid: str, filename: str = "video"):
+    """Use the same resolved file, referrer and session as the selected player."""
+    session = _get_session(sid)
+    if not session or not session.get('media_url'):
+        raise HTTPException(410, 'Link expired. Select the server again.')
+    return await download_media(session['media_url'], filename, {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                      '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Referer': session['referer'],
+        'Origin': session['host'],
+    }, session['cookies'])
+
+
 @app.post("/api/egydead/download")
 async def egydead_download(req: DownloadRequest):
-    """
-    Download a video from an EgyDead embed URL.
-    
-    Resolves the embed URL and streams the video directly to the client
-    as a file download, bypassing all ads.
-    """
-    if not req.url:
-        raise HTTPException(status_code=400, detail="Missing 'url' parameter")
+    """Keep the original endpoint compatible with the shared streaming path."""
+    data = await resolve_embed(ResolveEmbedRequest(url=req.url))
+    sid = data['download_url'].rsplit('/', 1)[1]
+    return await download_video(sid, req.filename or data.get('title') or 'video')
 
-    try:
-        # Resolve embed URL
-        resolved = await video_resolver.resolve(req.url)
-        if not resolved:
-            raise HTTPException(status_code=502, detail="Could not resolve video URL")
-
-        # Stream the video as a download
-        filename = req.filename or f"{resolved.title or 'video'}.{resolved.ext or 'mp4'}"
-        
-        async def download_generator():
-            async with httpx.AsyncClient(follow_redirects=True, verify=False, timeout=120.0) as client:
-                response = await client.get(resolved.url, headers={
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                    'Referer': req.url,
-                })
-                async for chunk in response.aiter_bytes(chunk_size=65536):
-                    yield chunk
-
-        return StreamingResponse(
-            download_generator(),
-            media_type='application/octet-stream',
-            headers={
-                'Content-Disposition': f'attachment; filename="{filename}"',
-                'Access-Control-Allow-Origin': '*',
-            }
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
 # ------------------------------------------------------------------ #
 #  Proxy Stream endpoint
@@ -942,12 +929,14 @@ async def proxy_stream(url: str, request: Request, referer: str = ""):
         'Referer': ref,
         'Origin': origin,
         'Accept': '*/*',
+        'Accept-Encoding': 'identity',
     }
     if range_header:
         headers['Range'] = range_header
 
     try:
-        client = httpx.AsyncClient(follow_redirects=True, verify=False, timeout=httpx.Timeout(30.0, read=120.0))
+        client = httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(20.0, read=120.0),
+                                   event_hooks={'request': [check_public_request]})
 
         # Stream the response
         req = client.build_request('GET', url, headers=headers)
@@ -955,7 +944,11 @@ async def proxy_stream(url: str, request: Request, referer: str = ""):
 
         # Determine content type
         content_type = response.headers.get('content-type', 'video/mp4')
-        content_length = response.headers.get('content-length')
+        if ('text/html' in content_type.lower() or 'application/json' in content_type.lower()) and response.is_success:
+            await response.aclose()
+            await client.aclose()
+            raise HTTPException(502, 'Media host returned a page instead of video')
+        content_length = response.headers.get('content-length') if not response.headers.get('content-encoding') else None
         content_range = response.headers.get('content-range')
         accept_ranges = response.headers.get('accept-ranges', 'bytes')
 
@@ -987,6 +980,10 @@ async def proxy_stream(url: str, request: Request, referer: str = ""):
             headers=resp_headers,
             media_type=content_type
         )
+    except HTTPException:
+        if 'client' in locals():
+            await client.aclose()
+        raise
     except httpx.HTTPError as e:
         if 'response' in locals():
             await response.aclose()
@@ -1004,8 +1001,6 @@ async def proxy_stream(url: str, request: Request, referer: str = ""):
 #  manifest + every variant/segment through our server (injecting the
 #  required Referer) so the client can play it.
 # ------------------------------------------------------------------ #
-
-import urllib.parse as _up
 
 _HLS_SEG_CT = 'application/vnd.apple.mpegurl'
 
@@ -1167,21 +1162,22 @@ async def hls_segment(url: str, request: Request, ref: str = ""):
             'Referer': referrer,
             'Origin': ref_origin,
             'Accept': '*/*',
+            'Accept-Encoding': 'identity',
         }
         range_header = request.headers.get('Range')
         if range_header:
             upstream_headers['Range'] = range_header
-        async with httpx.AsyncClient(follow_redirects=True, verify=False, timeout=httpx.Timeout(30.0, read=120.0)) as client:
+        async with httpx.AsyncClient(follow_redirects=True, event_hooks={'request': [check_public_request]},
+                                     timeout=httpx.Timeout(20.0, read=120.0)) as client:
             resp = await client.get(
                 url,
                 headers=upstream_headers,
             )
             content_type = resp.headers.get('content-type', 'video/mp2t')
             body = resp.content
-            if ('mpegurl' in content_type.lower()
-                    or (body and body[:200].lstrip().startswith(b'#EXTM3U'))):
+            if resp.status_code in (200, 206) and body[:200].lstrip(b'\xef\xbb\xbf \t\r\n').startswith(b'#EXTM3U'):
                 rewritten = _rewrite_hls(
-                    body.decode('utf-8', 'replace'), url, referrer)
+                    body.decode('utf-8-sig', 'replace'), str(getattr(resp, 'url', url)), referrer)
                 return Response(
                     content=rewritten,
                     media_type=_HLS_SEG_CT,
@@ -1199,6 +1195,8 @@ async def hls_segment(url: str, request: Request, ref: str = ""):
                 ('content-range', 'Content-Range'),
                 ('content-length', 'Content-Length'),
             ):
+                if source == 'content-length' and resp.headers.get('content-encoding'):
+                    continue
                 if resp.headers.get(source):
                     response_headers[target] = resp.headers[source]
             return Response(
@@ -1246,6 +1244,7 @@ async def media_proxy(sid: str, url: str, request: Request):
         'Referer': referer,
         'Origin': origin.rstrip('/'),
         'Accept': '*/*',
+        'Accept-Encoding': 'identity',
     }
     range_hdr = request.headers.get('Range')
     if range_hdr:
@@ -1253,13 +1252,17 @@ async def media_proxy(sid: str, url: str, request: Request):
 
     try:
         client = httpx.AsyncClient(
-            follow_redirects=True, verify=False,
-            timeout=httpx.Timeout(30.0, read=120.0),
+            follow_redirects=True, event_hooks={'request': [check_public_request]},
+            timeout=httpx.Timeout(20.0, read=120.0),
         )
         req = client.build_request(
             'GET', url, headers=headers, cookies=cookie_dict)
         resp = await client.send(req, stream=True)
         ct = resp.headers.get('content-type', '')
+        if 'html' in ct.lower() or 'json' in ct.lower():
+            await resp.aclose()
+            await client.aclose()
+            raise HTTPException(502, 'Invalid media response')
         media_name = parsed.path.lower().rsplit('/', 1)[-1]
         looks_like_hls = (
             'mpegurl' in ct.lower()
@@ -1293,7 +1296,7 @@ async def media_proxy(sid: str, url: str, request: Request):
             if body and body[:200].lstrip().startswith('#EXTM3U'):
                 rewritten = _rewrite_hls_to(
                     body,
-                    url,
+                    str(getattr(resp, 'url', url)),
                     lambda u: f"/api/media-proxy?sid={sid}&url={_up.quote(u, safe='')}",
                 )
                 return Response(
@@ -1310,6 +1313,8 @@ async def media_proxy(sid: str, url: str, request: Request):
         }
         for header in ('Content-Range', 'Content-Length', 'ETag', 'Last-Modified'):
             value = resp.headers.get(header)
+            if header == 'Content-Length' and resp.headers.get('content-encoding'):
+                continue
             if value:
                 response_headers[header] = value
 
@@ -1349,7 +1354,7 @@ async def media_proxy(sid: str, url: str, request: Request):
 def _rewrite_hls_to(text: str, manifest_url: str, proxy_for) -> str:
     """Rewrite every URL in an HLS playlist through the given proxy builder."""
     import re as _re
-    base = _up.urljoin(manifest_url, '.')
+    base = manifest_url
     out = []
     for line in text.splitlines():
         stripped = line.strip()

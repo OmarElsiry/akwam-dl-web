@@ -1,7 +1,10 @@
 import html as html_lib
 import re
 import warnings
-from urllib.parse import urljoin, urlparse
+
+from bs4 import BeautifulSoup
+from .provider_links import web_link
+from urllib.parse import urljoin, urlparse, quote_plus, unquote
 
 from requests import get
 from requests.exceptions import SSLError
@@ -19,10 +22,13 @@ def safe_get(url, **kwargs):
     return get(url, **kwargs)
 
 
+_AKWAM_CDN_DOMAINS = ('downet.net', 'dl365s.com')
+
+
 def _is_downet_url(url):
-    """Return True only for Downet's CDN itself, never lookalike hosts."""
+    """Return True only for Akwam's known media CDNs, never lookalike hosts."""
     hostname = (urlparse(url).hostname or '').lower().rstrip('.')
-    return hostname == 'downet.net' or hostname.endswith('.downet.net')
+    return any(hostname == d or hostname.endswith('.' + d) for d in _AKWAM_CDN_DOMAINS)
 
 
 def _extract_media_url(page_html, page_url):
@@ -41,54 +47,49 @@ def _extract_media_url(page_html, page_url):
 
 
 def _get_downet_media(session, media_url, **kwargs):
-    """Fetch media with a host-scoped fallback for Downet's broken TLS chain."""
+    """Fetch media with a host-scoped fallback for Akwam CDN broken TLS chains."""
     try:
         return session.get(media_url, **kwargs)
     except SSLError:
         if not _is_downet_url(media_url):
             raise
 
-        # Downet currently sends an incomplete certificate chain from some CDN
-        # shards. Keep verification enabled everywhere else and retry only this
-        # exact provider host so Akwam playback can still use byte ranges.
+        # Akwam CDN shards (downet.net / dl365s.com) currently send an incomplete
+        # certificate chain. Keep verification enabled everywhere else and retry
+        # only these exact provider hosts so Akwam playback can use byte ranges.
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', InsecureRequestWarning)
             return session.get(media_url, verify=False, **kwargs)
 
 class AkwamAPI:
-    def __init__(self, base_url="https://ak.sv/"):
-        try:
-            r = safe_get(base_url)
-            self.base_url = r.url.rstrip('/')
-        except:
-            self.base_url = base_url.rstrip('/')
-        self.search_url = self.base_url + '/search?q='
+    def __init__(self, base_url="https://akwam.ss/"):
+        self.base_url = base_url.rstrip('/')
+
+    @staticmethod
+    def _links(response, section):
+        response.raise_for_status()
+        if b'Just a moment...' in response.content or b'page-akwam' in response.content:
+            raise RuntimeError('Akwam returned a landing page')
+        results = {}
+        for href in re.findall(r"""href\s*=\s*["']([^"']+)["']""", response.content.decode(errors='replace'), re.I):
+            url = urljoin(response.url, html_lib.unescape(href)).split('#')[0]
+            parsed = urlparse(url)
+            if parsed.hostname != urlparse(response.url).hostname or parsed.scheme not in ('http', 'https'):
+                continue
+            if not re.match(rf'^/{re.escape(section)}/[0-9]+(?:/|$)', parsed.path):
+                continue
+            name = unquote(parsed.path.rstrip('/').split('/')[-1]).replace('-', ' ').title()
+            results[url] = {'name': name, 'url': url}
+        return list(results.values())
 
     def search(self, query, type='movie', page=1):
-        query = query.replace(' ', '+')
-        url = f'{self.search_url}{query}&section={type}&page={page}'
-        response = safe_get(url)
-        page_content = response.content.decode()
-        pattern = rf'({self.base_url}/{type}/\d+/.*?)["\s]'
-        matches = re.findall(pattern, page_content)
-        results = []
-        for match in matches:
-            name = match.split('/')[-1].replace('-', ' ').title()
-            if not any(r['url'] == match for r in results):
-                results.append({'name': name, 'url': match})
-        return results
+        if type not in ('movie', 'series'):
+            raise ValueError('Unknown content type')
+        url = f'{self.base_url}/search?q={quote_plus(query)}&section={type}&page={page}'
+        return self._links(safe_get(url, timeout=12), type)
 
     def get_episodes(self, series_url):
-        response = safe_get(series_url)
-        page_content = response.content.decode()
-        pattern = rf'({self.base_url}/episode/\d+[^"\s]*)'
-        matches = re.findall(pattern, page_content)
-        episodes = []
-        for match in matches:
-            name = match.split('/')[-1].replace('-', ' ').title()
-            if not any(e['url'] == match for e in episodes):
-                episodes.append({'name': name, 'url': match})
-        return episodes[::-1]
+        return self._links(safe_get(series_url), 'episode')[::-1]
 
     def get_qualities(self, content_url):
         """Parse quality tabs from an Akwam movie/series page.
@@ -99,59 +100,47 @@ class AkwamAPI:
           - Download link: <a href="https://akwam.it/download/{id}/{movie_id}/{slug}">تحميل</a>
           - Size: <span class="font-size-14 mr-auto">863.1 MB</span>
         """
-        response = safe_get(content_url)
+        response = safe_get(content_url, timeout=12)
         html = response.content.decode('utf-8', errors='replace')
 
-        # Extract quality tabs: tab id -> quality label
-        tab_pattern = re.compile(r'<a\s+href="#(tab-\d+)"[^>]*>\s*(\d+p)\s*</a>')
-        tab_matches = tab_pattern.findall(html)
-
-        avail_qualities = []
-        for tab_id, quality_label in tab_matches:
-            # Find the tab-content div for this tab
-            tab_block_pattern = re.compile(
-                rf'<div\s+class="tab-content\s+quality"[^>]*?id="{re.escape(tab_id)}"[^>]*>'
-                r'(.*?)</div>\s*</div>',
-                re.DOTALL
-            )
-            tab_block = tab_block_pattern.search(html)
-            if not tab_block:
+        response.raise_for_status()
+        page_url = response.url if isinstance(response.url, str) else content_url
+        soup = BeautifulSoup(html, 'html.parser')
+        choices = {}
+        for tab in soup.select('a[href^="#tab-"]'):
+            block = soup.find(id=tab['href'][1:])
+            if not block:
                 continue
-
-            tab_html = tab_block.group(1)
-
-            # Extract watch URL
-            watch_match = re.search(
-                r'<a\s+href="(https?://[^"]+/watch/\d+/[^"]+)"[^>]*class="[^"]*link-show[^"]*"',
-                tab_html
-            )
-            watch_url = watch_match.group(1) if watch_match else None
-
-            # Extract download URL and size
-            dl_match = re.search(
-                r'<a\s+href="(https?://[^"]+/download/\d+/[^"]+)"[^>]*class="[^"]*link-download[^"]*">'
-                r'.*?<span\s+class="font-size-14\s+mr-auto">([^<]+)</span>',
-                tab_html,
-                re.DOTALL
-            )
-            dl_url = dl_match.group(1) if dl_match else None
-            size = dl_match.group(2).strip() if dl_match else 'Unknown'
-
-            # Akwam watch pages expose every quality as <source> tags with the
-            # highest quality first, even when the selected watch URL belongs
-            # to a lower quality.  The matching download page is quality-
-            # specific, so use it for resolution and protected playback.
-            link_id = dl_url or watch_url or ''
-
-            avail_qualities.append({
-                'quality': quality_label,
-                'link_id': link_id,
-                'watch_url': watch_url or '',
-                'download_url': dl_url or '',
-                'size': size,
-            })
-
-        return avail_qualities
+            watch = download = size = ''
+            for a in block.select('a[href]'):
+                url = web_link(a['href'], page_url)
+                if not url:
+                    continue
+                path = urlparse(url).path
+                if path.startswith('/watch/'):
+                    watch = url
+                elif path.startswith(('/download/', '/link/')):
+                    download = url
+                    label = a.select_one('.mr-auto')
+                    size = label.get_text(' ', strip=True) if label else ''
+            target = download or watch
+            if target:
+                choices[target] = {
+                    'quality': tab.get_text(' ', strip=True) or 'Original',
+                    'link_id': target, 'watch_url': watch,
+                    'download_url': download, 'size': size,
+                }
+        if not choices:
+            for anchor in soup.select('a[href]'):
+                url = web_link(anchor['href'], page_url)
+                if not re.match(r'^/(?:link|download)/[0-9]+', urlparse(url).path):
+                    continue
+                label = anchor.get('data-quality') or anchor.get_text(' ', strip=True)
+                choices[url] = {
+                    'quality': label or 'Original', 'link_id': url, 'watch_url': '',
+                    'download_url': url, 'size': '',
+                }
+        return list(choices.values())
 
     def get_download_links(self, content_url_or_link_id):
         """Return all download URLs from the quality tabs."""
@@ -172,7 +161,8 @@ class AkwamAPI:
             target_url = HTTP + target_url
 
         try:
-            r = safe_get(target_url)
+            r = safe_get(target_url, timeout=12)
+            r.raise_for_status()
             html = r.content.decode('utf-8', errors='replace')
 
             return _extract_media_url(html, r.url)
@@ -208,6 +198,7 @@ class AkwamAPI:
         headers = {
             'Referer': page_url or target_url,
             'Accept': '*/*',
+            'Accept-Encoding': 'identity',
         }
         if range_header:
             headers['Range'] = range_header

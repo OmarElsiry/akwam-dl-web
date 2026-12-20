@@ -1,5 +1,8 @@
 import re, json, base64
 import requests as _req
+from urllib.parse import quote_plus
+from bs4 import BeautifulSoup
+from .provider_links import web_link, download_links
 
 BASE = "https://wecima.cx"
 
@@ -18,27 +21,18 @@ def _decode_url(data: str) -> str | None:
     """Decode Wecima's base64-encoded URL."""
     if not data:
         return None
-    try:
-        # Try standard pattern first: "aHR0c" + data
-        cleaned = data.replace("+", "")
-        full = "aHR0c" + cleaned
-        return base64.b64decode(full).decode("utf-8")
-    except Exception:
-        pass
-    try:
-        # Try direct base64 decode (data may include full protocol)
-        return base64.b64decode(data).decode("utf-8")
-    except Exception:
-        pass
-    try:
-        # Try prepending "aHR0cDovL" (http://) or "aHR0cHM6Ly8" (https://)
-        for prefix in ["aHR0cHM6Ly8", "aHR0cDovLw"]:
-            try:
-                return base64.b64decode(prefix + cleaned).decode("utf-8")
-            except Exception:
-                continue
-    except Exception:
-        pass
+    if data.startswith(('https://', 'http://', '//', '/')):
+        return web_link(data, BASE) or None
+    # Some pages omit the base64 prefix. A successful UTF-8 decode is
+    # insufficient by itself, since a wrong prefix can also leave valid text.
+    for encoded in (data, 'aHR0c' + data, 'aHR0c' + data.replace('+', ''),
+                    'aHR0cHM6Ly8' + data, 'aHR0cDovLw' + data):
+        try:
+            raw = base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)).decode()
+            if raw.startswith(('https://', 'http://', '//')):
+                return web_link(raw, BASE) or None
+        except (ValueError, UnicodeError):
+            continue
     return None
 
 
@@ -68,7 +62,7 @@ def _post_form(url: str, form: dict) -> str | None:
     h = {**HEADERS, "Content-Type": "application/x-www-form-urlencoded",
          "X-Requested-With": "XMLHttpRequest"}
     try:
-        r = _req.post(url, data=form, headers=h, timeout=30)
+        r = _req.post(url, data=form, headers=h, timeout=12)
         r.raise_for_status()
         return r.content.decode("utf-8", errors="replace")
     except Exception:
@@ -90,15 +84,19 @@ def search(query: str) -> list[dict]:
         return _search_fallback(query)
 
     results = []
-    for item in payload.get("results", []):
-        istv = item.get("istv", 0)  # 0=movie (/watch/), 1=series (/series/)
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        return _search_fallback(query)
+    for item in payload["results"]:
+        istv = str(item.get("istv", 0)).lower() in ("1", "true")
         slug = item.get("slug", "")
+        if not slug or not item.get("title"):
+            continue
         results.append({
             "name": item.get("title", ""),
             "url": f"{BASE}/{'watch' if istv == 0 else 'series'}/{slug}",
             "slug": slug,
             "year": str(item.get("year", "")).strip("()"),
-            "poster": item.get("image", item.get("poster", "")),
+            "poster": web_link(item.get("image") or item.get("poster"), BASE),
             "type": "movie" if istv == 0 else "series",
             "source": "wecima",
         })
@@ -107,9 +105,9 @@ def search(query: str) -> list[dict]:
 
 def _search_fallback(query: str) -> list[dict]:
     """Fallback: scrape ?s= page."""
-    html = _fetch(f"{BASE}/?s={query.replace(' ', '+')}")
-    if not html:
-        return []
+    html = _fetch(f"{BASE}/?s={quote_plus(query)}", timeout=12)
+    if not html or 'Just a moment...' in html:
+        raise RuntimeError('Wecima search is unavailable')
     return _parse_grid_items(html)
 
 
@@ -197,9 +195,9 @@ def _parse_grid_items(html: str) -> list[dict]:
         link_m = re.search(r'<a[^>]*href="([^"]+)"', block)
         if not link_m:
             continue
-        href = link_m.group(1)
-        if not href.startswith("http"):
-            href = BASE + href
+        href = web_link(link_m.group(1), BASE)
+        if not href:
+            continue
 
         # Title from h2
         title_m = re.search(r'<h2[^>]*>(.*?)</h2>', block, re.DOTALL)
@@ -329,48 +327,22 @@ def _extract_servers(html: str) -> list[dict]:
     """Extract streaming servers using multiple fallback patterns."""
     servers = []
 
-    # ── Pattern 1: <btn data-xpage data-url class="hoverable activable"> <strong> ──
-    for m in re.finditer(
-        r'<btn[^>]*data-xpage="([^"]+)"[^>]*data-url="([^"]+)"[^>]*'
-        r'class="hoverable activable"[^>]*>.*?<strong>(.*?)</strong>',
-        html, re.DOTALL
-    ):
-        url = _decode_url(m.group(2))
-        if url:
-            servers.append({
-                "name": m.group(3).strip(),
-                "url": url,
-                "xpage": m.group(1),
-            })
-
-    # ── Pattern 2: Any element with data-xpage + data-url + class containing 'hoverable' ──
-    if not servers:
-        for m in re.finditer(
-            r'<(\w+)[^>]*data-xpage="([^"]+)"[^>]*data-url="([^"]+)"[^>]*'
-            r'class="[^"]*hoverable[^"]*"[^>]*>.*?<strong>(.*?)</strong>',
-            html, re.DOTALL
-        ):
-            url = _decode_url(m.group(3))
-            if url:
-                servers.append({
-                    "name": m.group(4).strip(),
-                    "url": url,
-                    "xpage": m.group(2),
-                })
-
-    # ── Pattern 3: data-xpage + data-url without strong tag ──
-    if not servers:
-        for m in re.finditer(
-            r'data-xpage="([^"]+)"[^>]*data-url="([^"]+)"',
-            html
-        ):
-            url = _decode_url(m.group(2))
-            if url:
-                servers.append({
-                    "name": f"Server {len(servers) + 1}",
-                    "url": url,
-                    "xpage": m.group(1),
-                })
+    soup = BeautifulSoup(html, 'html.parser')
+    seen = set()
+    for element in soup.select('[data-url]'):
+        if element.has_attr('data-href') or 'download-item' in element.get('class', []):
+            continue
+        url = _decode_url(element.get('data-url'))
+        if not url or url in seen:
+            continue
+        label = element.find('strong')
+        if not label and not element.has_attr('data-xpage') and element.name != 'btn':
+            continue
+        seen.add(url)
+        servers.append({
+            'name': label.get_text(' ', strip=True) if label else f'Server {len(servers)+1}',
+            'url': url, 'xpage': element.get('data-xpage', ''),
+        })
 
     # ── Pattern 4: Any element with data-url attribute that base64 decodes ──
     if not servers:
@@ -430,36 +402,23 @@ def _extract_servers(html: str) -> list[dict]:
 
 def _extract_downloads(html: str) -> list[dict]:
     """Extract download links."""
-    downloads = []
-    for block in re.finditer(
-        r'<li[^>]*class="download-item openLinkDown"[^>]*data-xpage="([^"]+)"[^>]*'
-        r'data-href="([^"]+)"[^>]*>(.*?)</li>',
-        html, re.DOTALL
-    ):
-        url = _decode_url(block.group(2))
+    downloads = {}
+    soup = BeautifulSoup(html, 'html.parser')
+    for row in soup.select('.download-item[data-href], .openLinkDown[data-href]'):
+        url = _decode_url(row['data-href'])
         if not url:
             continue
-
-        inner = block.group(3)
-
-        res_m = re.search(r'<span class="resolution">(.*?)</span>', inner)
-        resolution = res_m.group(1).strip() if res_m else ""
-
-        size_m = re.search(r'<span class="size">(.*?)</span>', inner)
-        size = size_m.group(1).strip() if size_m else ""
-
-        quality_m = re.search(r'<span class="quality">(.*?)</span>', inner)
-        quality = quality_m.group(1).strip() if quality_m else ""
-
-        downloads.append({
-            "name": resolution or "Download",
-            "url": url,
-            "resolution": resolution,
-            "size": size,
-            "quality": quality,
-            "xpage": block.group(1),
-        })
-    return downloads
+        info = {}
+        for field in ('resolution', 'quality', 'size'):
+            element = row.select_one('.' + field)
+            info[field] = element.get_text(' ', strip=True) if element else ''
+        downloads[url] = {
+            **info, 'url': url, 'name': info['resolution'] or 'Download',
+            'xpage': row.get('data-xpage', ''),
+        }
+    for item in download_links(html, BASE):
+        downloads.setdefault(item['url'], item)
+    return list(downloads.values())
 
 
 # ──────────────────────────────────────────────

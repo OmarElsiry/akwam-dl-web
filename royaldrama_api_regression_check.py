@@ -56,3 +56,26 @@ def test_detail_extracts_all_unique_servers(monkeypatch):
         {"name": "One", "url": "https://vid.example/e/one"},
         {"name": "Two", "url": "https://other.example/e/two"},
     ]
+
+
+def test_detail_extracts_downloads_page(monkeypatch):
+    watch = '<a href="https://e.royal-drama.com/downloads.php?vid=movie">Download</a>'
+    view = '<li data-embed="&lt;iframe src=\'https://vid.example/e/one\'&gt;&lt;/iframe&gt;"><a><strong>One</strong></a></li>'
+    dl_page = '''
+      <a href="https://voe.sx/soly68d4h0xk">Voe</a>
+      <a href="https://translate.google.com/website?sl=auto&amp;tl=ar&amp;hl&amp;u=https://mxdrop.to/f/abc123">Mxdrop</a>
+      <a href="https://t.me/royaldrama">Telegram</a>
+      <a href="https://e.royal-drama.com/home16">Home</a>
+    '''
+    def fake_fetch(url, timeout=30):
+        if "downloads.php" in url:
+            return dl_page
+        if "view.php" in url:
+            return view
+        return watch
+    monkeypatch.setattr("api.royaldrama_api._fetch", fake_fetch)
+    detail = get_detail("https://e.royal-drama.com/watch.php?vid=movie")
+    assert detail["downloads"] == [
+        {"name": "Voe", "url": "https://voe.sx/soly68d4h0xk", "quality": ""},
+        {"name": "Mxdrop", "url": "https://mxdrop.to/f/abc123", "quality": ""},
+    ]

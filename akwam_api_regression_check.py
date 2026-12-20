@@ -12,6 +12,22 @@ from api.akwam_api import (
 
 
 class AkwamMediaTests(unittest.TestCase):
+    def test_search_uses_redirect_origin_and_encodes_query(self):
+        response = Mock(
+            url='https://catalog.example/search?q=rock',
+            content=b"""<a href="/movie/23/rock-roll"></a>
+                <a href='https://catalog.example/movie/23/rock-roll'></a>
+                <a href="https://outside.example/movie/23/other"></a>
+                <a href="/series/55/show"></a>""",
+        )
+        with patch('api.akwam_api.safe_get', return_value=response) as fetch:
+            api = AkwamAPI('https://entry.example/')
+            fetch.assert_not_called()
+            self.assertEqual(api.search('rock & roll'), [
+                {'name': 'Rock Roll', 'url': 'https://catalog.example/movie/23/rock-roll'}
+            ])
+            self.assertIn('q=rock+%26+roll&section=movie', fetch.call_args.args[0])
+
     def test_quality_resolution_prefers_quality_specific_download_page(self):
         page = '''
         <a href="#tab-1">480p</a>
@@ -44,7 +60,9 @@ class AkwamMediaTests(unittest.TestCase):
 
     def test_downet_host_check_rejects_lookalikes(self):
         self.assertTrue(_is_downet_url('https://s205d1.downet.net/video.mp4'))
+        self.assertTrue(_is_downet_url('https://s203d1.dl365s.com/download/1/2/video.mp4'))
         self.assertFalse(_is_downet_url('https://downet.net.example/video.mp4'))
+        self.assertFalse(_is_downet_url('https://dl365s.com.example/video.mp4'))
 
     def test_tls_fallback_is_limited_to_downet(self):
         response = Mock()

@@ -6,6 +6,7 @@ from api.browser_extractor import PARTNER_REFERERS
 
 def run():
     assert 'https://shhahhid4u.com/' in PARTNER_REFERERS
+    assert 'https://shahidfuryu.day/' in PARTNER_REFERERS
     assert sahid4u_api._is_challenge_page('<title>Just a moment...</title>')
     assert sahid4u_api._is_challenge_page('<title>Attention Required! | Cloudflare</title><div id="cf-error-details">')
     assert not sahid4u_api._is_challenge_page('<title>Real content</title>')
@@ -36,7 +37,10 @@ def run():
                 </script>
             '''
         if '/download/' in url:
-            return '<a href="/quality/720p" class="btn btn-gray">720p</a>'
+            return (
+                '<a href="/quality/720p" class="btn btn-gray">720p</a>'
+                '<a href="https://sahid4u.com/film/example" class="btn download">العودة للتفاصيل</a>'
+            )
         return '<title>Example episode</title>'
 
     with patch.object(sahid4u_api, '_fetch', side_effect=fake_fetch):

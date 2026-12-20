@@ -9,8 +9,10 @@ we use multiple strategies:
 
 import re, json, os
 from urllib.parse import quote_plus, urlsplit, urlunsplit
+from .provider_links import download_links, web_link
+from html import unescape
 
-FALLBACK_DOMAIN = "https://shhahhid4u.com"
+FALLBACK_DOMAIN = "https://shahidfuryu.day"
 
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -90,13 +92,11 @@ def _extract_links(html, base_url=FALLBACK_DOMAIN):
     """Extract all <a> links with names from HTML."""
     links = []
     for m in re.finditer(r'<a[^>]*href=(["\'])([^"\']+)\1[^>]*>([\s\S]*?)</a>', html, re.DOTALL | re.IGNORECASE):
-        href = m.group(2).strip()
+        href = web_link(m.group(2), base_url)
         inner = m.group(3)
-        if href.startswith('/'):
-            href = base_url + href
-        if not href.startswith('http'):
+        if not href:
             continue
-        name = _extract_name(inner, href)
+        name = unescape(_extract_name(inner, href))
         links.append({'href': href, 'name': name})
     return links
 
@@ -267,6 +267,88 @@ def _session_with_watch_page(watch_url, timeout=12):
     return s, html
 
 
+def _resolve_watch_servers_v2(watch_url, timeout=12):
+    """Resolve servers on current Shahid4u /watch/ pages via POST /watch/resolve."""
+    try:
+        session, html = _session_with_watch_page(watch_url, timeout=timeout)
+    except Exception:
+        return []
+
+    srv_m = re.search(r'const\s+servers\s*=\s*(\[[\s\S]*?\])\s*;', html)
+    key_m = re.search(r'const\s+watchResolveKey\s*=\s*"([^"]+)"', html)
+    url_m = re.search(r'const\s+resolveUrl\s*=\s*"([^"]+)"', html)
+    csrf_m = re.search(r'const\s+csrfToken\s*=\s*"([^"]+)"', html)
+    if not (srv_m and key_m and url_m and csrf_m):
+        return []
+
+    try:
+        raw_servers = json.loads(srv_m.group(1))
+    except json.JSONDecodeError:
+        return []
+
+    parsed = urlsplit(watch_url)
+    origin = f'{parsed.scheme}://{parsed.netloc}'
+    resolve_url = web_link(url_m.group(1).replace('\\/', '/'), origin)
+    if not resolve_url:
+        return []
+
+    from urllib.parse import quote as _q
+    safe_referer = _q(watch_url, safe=":/?#[]@!$&'()*+,;=%")
+    headers = {
+        **HEADERS,
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        'X-CSRF-TOKEN': csrf_m.group(1),
+        'X-Requested-With': 'XMLHttpRequest',
+        'Referer': safe_referer,
+        'Origin': origin,
+    }
+
+    resolved = []
+    seen = set()
+    for srv in raw_servers[:12]:
+        token = srv.get('resolve_token')
+        if not token:
+            continue
+        try:
+            resp = session.post(
+                resolve_url,
+                json={'key': key_m.group(1), 'token': token},
+                headers=headers,
+                timeout=6,
+                impersonate='chrome120',
+            )
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if not data or not data.get('ok') or not isinstance(data.get('url'), str):
+                continue
+            mirror_url = web_link(data['url'], origin)
+            if not mirror_url:
+                continue
+            embed_page = session.get(
+                mirror_url,
+                headers={**HEADERS, 'Referer': safe_referer},
+                timeout=6,
+                impersonate='chrome120',
+                allow_redirects=True,
+            )
+            iframe_m = re.search(r'<iframe[^>]+src=["\']([^"\']+)["\']', embed_page.text or '', re.IGNORECASE)
+            embed_url = web_link(iframe_m.group(1), embed_page.url) if iframe_m else ''
+            if not embed_url or embed_url in seen:
+                continue
+            seen.add(embed_url)
+            resolved.append({
+                'name': srv.get('name') or f'Server {len(resolved) + 1}',
+                'url': embed_url,
+                'embed_url': embed_url,
+                'id': srv.get('id'),
+            })
+        except Exception:
+            continue
+    return resolved
+
+
 def _parse_server_key_names(html):
     """Extract ordered (server_key, display_name) pairs from the /watch/ page."""
     pairs = []
@@ -355,7 +437,7 @@ def get_content_servers(content_url):
             raw = json.loads(m.group(1))
             return [{
                 'name': s.get('name', f'Server {i+1}'),
-                'url': s.get('url', ''),
+                'url': web_link(s.get('url') or s.get('embed_url'), watch_url),
                 'id': s.get('id'),
             } for i, s in enumerate(raw)]
         except json.JSONDecodeError:
@@ -363,9 +445,15 @@ def get_content_servers(content_url):
 
     legacy_iframes = re.findall(r'<iframe[^>]+src=["\']([^"\']+)["\']', legacy_html or '', re.IGNORECASE)
     if legacy_iframes:
-        return [{'name': 'Embed', 'url': legacy_iframes[0]}]
+        return [{'name': 'Embed', 'url': web_link(legacy_iframes[0], watch_url)}]
 
-    # New flow: /watch/ page ships server keys + CSRF; each embed is only
+    # New 2026 flow on shahidfuryu.day: inline ``const servers = [...]`` with
+    # resolve_token, watchResolveKey, resolveUrl, and csrfToken.
+    v2_servers = _resolve_watch_servers_v2(watch_url)
+    if v2_servers:
+        return v2_servers
+
+    # Alternate flow: /watch/ page ships server keys + CSRF; each embed is only
     # revealed via POST /secure-watch/issue with a session cookie.
     try:
         session, html = _session_with_watch_page(watch_url)
@@ -483,28 +571,25 @@ def get_content_servers_and_downloads(content_url):
         download_url = info['download_url']
 
     servers = []
-    qualities = []
+    downloads = []
     if watch_url:
         try:
             servers = get_content_servers(watch_url)
         except Exception:
-            servers = []
-
+            pass
     if download_url:
         try:
-            html = _fetch(download_url, timeout=12)
-            if html:
-                for m in re.finditer(
-                    r'<a[^>]*href=["\']/quality/([^"\']+)["\'][^>]*class=["\'][^"\']*btn-gray[^"\']*["\'][^>]*>([\s\S]*?)</a>',
-                    html, re.IGNORECASE
-                ):
-                    name = re.sub(r'<[^>]+>', '', m.group(2)).strip()
-                    if name:
-                        qualities.append(name)
+            downloads = [
+                d for d in download_links(_fetch(download_url, timeout=12), download_url)
+                if not re.search(r'/(?:film|series|episode)/', urlsplit(d['url']).path)
+            ]
         except Exception:
             pass
-
-    return {'servers': servers, 'qualities': qualities, 'watch_url': watch_url, 'download_url': download_url}
+    return {
+        'servers': servers, 'downloads': downloads,
+        'qualities': list(dict.fromkeys(d['quality'] or d['name'] for d in downloads)),
+        'watch_url': watch_url, 'download_url': download_url,
+    }
 
 
 def get_episode_series_info(episode_url):

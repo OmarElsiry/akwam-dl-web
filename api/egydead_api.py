@@ -1,6 +1,9 @@
 import html as html_lib
 import re, os, time
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse, quote_plus
+import requests
+from bs4 import BeautifulSoup
+from .provider_links import web_link
 
 FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY")
 
@@ -36,6 +39,7 @@ class EgyDeadAPI:
         self._fc = None
         self.search_base = "https://egydead.skin"
         self._cache = {}
+        self._watch_cache = {}
         self._cs = None
         self._curl = None
 
@@ -184,6 +188,14 @@ class EgyDeadAPI:
 
     def _fetch(self, url, timeout=20):
         """Try multiple strategies to fetch a page."""
+        # Most search pages already contain complete HTML cards.
+        try:
+            response = requests.get(url, timeout=min(timeout, 8))
+            if response.ok and 'movieItem' in response.text:
+                return self._html_to_md(response.text), response.text
+        except requests.RequestException:
+            pass
+
         # Strategy 1: Firecrawl (handles Cloudflare via API), with retry.
         result = self._fc_scrape(url, ['markdown', 'html'])
         md, html = self._fc_result_text(result)
@@ -203,7 +215,7 @@ class EgyDeadAPI:
                 if r.status_code == 200:
                     html = r.text
                     if 'movieItem' in html or len(html) > 2000:
-                        return '', html
+                        return self._html_to_md(html), html
             except Exception:
                 pass
 
@@ -215,7 +227,7 @@ class EgyDeadAPI:
                 if r.status_code == 200:
                     html = r.text
                     if 'movieItem' in html or len(html) > 2000:
-                        return '', html
+                        return self._html_to_md(html), html
             except Exception:
                 pass
 
@@ -251,13 +263,27 @@ class EgyDeadAPI:
 
     def search(self, query: str) -> list:
         """Search EgyDead for any content type."""
-        search_url = f"{self.search_base}/?s={query.replace(' ', '+')}"
+        search_url = f"{self.search_base}/?s={quote_plus(query)}"
         if search_url in self._cache:
             return self._cache[search_url]
 
         md, html = self._fetch(search_url)
+        if html and 'movieItem' in html:
+            soup = BeautifulSoup(html, 'html.parser')
+            cards = []
+            for card in soup.select('.movieItem a[href]'):
+                href = web_link(card['href'], self.search_base)
+                heading = card.select_one('.BottomTitle, h1, h2, h3')
+                title = card.get('title') or (heading or card).get_text(' ', strip=True)
+                if href and title:
+                    cards.append(f'[{title}]({href} "{title.replace(chr(34), chr(39))}")')
+            if cards:
+                md = '\n'.join(cards)
         res = self._parse_search_results(md, html)
-        self._cache[search_url] = res
+        if not md and not html:
+            raise RuntimeError('EgyDead is unavailable')
+        if res:
+            self._cache[search_url] = res
         return res
 
     def _parse_search_results(self, markdown: str, html: str = '') -> list:
@@ -321,10 +347,7 @@ class EgyDeadAPI:
 
             if name and url not in seen and not skip:
                 seen.add(url)
-                ctype = 'movie'
-                if '/series/' in url or '/serie/' in url: ctype = 'series'
-                elif '/season/' in url:  ctype = 'season'
-                elif '/episode/' in url: ctype = 'episode'
+                ctype = self._classify_url(url)
 
                 entry = {
                     'name': name.strip(),
@@ -346,6 +369,16 @@ class EgyDeadAPI:
         cache_key = f"md:{url}"
         if cache_key in self._cache:
             return self._cache[cache_key]
+        try:
+            response = requests.get(url, timeout=8)
+            if response.ok and ('/episode/' in response.text or '/season/' in response.text):
+                md = self._html_to_md(response.text)
+                if md:
+                    self._cache[cache_key] = md
+                    return md
+        except requests.RequestException:
+            pass
+
         # Strategy 1: Firecrawl markdown
         fc = self._get_firecrawl()
         if fc:
@@ -456,8 +489,9 @@ class EgyDeadAPI:
     def get_watch_url(self, content_url: str) -> dict:
         """Scrape a movie/episode page and return embed or direct video URLs."""
         cache_key = f"watch:{content_url}"
-        if cache_key in self._cache:
-            return self._cache[cache_key]
+        cached = self._watch_cache.get(cache_key)
+        if cached and time.monotonic() - cached[0] < 90:
+            return cached[1]
 
         servers, downloads, direct_urls = [], [], []
 
@@ -520,7 +554,10 @@ class EgyDeadAPI:
             'direct_urls': direct_urls[:3],
             'page_url': content_url
         }
-        self._cache[cache_key] = ret
+        if servers or downloads or direct_urls:
+            if len(self._watch_cache) >= 128:
+                self._watch_cache.pop(next(iter(self._watch_cache)), None)
+            self._watch_cache[cache_key] = (time.monotonic(), ret)
         return ret
 
     @staticmethod
@@ -542,50 +579,30 @@ class EgyDeadAPI:
         if not html:
             return servers, downloads, direct_urls
 
-        # 1. Parse Servers from "serversList"
-        pattern = r'<li[^>]*data-link=["\']([^"\']+)["\'][^>]*>.*?<p>([^<]+)</p>'
-        for match in re.finditer(pattern, html, re.DOTALL | re.IGNORECASE):
-            url, name = match.groups()
-            url = self._normalize_media_url(url, page_url)
-            if url.startswith(('http://', 'https://')):
-                servers.append({'name': name.strip(), 'url': url})
+        soup = BeautifulSoup(html, 'html.parser')
+        seen = set()
+        for row in soup.select('li[data-link]'):
+            url = web_link(row.get('data-link'), page_url)
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            label = (row.find('p') or row).get_text(' ', strip=True)
+            servers.append({'name': label or f'Server {len(servers) + 1}', 'url': url})
 
-        # 2. Extract Downloads from "donwload-servers-list"
-        dl_block_match = re.search(
-            r'<ul[^>]*class=["\'][^"\']*donwload-servers-list[^"\']*["\'][^>]*>(.*?)</ul>',
-            html, re.DOTALL | re.IGNORECASE
-        )
-        if dl_block_match:
-            for li_html in re.split(r'</li>', dl_block_match.group(1), flags=re.IGNORECASE):
-                if not li_html.strip():
-                    continue
-                name_m = re.search(
-                    r'<span[^>]*class=["\'][^"\']*ser-name[^"\']*["\'][^>]*>(.*?)</span>',
-                    li_html, re.IGNORECASE | re.DOTALL
-                )
-                qual_m = re.search(
-                    r'<div[^>]*class=["\'][^"\']*server-info[^"\']*["\'][^>]*>.*?<em[^>]*>(.*?)</em>',
-                    li_html, re.IGNORECASE | re.DOTALL
-                )
-                url_m = re.search(r'<a[^>]*href=["\']([^"\']+)["\']', li_html, re.IGNORECASE)
-
-                if qual_m and url_m:
-                    name = name_m.group(1).strip() if name_m and name_m.group(1).strip() else "Direct Download"
-                    downloads.append({
-                        'name': name,
-                        'quality': qual_m.group(1).strip(),
-                        'url': self._normalize_media_url(
-                            url_m.group(1), page_url)
-                    })
-
-        # Deduplicate downloads by URL
-        seen_urls = set()
-        unique_downloads = []
-        for d in downloads:
-            if d['url'] not in seen_urls:
-                seen_urls.add(d['url'])
-                unique_downloads.append(d)
-        downloads = unique_downloads
+        seen.clear()
+        for row in soup.select('.donwload-servers-list li, .download-servers-list li'):
+            anchor = row.find('a', href=True)
+            url = web_link(anchor['href'], page_url) if anchor else ''
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            label = row.select_one('.ser-name')
+            quality = row.select_one('.server-info em, .quality')
+            downloads.append({
+                'name': label.get_text(' ', strip=True) if label else 'Direct Download',
+                'quality': quality.get_text(' ', strip=True) if quality else '',
+                'url': url,
+            })
 
         # 3. Fallback: Parse iframes
         if not servers:
@@ -626,20 +643,17 @@ class EgyDeadAPI:
                     'url': self._normalize_media_url(url, page_url),
                 })
 
-        # 5. Direct video files
-        # Require the media extension to terminate the URL path. Without this
-        # boundary, download landing pages such as ``video.mp4.html`` are
-        # incorrectly handed to the browser as direct video streams.
-        direct_urls = [
-            self._normalize_media_url(url, page_url)
-            for url in dict.fromkeys(re.findall(
-                r'(https?://[^\s"\'<>]+?\.(?:mp4|m3u8|mkv)'
-                r'(?:[?#][^\s"\'<>]*)?)'
-                r'(?=[\s"\'<>]|$)',
-                html,
-                re.IGNORECASE,
-            ))
-        ]
+        # A download mirror can end in .mp4 and still serve an HTML page.
+        # Only player sources and script media references are stream candidates.
+        candidates = [elem['src'] for elem in soup.select('video[src], source[src]')]
+        for script in soup.find_all('script'):
+            candidates.extend(re.findall(
+                r"""https?://[^\s"'<>]+?\.(?:mp4|m3u8|mkv|webm)(?:[?#][^\s"'<>]*)?(?=[\s"'<>]|$)""",
+                script.get_text(), re.IGNORECASE))
+        for raw in candidates:
+            url = web_link(raw, page_url)
+            if url and url not in direct_urls:
+                direct_urls.append(url)
 
         # 6. data-src fallback
         if not servers and not direct_urls:
@@ -665,7 +679,7 @@ class EgyDeadAPI:
     def _classify_url(url: str) -> str:
         if '/episode/' in url: return 'episode'
         if '/season/' in url:  return 'season'
-        if '/serie/' in url:   return 'series'
+        if '/serie/' in url or '/series/' in url: return 'series'
         if '/assembly/' in url: return 'collection'
         return 'movie'
 

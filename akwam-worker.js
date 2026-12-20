@@ -6,7 +6,7 @@
 
 const AkwamWorker = (() => {
     // ── Config ────────────────────────────────────────────────
-    const ENTRY_URL = 'https://ak.sv/';
+    const ENTRY_URL = 'https://akwam.ss/';
     let BASE_URL = null;
 
     // ── CORS Proxy Chain ──────────────────────────────────────
@@ -69,9 +69,9 @@ const AkwamWorker = (() => {
                 const domainMatch = html.match(/https?:\/\/((?:www\.)?akwam\.[a-z.]+)/i);
                 if (domainMatch) BASE_URL = 'https://' + domainMatch[1];
             }
-            if (!BASE_URL) BASE_URL = 'https://akwam.to';
+            if (!BASE_URL) BASE_URL = 'https://akwam.ss';
         } catch {
-            BASE_URL = 'https://akwam.to';
+            BASE_URL = 'https://akwam.ss';
         }
         if (BASE_URL.endsWith('/')) BASE_URL = BASE_URL.slice(0, -1);
         return BASE_URL;
@@ -80,7 +80,7 @@ const AkwamWorker = (() => {
     // ── Search ────────────────────────────────────────────────
     async function search(query, type = 'movie') {
         const base = await resolveBaseUrl();
-        const q = query.replace(/ /g, '+');
+        const q = encodeURIComponent(query);
         const url = `${base}/search?q=${q}&section=${type}&page=1`;
         const html = await corsFetch(url);
         const pattern = new RegExp(`(${escapeRegex(base)}/${type}/\\d+/[^"\\s]+)`, 'g');

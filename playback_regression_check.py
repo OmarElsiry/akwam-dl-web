@@ -27,14 +27,10 @@ def check_provider_referers_reach_direct_player():
     assert "const referer = safeRemoteUrl(button.dataset.referer);" in source
     assert "JSON.stringify({ url: embedUrl, referer: referer || null })" in source
     assert "resolveBtn.dataset.referer = safeRemoteUrl(btn.dataset.referer);" in source
-    for frame_id in (
-        "egyDeadFrame", "faselhdFrame", "wecimaFrame",
-        "sahid4uFrame", "royaldramaFrame",
-    ):
-        assert f"renderPlayerFrame('{frame_id}'" in source
-    assert source.count('data-referer="${escapeHtml(item.url)}"') >= 4
-    assert 'data-referer="${escapeHtml(ep.url)}"' in source
-    assert 'data-referer="${escapeHtml(url)}"' in source
+    for source_name in ('akwam', 'egyDead', 'faselhd', 'wecima', 'sahid4u', 'royaldrama'):
+        assert f"renderWatchPanel('{source_name}'" in source
+    assert "renderPlayerFrame(frameId, servers[0].url, item.name, pageUrl" in source
+    assert 'data-referer="${escapeHtml(pageUrl)}"' in source
 
 
 def check_hls_rewrite():

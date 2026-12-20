@@ -1,0 +1,42 @@
+"""Common handling for provider-published player and download links."""
+import html
+import re
+from urllib.parse import urljoin, urlsplit
+
+from bs4 import BeautifulSoup
+
+
+def web_link(raw, page_url):
+    raw = html.unescape((raw or '').strip())
+    if not raw or raw.startswith('#'):
+        return ''
+    try:
+        url = urljoin(page_url, raw)
+        parsed = urlsplit(url)
+        if parsed.scheme in ('http', 'https') and parsed.hostname and not parsed.username:
+            return url
+    except ValueError:
+        pass
+    return ''
+
+
+def download_links(markup, page_url):
+    """Keep explicit download anchors, including host pages and quality choices."""
+    links = {}
+    soup = BeautifulSoup(markup or '', 'html.parser')
+    for a in soup.select('a[href]'):
+        url = web_link(a.get('href'), page_url)
+        if not url or url in links:
+            continue
+        parts = urlsplit(url)
+        path = parts.path.lower()
+        classes = ' '.join(a.get('class', []))
+        if not (a.has_attr('download') or re.search(r'\bdownload\b', classes, re.I)
+                or path.startswith(('/quality/', '/download/'))
+                or (parts.hostname == 'govid.live' and path.startswith('/d/'))
+                or path.endswith(('.mp4', '.mkv', '.webm', '.m4v'))):
+            continue
+        name = a.get_text(' ', strip=True) or a.get('title') or parts.hostname
+        quality = re.search(r'\b(?:\d{3,4}p|4k)\b', name, re.I)
+        links[url] = {'name': name, 'url': url, 'quality': quality[0] if quality else ''}
+    return list(links.values())

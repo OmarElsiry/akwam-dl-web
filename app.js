@@ -4,7 +4,7 @@
 const state = {
     results:       [],
     type:          'movie',   // Akwam type filter
-    provider:      'akwam',   // 'akwam' | 'egydead' | 'wecima' | 'faselhd' | 'sahid4u'
+    provider:      'all',
     currentUrl:    '',
     currentEpisodes: [],
     favorites:     [],
@@ -29,6 +29,7 @@ const dom = {
     modalLoading:    document.getElementById('modalLoading'),
     closeModal:      document.getElementById('closeModal'),
     modalBackBtn:    document.getElementById('modalBackBtn'),
+    modalExpandBtn:  document.getElementById('modalExpandBtn'),
     shareModalBtn:   document.getElementById('shareModalBtn'),
     finalUrl:        document.getElementById('finalUrl'),
     favoritesBtn:    document.getElementById('favoritesBtn'),
@@ -40,6 +41,7 @@ const dom = {
     drawer:          document.getElementById('drawer'),
     drawerOverlay:   document.getElementById('drawerOverlay'),
     favoritesList:   document.getElementById('favoritesList'),
+    libraryFilter:   document.getElementById('libraryFilter'),
     closeDrawer:     document.getElementById('closeDrawer'),
     shareFavoritesBtn:document.getElementById('shareFavoritesBtn'),
     donateBtn:       document.getElementById('donateBtn'),
@@ -47,8 +49,188 @@ const dom = {
     closeDonation:   document.getElementById('closeDonation'),
     brandName:       document.getElementById('brandName'),
     pageTitle:       document.getElementById('pageTitle'),
-    toastContainer:  document.getElementById('toastContainer')
+    toastContainer:  document.getElementById('toastContainer'),
+    favCountBadge:   document.getElementById('favCountBadge'),
+    drawerCountLabel:document.getElementById('drawerCountLabel'),
+    clearSearchBtn:  document.getElementById('clearSearchBtn'),
+    resultsFilterBar:document.getElementById('resultsFilterBar'),
+    skeletonGrid:    document.getElementById('skeletonGrid'),
+    scrollTopBtn:    document.getElementById('scrollTopBtn')
 };
+
+const RECENT_KEY = 'vortexRecentSearches';
+const activeFilter = { source: 'all', type: 'all', sort: 'default' };
+
+function loadRecentSearches() {
+    try {
+        const list = JSON.parse(localStorage.getItem(RECENT_KEY));
+        return Array.isArray(list) ? list.filter(x => typeof x === 'string' && x.trim()).slice(0, 6) : [];
+    } catch { return []; }
+}
+
+function saveRecentSearch(query) {
+    const clean = (query || '').trim();
+    if (!clean) return;
+    const next = [clean, ...loadRecentSearches().filter(q => q.toLowerCase() !== clean.toLowerCase())].slice(0, 6);
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch {}
+}
+
+function clearRecentSearches() {
+    try { localStorage.removeItem(RECENT_KEY); } catch {}
+    if (!state.results.length && !document.body.classList.contains('has-results')) resetSearch();
+}
+
+function syncClearBtn() {
+    if (dom.clearSearchBtn) dom.clearSearchBtn.hidden = !dom.searchInput.value;
+}
+
+function setSkeletons(show) {
+    if (!dom.skeletonGrid) return;
+    if (show && !dom.skeletonGrid.children.length) {
+        for (let i = 0; i < 10; i++) {
+            const card = document.createElement('div');
+            card.className = 'skeleton-card';
+            card.innerHTML = `<div class="skeleton-top">
+                <div class="skeleton-pills"><span class="skeleton-pill"></span><span class="skeleton-pill skeleton-pill-sm"></span></div>
+                <span class="skeleton-heart"></span>
+            </div>
+            <div class="skeleton-lines">
+                <span class="skeleton-line skeleton-line-wide"></span>
+                <span class="skeleton-line skeleton-line-mid"></span>
+            </div>`;
+            dom.skeletonGrid.appendChild(card);
+        }
+    }
+    dom.skeletonGrid.hidden = !show;
+}
+
+function extractCardTitleMeta(rawName) {
+    const clean = String(rawName || 'Untitled').trim();
+    const match = clean.match(/^(.*?)\s*[\(\[]?(19\d{2}|20\d{2})[\)\]]?\s*$/);
+    if (match && match[1].trim().length >= 2) {
+        return { title: match[1].trim(), year: match[2] };
+    }
+    return { title: clean, year: '' };
+}
+
+function applyResultFilters() {
+    const shells = Array.from(dom.resultsGrid.querySelectorAll('.result-card-shell'));
+    if (activeFilter.sort !== 'default') {
+        shells.sort((a, b) => {
+            if (activeFilter.sort === 'az') {
+                return (a.dataset.title || '').localeCompare(b.dataset.title || '', undefined, { sensitivity: 'base' });
+            }
+            if (activeFilter.sort === 'year') {
+                return (Number(b.dataset.year) || 0) - (Number(a.dataset.year) || 0);
+            }
+            return (Number(a.dataset.order) || 0) - (Number(b.dataset.order) || 0);
+        });
+    } else {
+        shells.sort((a, b) => (Number(a.dataset.order) || 0) - (Number(b.dataset.order) || 0));
+    }
+    shells.forEach(shell => {
+        const matchSource = activeFilter.source === 'all' || shell.dataset.source === activeFilter.source;
+        const matchType = activeFilter.type === 'all' || shell.dataset.type === activeFilter.type;
+        shell.hidden = !(matchSource && matchType);
+        dom.resultsGrid.appendChild(shell);
+    });
+}
+
+function renderFilterBar() {
+    const bar = dom.resultsFilterBar;
+    if (!bar) return;
+    const items = state.results;
+    if (items.length < 2) {
+        bar.hidden = true;
+        bar.replaceChildren();
+        return;
+    }
+    const sourceLabels = {
+        akwam: 'Akwam', egydead: 'EgyDead', sahid4u: 'Sahid4u',
+        wecima: 'Wecima', faselhd: 'FaselHD', royaldrama: 'Royal Drama'
+    };
+    const sourceCounts = new Map();
+    const typeCounts = new Map();
+    items.forEach(item => {
+        const s = item.source || 'akwam';
+        const t = item.type || 'movie';
+        sourceCounts.set(s, (sourceCounts.get(s) || 0) + 1);
+        typeCounts.set(t, (typeCounts.get(t) || 0) + 1);
+    });
+    const hasYears = items.some(item => Boolean(extractCardTitleMeta(item.name).year));
+    bar.replaceChildren();
+    const makeChip = (label, count, active, onClick, extraClass = '') => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'filter-chip' + (active ? ' active' : '') + (extraClass ? ` ${extraClass}` : '');
+        btn.setAttribute('aria-pressed', String(active));
+        btn.innerHTML = count == null
+            ? `<span>${escapeHtml(label)}</span>`
+            : `<span>${escapeHtml(label)}</span><span class="filter-chip-count">${count}</span>`;
+        btn.onclick = onClick;
+        return btn;
+    };
+    if (sourceCounts.size >= 2) {
+        bar.append(makeChip('All', items.length, activeFilter.source === 'all', () => {
+            activeFilter.source = 'all';
+            renderFilterBar();
+            applyResultFilters();
+        }));
+        sourceCounts.forEach((count, src) => {
+            bar.append(makeChip(sourceLabels[src] || src, count, activeFilter.source === src, () => {
+                activeFilter.source = src;
+                renderFilterBar();
+                applyResultFilters();
+            }));
+        });
+    }
+    if (sourceCounts.size >= 2 && typeCounts.size >= 2) {
+        const sep = document.createElement('span');
+        sep.className = 'filter-divider';
+        sep.setAttribute('aria-hidden', 'true');
+        bar.append(sep);
+    }
+    if (typeCounts.size >= 2) {
+        typeCounts.forEach((count, t) => {
+            const label = t.charAt(0).toUpperCase() + t.slice(1) + 's';
+            bar.append(makeChip(label, count, activeFilter.type === t, () => {
+                activeFilter.type = activeFilter.type === t ? 'all' : t;
+                renderFilterBar();
+                applyResultFilters();
+            }));
+        });
+    }
+    if (bar.children.length) {
+        const sep = document.createElement('span');
+        sep.className = 'filter-divider';
+        sep.setAttribute('aria-hidden', 'true');
+        bar.append(sep);
+    }
+    const sortCycle = hasYears ? ['default', 'az', 'year'] : ['default', 'az'];
+    const sortLabels = { default: 'Sort: Default', az: 'Sort: A–Z', year: 'Sort: Newest' };
+    bar.append(makeChip(sortLabels[activeFilter.sort] || 'Sort', null, activeFilter.sort !== 'default', () => {
+        const nextIdx = (sortCycle.indexOf(activeFilter.sort) + 1) % sortCycle.length;
+        activeFilter.sort = sortCycle[nextIdx];
+        renderFilterBar();
+        applyResultFilters();
+    }, 'filter-chip-sort'));
+    bar.hidden = false;
+}
+
+function updateFavBadge() {
+    const count = state.favorites.length;
+    if (dom.favCountBadge) {
+        dom.favCountBadge.textContent = String(count);
+        dom.favCountBadge.hidden = count === 0;
+    }
+    if (dom.drawerCountLabel) {
+        dom.drawerCountLabel.textContent = `${count} saved`;
+    }
+}
+
+function setResultsLayout(active) {
+    document.body.classList.toggle('has-results', Boolean(active));
+}
 
 // ============================================================
 //  Branding
@@ -61,7 +243,11 @@ function updateBranding() {
     if (dom.brandName) dom.brandName.innerText = name;
     if (dom.pageTitle) dom.pageTitle.innerText = `${name} Premium`;
     state.storageKey = `${name.toLowerCase()}Favorites`;
-    state.favorites = JSON.parse(localStorage.getItem(state.storageKey)) || [];
+    try {
+        const saved = JSON.parse(localStorage.getItem(state.storageKey));
+        state.favorites = Array.isArray(saved) ? saved.filter(item => item?.url && item.name) : [];
+    } catch { state.favorites = []; }
+    updateFavBadge();
 }
 updateBranding();
 
@@ -72,6 +258,7 @@ function escapeHtml(value) {
 }
 
 function safeRemoteUrl(value) {
+    if (typeof value !== 'string' || !value.trim()) return '';
     try {
         const url = new URL(value, window.location.origin);
         return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
@@ -80,30 +267,148 @@ function safeRemoteUrl(value) {
     }
 }
 
-function playableServers(servers) {
-    return (servers || []).map((server, index) => ({
-        name: String(server.name || `Server ${index + 1}`),
-        url: safeRemoteUrl(server.embed_url || server.url),
-    })).filter(server => server.url);
+function remoteMediaUrl(raw, base) {
+    if (typeof raw !== 'string' || !raw.trim() || raw.startsWith('#')) return '';
+    try {
+        const url = new URL(raw, base || undefined);
+        if (url.username || url.password || url.origin === location.origin) return '';
+        return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+    } catch { return ''; }
 }
 
-function renderPlayerFrame(id, url, title, fallback = '', referer = '') {
+function isMediaFile(url) {
+    return /(?:\.(?:mp4|webm|mkv|mov|m4v|m3u8?)|\/master\.txt)$/i.test(new URL(url).pathname);
+}
+
+function playableServers(data, pageUrl) {
+    const seen = new Set();
+    const entries = [
+        ...(data.direct_urls || []).map(url => ({ name: 'Direct', url })),
+        ...(data.servers || [])
+    ];
+    return entries.flatMap((entry, index) => {
+        const raw = typeof entry === 'string' ? entry : entry?.embed_url || entry?.url;
+        const url = remoteMediaUrl(raw, pageUrl);
+        if (!url || seen.has(url)) return [];
+        seen.add(url);
+        return [{ name: String(entry?.name || `Server ${index + 1}`), url }];
+    });
+}
+
+function renderDownloads(data, pageUrl) {
+    const grouped = new Map();
+    const seen = new Set();
+    const downloads = [...(data.downloads || [])];
+    const downloadPage = data.download_url || data.downloadUrl;
+    if (downloadPage) downloads.push({ name: 'Download page', url: downloadPage });
+    for (const entry of downloads) {
+        const url = remoteMediaUrl(typeof entry === 'string' ? entry : entry?.url, pageUrl);
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        const key = entry.resolution || entry.quality || 'Other';
+        const name = entry.name && entry.name !== key ? entry.name : new URL(url).hostname;
+        const label = [name, entry.size].filter(Boolean).join(' · ');
+        if (!grouped.has(key)) grouped.set(key, []);
+        grouped.get(key).push(`<a class="dl-server-chip" href="${escapeHtml(url)}" target="_blank"
+            rel="noopener noreferrer">${escapeHtml(label)} ↗</a>`);
+    }
+    if (!grouped.size) return '';
+    const rank = value => /^4k$/i.test(value) ? 2160 : parseInt(value, 10) || 0;
+    const qualityTone = value => {
+        const r = rank(value);
+        if (r >= 2160) return '4k';
+        if (r >= 1080) return '1080';
+        if (r >= 720) return '720';
+        if (r >= 360) return '480';
+        return 'other';
+    };
+    const rows = [...grouped].sort(([a], [b]) => rank(b) - rank(a)).map(([quality, links]) =>
+        `<div class="dl-quality-card" data-q="${qualityTone(quality)}"><span class="dl-quality-label">${escapeHtml(quality)}</span>
+        <div class="dl-server-chips">${links.join('')}</div></div>`).join('');
+    return `<section class="downloads-section"><h3 class="downloads-label">Provider download links</h3>
+        <div class="dl-quality-list">${rows}</div></section>`;
+}
+
+function renderPlayerFrame(id, url, title, referer, serverName = 'Selected server') {
+    const direct = isMediaFile(url);
+    const src = direct ? 'about:blank' : url;
+    const frameState = direct ? 'standby' : 'loading';
+    const subText = direct
+        ? 'Direct video stream ready — starting in dark-room player.'
+        : 'Connecting to host player… or click Play direct for ad-free playback.';
     return `<div class="embed-frame-wrap">
         <div class="embed-frame-stage">
-            <iframe id="${escapeHtml(id)}" src="${escapeHtml(url)}" title="${escapeHtml(title)}"
+            <div class="player-standby" aria-hidden="true">
+                <div class="player-standby-ring">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+                </div>
+                <div class="player-standby-title">${escapeHtml(serverName)}</div>
+                <div class="player-standby-sub">${escapeHtml(subText)}</div>
+            </div>
+            <iframe id="${escapeHtml(id)}" src="${escapeHtml(src)}" title="${escapeHtml(title)}"
+                data-state="${frameState}"
                 sandbox="allow-scripts allow-same-origin allow-presentation"
                 allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="origin"></iframe>
         </div>
-        <div class="player-resolve-tools" style="display:flex;align-items:center;justify-content:center;gap:.65rem;flex-wrap:wrap;padding:.65rem;">
+        <div class="player-resolve-tools">
             <button type="button" class="btn-secondary btn-sm player-resolve-btn"
-                data-frame-id="${escapeHtml(id)}" data-src="${escapeHtml(url)}" data-referer="${escapeHtml(referer)}"
-                onclick="window.vortexResolvePlayerStream(this)">PLAY DIRECT</button>
+                data-frame-id="${escapeHtml(id)}" data-src="${escapeHtml(url)}" data-referer="${escapeHtml(referer)}">Play direct</button>
+            <button type="button" class="btn-secondary btn-sm player-download-btn">Download video</button>
             <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"
-                class="btn-secondary btn-sm player-open-link" style="text-decoration:none;">OPEN HOST</a>
-            <span class="player-resolve-status" role="status" style="color:var(--text-secondary);font-size:.78rem;"></span>
+                class="btn-secondary btn-sm player-open-link">Open host ↗</a>
+            <span class="player-resolve-status" role="status"></span>
         </div>
-        ${fallback}
     </div>`;
+}
+
+function wirePlayerFrameState(frame) {
+    if (!frame) return;
+    frame.addEventListener('load', () => {
+        if (frame.getAttribute('src') === 'about:blank') {
+            frame.dataset.state = 'standby';
+            return;
+        }
+        frame.dataset.state = 'ready';
+    });
+}
+
+function renderWatchPanel(source, item, data, navigation = '') {
+    const pageUrl = remoteMediaUrl(item.url);
+    const servers = playableServers(data, pageUrl);
+    const downloads = renderDownloads(data, pageUrl);
+    const frameId = source + 'Frame';
+    dom.mainModal.classList.add('modal-wide');
+    if (dom.modalExpandBtn) dom.modalExpandBtn.style.display = 'inline-flex';
+    dom.modalTitle.textContent = data.metadata?.name || data.title || item.name;
+    const buttons = servers.map((server, index) =>
+        `<button type="button" class="server-btn ${index ? '' : 'active'}" aria-pressed="${!index}"
+            data-src="${escapeHtml(server.url)}" data-referer="${escapeHtml(pageUrl)}">${escapeHtml(server.name)}</button>`
+    ).join('');
+    const player = servers.length
+        ? renderPlayerFrame(frameId, servers[0].url, item.name, pageUrl, servers[0].name)
+        : '<p class="player-notice">No player was available for this title.</p>';
+    const open = pageUrl ? `<a href="${escapeHtml(pageUrl)}" class="btn-secondary btn-open-page"
+        target="_blank" rel="noopener noreferrer">Open original page ↗</a>` : '';
+    const serverLabel = servers.length > 1 ? `<span class="server-count-label">${servers.length} servers</span>` : '';
+    dom.modalList.innerHTML = `<div class="watch-container">
+        ${navigation}
+        ${servers.length > 1 ? `<div class="server-row">${serverLabel}${buttons}</div>` : ''}
+        ${player}${downloads}${open}
+    </div>`;
+    if (!servers.length) return;
+    const wrap = dom.modalList.querySelector('.embed-frame-wrap');
+    const frame = document.getElementById(frameId);
+    wirePlayerFrameState(frame);
+    const play = wrap.querySelector('.player-resolve-btn');
+    const download = wrap.querySelector('.player-download-btn');
+    wrap._servers = Array.from(dom.modalList.querySelectorAll('.server-row .server-btn'));
+    wrap._servers.forEach(btn => {
+        btn.onclick = () => switchPlayerServer(btn, frameId);
+    });
+    play.onclick = () => window.vortexResolvePlayerStream(play);
+    download.onclick = () => window.vortexResolvePlayerStream(play, true);
+    if (data.akwamPage) wrap._akwamPage = data.akwamPage;
+    if (isMediaFile(servers[0].url)) window.vortexResolvePlayerStream(play);
 }
 
 function teardownPlayerVideo(video) {
@@ -134,8 +439,10 @@ function switchPlayerServer(btn, frameId) {
     const src = safeRemoteUrl(btn.dataset.src);
     if (!src) return;
     const row = btn.closest('.server-row');
-    row?.querySelectorAll('.server-btn, .server-btn-wrap').forEach(element => element.classList.remove('active'));
-    (btn.closest('.server-btn-wrap') || btn).classList.add('active');
+    row?.querySelectorAll('.server-btn').forEach(element => {
+        element.classList.toggle('active', element === btn);
+        element.setAttribute('aria-pressed', String(element === btn));
+    });
     const frame = document.getElementById(frameId);
     if (frame) {
         const directVideo = frame.parentElement?.querySelector('video.player-direct-video');
@@ -144,10 +451,25 @@ function switchPlayerServer(btn, frameId) {
             directVideo.remove();
         }
         frame.style.display = '';
-        frame.src = src;
+        const direct = isMediaFile(src);
+        frame.dataset.state = direct ? 'standby' : 'loading';
+        frame.src = direct ? 'about:blank' : src;
         const wrap = frame.closest('.embed-frame-wrap');
+        const standbyTitle = wrap?.querySelector('.player-standby-title');
+        const standbySub = wrap?.querySelector('.player-standby-sub');
+        if (standbyTitle) standbyTitle.textContent = btn.textContent.trim() || 'Selected server';
+        if (standbySub) {
+            standbySub.textContent = direct
+                ? 'Direct video stream ready — starting in dark-room player.'
+                : 'Connecting to host player… or click Play direct for ad-free playback.';
+        }
         if (wrap?._resolveController) wrap._resolveController.abort();
-        if (wrap) wrap._resolveController = null;
+        if (wrap) {
+            wrap._resolveController = null;
+            wrap._cachedMedia = null;
+            wrap._downloadFrame = null;
+            wrap.querySelector('.player-download-btn').disabled = false;
+        }
         const resolveBtn = wrap?.querySelector('.player-resolve-btn');
         const openLink = wrap?.querySelector('.player-open-link');
         const status = wrap?.querySelector('.player-resolve-status');
@@ -158,6 +480,7 @@ function switchPlayerServer(btn, frameId) {
         }
         if (openLink) openLink.href = src;
         if (status) status.textContent = '';
+        if (isMediaFile(src) && resolveBtn) window.vortexResolvePlayerStream(resolveBtn);
     }
 }
 
@@ -168,7 +491,7 @@ function loadHlsLibrary() {
     if (hlsLibraryPromise) return hlsLibraryPromise;
     hlsLibraryPromise = new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.6.13/dist/hls.min.js';
+        script.src = '/static/hls-1.6.13.min.js';
         script.async = true;
         const timeout = setTimeout(() => {
             script.remove();
@@ -190,7 +513,61 @@ function loadHlsLibrary() {
     return hlsLibraryPromise;
 }
 
-window.vortexResolvePlayerStream = async function(button) {
+// Let the browser stream the attachment to disk. A failed API request loads
+// JSON in a same-origin frame so the player can display the error in place.
+function requestVideoDownload(path, status, wrap) {
+    const url = new URL(path, location.origin);
+    if (url.origin !== location.origin || !/^\/api\/(?:download\/|akwam-stream$)/.test(url.pathname)) {
+        throw new Error('Download link unavailable');
+    }
+    const title = dom.modalTitle.textContent.trim() || 'video';
+    url.searchParams.set(url.pathname.endsWith('akwam-stream') ? 'download' : 'filename', title);
+    const target = document.createElement('iframe');
+    target.hidden = true;
+    target.title = 'Video download';
+    target.onload = () => {
+        if (!target.contentDocument || target.contentWindow.location.href === 'about:blank') return;
+        if (wrap._downloadFrame === target) {
+            let message = 'Download failed. Try another server.';
+            try {
+                const data = JSON.parse(target.contentDocument.body.innerText);
+                if (typeof data.detail === 'string') message = data.detail;
+            } catch { /* Keep the fallback for a non-JSON server error. */ }
+            status.textContent = message;
+            wrap._cachedMedia = null;
+        }
+        target.remove();
+    };
+    wrap._downloadFrame = target;
+    target.src = url.href;
+    document.body.append(target);
+    status.textContent = 'Download requested. Check your browser’s downloads.';
+    setTimeout(() => target.remove(), 120000);
+}
+
+async function resolvePlayerMedia(wrap, embedUrl, referer, controller) {
+    if (wrap._akwamPage) {
+        const path = `/api/akwam-stream?url=${encodeURIComponent(wrap._akwamPage)}`;
+        return { url: embedUrl, proxy_url: path, download_url: path, ext: 'mp4' };
+    }
+    const cached = wrap._cachedMedia;
+    if (cached?.source === embedUrl && Date.now() - cached.at < 60000) return cached.data;
+    const response = await fetch('/api/resolve-embed', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: embedUrl, referer: referer || null }),
+        signal: controller.signal
+    });
+    const data = await response.json();
+    if (!response.ok || !(data.proxy_url || data.url)) {
+        throw new Error(response.status === 504 ? 'Host timed out' : 'No video returned by this host');
+    }
+    if (wrap._resolveController === controller) {
+        wrap._cachedMedia = { source: embedUrl, at: Date.now(), data };
+    }
+    return data;
+}
+
+window.vortexResolvePlayerStream = async function(button, downloadOnly = false) {
     const embedUrl = safeRemoteUrl(button.dataset.src);
     const referer = safeRemoteUrl(button.dataset.referer);
     const frameId = button.dataset.frameId;
@@ -203,20 +580,17 @@ window.vortexResolvePlayerStream = async function(button) {
     const controller = new AbortController();
     wrap._resolveController = controller;
     button.disabled = true;
-    if (status) status.textContent = 'Resolving host…';
+    const download = wrap.querySelector('.player-download-btn');
+    download.disabled = true;
+    status.textContent = downloadOnly ? 'Preparing download…' : 'Resolving host…';
     let cleanupDirect = null;
     const timeout = setTimeout(() => controller.abort(), 35000);
     try {
-        const response = await fetch('/api/resolve-embed', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: embedUrl, referer: referer || null }),
-            signal: controller.signal,
-        });
-        const data = await response.json();
+        const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller);
         if (wrap._resolveController !== controller || button.dataset.src !== embedUrl) return;
-        if (!response.ok || !(data.proxy_url || data.url)) {
-            throw new Error(data.detail || data.error || 'Host could not be resolved');
+        if (downloadOnly) {
+            requestVideoDownload(data.download_url, status, wrap);
+            return;
         }
 
         const oldVideo = wrap.querySelector('video.player-direct-video');
@@ -232,6 +606,7 @@ window.vortexResolvePlayerStream = async function(button) {
         video.playsInline = true;
         video.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;background:var(--video-bg);object-fit:contain;';
         frame.style.display = 'none';
+        frame.src = 'about:blank';
         frame.insertAdjacentElement('afterend', video);
 
         const playbackUrl = data.proxy_url || data.url;
@@ -239,7 +614,9 @@ window.vortexResolvePlayerStream = async function(button) {
         const fail = message => {
             if (video._tearingDown) return;
             if (status) status.textContent = `${message} — use Open Host.`;
+            wrap._cachedMedia = null;
             frame.style.display = '';
+            if (!isMediaFile(embedUrl)) frame.src = embedUrl;
             teardownPlayerVideo(video);
             video.remove();
         };
@@ -252,8 +629,10 @@ window.vortexResolvePlayerStream = async function(button) {
         video.addEventListener('canplay', () => {
             if (video._tearingDown) return;
             clearTimeout(video._playbackTimer);
-            if (status) status.textContent = 'Ready';
-            video.play().catch(() => {});
+            status.textContent = 'Ready';
+            video.play().catch(() => {
+                if (!video._tearingDown) status.textContent = 'Press play to start.';
+            });
         }, { once: true });
         video.addEventListener('error', () => fail('Direct playback failed'), { once: true });
 
@@ -284,18 +663,119 @@ window.vortexResolvePlayerStream = async function(button) {
         if (wrap._resolveController === controller) {
             wrap._resolveController = null;
             button.disabled = false;
+            download.disabled = false;
         }
     }
 };
 
 function renderEmptyState(kind = 'ready') {
     const states = {
-        ready: ['01', 'Ready when you are.', 'Search for a movie or series above. You can switch sources at any time.'],
-        empty: ['00', 'Nothing matched that title.', 'Check the spelling or try another source.'],
+        ready: ['↗', 'Try a title', ''],
+        empty: ['∅', 'Nothing matched that title.', 'Check the spelling or try another source.'],
         error: ['!', 'This source did not respond.', 'Try the search again or choose another source.']
     };
     const [index, title, message] = states[kind] || states.ready;
     dom.resultsGrid.innerHTML = `<div class="empty-state empty-state-${kind}"><span class="empty-index">${index}</span><div><h3>${title}</h3><p>${message}</p></div></div>`;
+}
+
+function renderSavedQuickStrip() {
+    if (!state.favorites.length) return null;
+    const strip = document.createElement('div');
+    strip.className = 'library-quick-strip';
+    const label = document.createElement('span');
+    label.className = 'discovery-label';
+    label.textContent = 'From your Library';
+    const row = document.createElement('div');
+    row.className = 'library-quick-row';
+    state.favorites.slice(0, 4).forEach(item => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'library-quick-card';
+        const dot = document.createElement('span');
+        dot.className = 'library-quick-dot';
+        const thumb = safeRemoteUrl(item.poster || item.thumbnail || '');
+        if (thumb) {
+            dot.style.backgroundImage = `url("${thumb.replace(/"/g, '\\"')}")`;
+        } else {
+            dot.textContent = (item.name || 'V').trim().charAt(0).toUpperCase();
+        }
+        const title = document.createElement('span');
+        title.className = 'library-quick-title';
+        title.dir = 'auto';
+        title.textContent = item.name || 'Untitled';
+        chip.append(dot, title);
+        chip.onclick = () => {
+            state.modalHistory = [];
+            handleItemClick(item, item.type || 'movie');
+        };
+        row.append(chip);
+    });
+    strip.append(label, row);
+    return strip;
+}
+
+function resetSearch() {
+    searchVersion++;
+    showLoading(false);
+    setSkeletons(false);
+    setResultsLayout(false);
+    activeFilter.source = 'all';
+    activeFilter.type = 'all';
+    activeFilter.sort = 'default';
+    if (dom.resultsFilterBar) {
+        dom.resultsFilterBar.hidden = true;
+        dom.resultsFilterBar.replaceChildren();
+    }
+    searchStatus.textContent = '';
+    state.results = [];
+    renderEmptyState();
+    const box = dom.resultsGrid.querySelector('.empty-state');
+    const tryRow = document.createElement('div');
+    tryRow.className = 'discovery-row';
+    for (const title of ['Batman', 'Interstellar', 'ولاد رزق', 'Dune', 'Breaking Bad']) {
+        const button = document.createElement('button');
+        button.className = 'btn-secondary';
+        button.textContent = title;
+        button.onclick = () => {
+            dom.searchInput.value = title;
+            syncClearBtn();
+            doSearch();
+        };
+        tryRow.append(button);
+    }
+    box.append(tryRow);
+
+    const recent = loadRecentSearches();
+    if (recent.length) {
+        const recentRow = document.createElement('div');
+        recentRow.className = 'discovery-row';
+        const label = document.createElement('span');
+        label.className = 'discovery-label';
+        label.textContent = 'Recent';
+        recentRow.append(label);
+        recent.forEach(term => {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'recent-chip';
+            chip.textContent = term;
+            chip.onclick = () => {
+                dom.searchInput.value = term;
+                syncClearBtn();
+                doSearch();
+            };
+            recentRow.append(chip);
+        });
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'discovery-clear';
+        clear.textContent = 'Clear';
+        clear.onclick = clearRecentSearches;
+        recentRow.append(clear);
+        box.append(recentRow);
+    }
+    const savedStrip = renderSavedQuickStrip();
+    if (savedStrip) box.append(savedStrip);
+    syncClearBtn();
 }
 
 function prepareInteractiveRows(root) {
@@ -338,28 +818,33 @@ dom.providerOpts.forEach(opt => {
         });
         opt.classList.add('active');
         opt.setAttribute('aria-pressed', 'true');
-        showLoading(false);
         state.provider = opt.dataset.value;
-        state.results = [];
-        renderEmptyState('ready');
+        document.body.dataset.provider = state.provider;
+        resetSearch();
+        const version = searchVersion;
         // Show/hide type switch – only Akwam needs movie/series filter
         dom.typeWrapper.style.display = state.provider === 'akwam' ? '' : 'none';
         if (state.provider === 'egydead') {
-            dom.searchInput.placeholder = 'Search movies, series, episodes…';
+            dom.searchInput.placeholder = 'Search titles or episodes…';
         } else if (state.provider === 'wecima') {
-            dom.searchInput.placeholder = 'Search movies, series, anime…';
+            dom.searchInput.placeholder = 'Search titles or anime…';
         } else if (state.provider === 'faselhd') {
             dom.searchInput.placeholder = 'Search movies, series…';
         } else if (state.provider === 'royaldrama') {
-            dom.searchInput.placeholder = 'Search (browse works best — search is limited)…';
+            dom.searchInput.placeholder = 'Search Royal Drama…';
+            dom.resultsGrid.replaceChildren();
+            dom.loading.querySelector('span').textContent = 'Loading Royal Drama…';
             showLoading(true);
+            dom.searchBtn.disabled = false;
+            dom.searchBtn.textContent = 'Search';
             royaldramaHome().then(items => {
-                if (state.provider !== 'royaldrama') return;
+                if (version !== searchVersion) return;
                 state.results = items;
+                setResultsLayout(items.length > 0);
                 renderResults(items, 'royaldrama');
                 showLoading(false);
             }).catch(() => {
-                if (state.provider !== 'royaldrama') return;
+                if (version !== searchVersion) return;
                 showLoading(false);
                 renderEmptyState('error');
             });
@@ -383,36 +868,59 @@ dom.switchOpts.forEach(opt => {
         opt.classList.add('active');
         opt.setAttribute('aria-pressed', 'true');
         state.type = opt.dataset.value;
-        state.results = [];
-        renderEmptyState('ready');
+        resetSearch();
     };
 });
 const activeOpt = Array.from(dom.switchOpts).find(o => o.classList.contains('active'));
 if (activeOpt) state.type = activeOpt.dataset.value;
 
 // ============================================================
-//  API helpers — Akwam  (CLIENT-SIDE via AkwamWorker)
-//  All fetching runs in the user's browser, not the server.
+//  Akwam API with browser adapter fallback
 // ============================================================
 async function apiSearch(query, type) {
-    const results = await AkwamWorker.search(query, type);
-    return { results };
+    try {
+        const response = await fetch(`/api/search?q=${encodeURIComponent(query)}&type=${type}`, {
+            signal: AbortSignal.timeout(15000)
+        });
+        if (response.ok) return await response.json();
+    } catch { /* Try the existing browser adapter below. */ }
+    return { results: await AkwamWorker.search(query, type) };
 }
 async function apiGetEpisodes(url) {
+    try {
+        const response = await fetch('/api/episodes', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({url}), signal: AbortSignal.timeout(15000)
+        });
+        if (response.ok) return await response.json();
+    } catch { /* Fall back to the browser adapter. */ }
     const episodes = await AkwamWorker.getEpisodes(url);
     return { episodes };
 }
+async function akwamRequest(path, body, timeout = 16000) {
+    const response = await fetch('/api/' + path, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body), signal: AbortSignal.timeout(timeout)
+    });
+    return readResponse(response);
+}
+
 async function apiGetQualities(url) {
-    const qualities = await AkwamWorker.getQualities(url);
-    return { qualities };
+    const data = await akwamRequest('qualities', {url}).catch(() => null);
+    if (data?.qualities?.length) return data;
+    return { qualities: await AkwamWorker.getQualities(url) };
 }
+
 async function apiResolve(url) {
-    const resolvedUrl = await AkwamWorker.resolveDirectUrl(url);
-    return { url: resolvedUrl };
+    const data = await akwamRequest('resolve', {url}).catch(() => null);
+    if (data?.url) return data;
+    return { url: await AkwamWorker.resolveDirectUrl(url) };
 }
+
 async function apiBulkResolve(urls) {
-    const results = await AkwamWorker.bulkResolve(urls);
-    return { results };
+    const data = await akwamRequest('bulk-resolve', {urls}, 90000).catch(() => null);
+    if (data?.results?.length) return data;
+    return { results: await AkwamWorker.bulkResolve(urls) };
 }
 
 // ============================================================
@@ -420,31 +928,31 @@ async function apiBulkResolve(urls) {
 // ============================================================
 async function faselhdSearch(query) {
     const res = await fetch(`/api/faselhd/search?q=${encodeURIComponent(query)}`);
-    return res.json();
+    return readResponse(res);
 }
 async function faselhdCategories() {
     const res = await fetch('/api/faselhd/categories');
-    return res.json();
+    return readResponse(res);
 }
 async function faselhdCategoryItems(slug, page) {
     const res = await fetch('/api/faselhd/category', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({slug, page}) });
-    return res.json();
+    return readResponse(res);
 }
 async function faselhdPostDetail(postId) {
     const res = await fetch(`/api/faselhd/post/${postId}`);
-    return res.json();
+    return readResponse(res);
 }
 async function faselhdServers(postId) {
     const res = await fetch(`/api/faselhd/servers/${postId}`);
-    return res.json();
+    return readResponse(res);
 }
 async function faselhdSeries(slug) {
     const res = await fetch(`/api/faselhd/series/${slug}`);
-    return res.json();
+    return readResponse(res);
 }
 async function faselhdTrending() {
     const res = await fetch('/api/faselhd/trending');
-    return res.json();
+    return readResponse(res);
 }
 
 // ============================================================
@@ -452,23 +960,23 @@ async function faselhdTrending() {
 // ============================================================
 async function wecimaSearch(query) {
     const res = await fetch(`/api/wecima/search?q=${encodeURIComponent(query)}`);
-    return res.json();
+    return readResponse(res);
 }
 async function wecimaDetail(url) {
     const res = await fetch('/api/wecima/detail', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}) });
-    return res.json();
+    return readResponse(res);
 }
 async function wecimaSeries(url) {
     const res = await fetch('/api/wecima/series', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}) });
-    return res.json();
+    return readResponse(res);
 }
 async function wecimaEpisodes(postId, season) {
     const res = await fetch('/api/wecima/episodes', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({post_id: String(postId), season}) });
-    return res.json();
+    return readResponse(res);
 }
 async function wecimaHomepage(tab) {
     const res = await fetch(`/api/wecima/homepage?tab=${tab}`);
-    return res.json();
+    return readResponse(res);
 }
 
 // ============================================================
@@ -481,7 +989,7 @@ async function sahid4uSearch(query) {
             signal: AbortSignal.timeout(10000),
         });
         if (res.ok) {
-            const data = await res.json();
+            const data = await readResponse(res);
             if (data.results && data.results.length > 0) return data;
         } else serverUnavailable = true;
     } catch (e) {
@@ -499,7 +1007,7 @@ async function sahid4uGetSeasons(url) {
             signal: AbortSignal.timeout(10000),
         });
         if (res.ok) {
-            const data = await res.json();
+            const data = await readResponse(res);
             if (data.seasons && data.seasons.length > 0) return data;
         }
     } catch (e) {
@@ -516,7 +1024,7 @@ async function sahid4uGetEpisodes(url) {
             signal: AbortSignal.timeout(10000),
         });
         if (res.ok) {
-            const data = await res.json();
+            const data = await readResponse(res);
             if (data.episodes && data.episodes.length > 0) return data;
         }
     } catch (e) {
@@ -533,8 +1041,8 @@ async function sahid4uGetWatchDownload(url) {
             signal: AbortSignal.timeout(10000),
         });
         if (res.ok) {
-            const data = await res.json();
-            if (data.servers && data.servers.length > 0) return data;
+            const data = await readResponse(res);
+            if (data.servers?.length || data.downloads?.length || data.download_url) return data;
         }
     } catch (e) {
         console.warn('[Sahid4u] Server watch failed, falling back to client worker:', e);
@@ -550,19 +1058,19 @@ async function sahid4uGetEpisodeSeriesInfo(url) {
 // ============================================================
 async function egyDeadSearch(query) {
     const res = await fetch(`/api/egydead/search?q=${encodeURIComponent(query)}`);
-    return res.json();
+    return readResponse(res);
 }
 async function egyDeadGetSeasons(url) {
     const res = await fetch('/api/egydead/seasons', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}) });
-    return res.json();
+    return readResponse(res);
 }
 async function egyDeadGetEpisodes(url) {
     const res = await fetch('/api/egydead/episodes', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}) });
-    return res.json();
+    return readResponse(res);
 }
 async function egyDeadGetWatch(url) {
     const res = await fetch('/api/egydead/watch', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}) });
-    return res.json();
+    return readResponse(res);
 }
 
 // ============================================================
@@ -579,7 +1087,47 @@ function showModalLoading(v) { dom.modalLoading.style.display = v ? 'flex' : 'no
 // ============================================================
 //  Modal helpers
 // ============================================================
+let modalVersion = 0;
+
+// A response belongs to the view that started it. Closing the dialog,
+// navigating back or picking another episode invalidates that view.
+async function loadModal(request) {
+    const version = modalVersion;
+    let timer;
+    try {
+        const data = await Promise.race([
+            request,
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error('Timed out')), 45000);
+            })
+        ]);
+        if (version !== modalVersion) return null;
+        if (data == null) throw new Error('Empty response');
+        return data;
+    } catch {
+        if (version !== modalVersion) return null;
+        dom.modalTitle.textContent = state.activeItem?.name || 'Title unavailable';
+        dom.modalList.innerHTML = '<p class="player-notice">Could not load this title. Try again or choose another source.</p>';
+        const url = remoteMediaUrl(state.activeItem?.url);
+        if (url) {
+            const link = document.createElement('a');
+            link.href = url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.className = 'btn-secondary btn-open-page';
+            link.textContent = 'Open original page ↗';
+            dom.modalList.append(link);
+        }
+        return null;
+    } finally {
+        clearTimeout(timer);
+        if (version === modalVersion) showModalLoading(false);
+    }
+}
+
 function openModal(title, showBack = false, wideVideo = false) {
+    modalVersion++;
+    showModalLoading(false);
     if (dom.overlay.style.display !== 'flex') state.lastFocus = document.activeElement;
     teardownPlayerContent(dom.modalList);
     dom.modalTitle.innerText = title;
@@ -590,6 +1138,7 @@ function openModal(title, showBack = false, wideVideo = false) {
     document.body.classList.add('is-locked');
     dom.modalBackBtn.style.display = showBack ? 'flex' : 'none';
     dom.shareModalBtn.style.display = state.activeItem ? 'flex' : 'none';
+    if (dom.modalExpandBtn && !wideVideo) dom.modalExpandBtn.style.display = 'none';
     // Wide mode for video embeds
     if (wideVideo) dom.mainModal.classList.add('modal-wide');
     else           dom.mainModal.classList.remove('modal-wide');
@@ -597,16 +1146,29 @@ function openModal(title, showBack = false, wideVideo = false) {
 }
 
 function closeModal() {
+    modalVersion++;
+    showModalLoading(false);
     state.modalHistory = [];
     state.activeItem = null;
     dom.shareModalBtn.style.display = 'none';
+    if (dom.modalExpandBtn) {
+        dom.modalExpandBtn.style.display = 'none';
+        dom.modalExpandBtn.setAttribute('aria-pressed', 'false');
+    }
     teardownPlayerContent(dom.mainModal);
     dom.overlay.style.display = 'none';
     dom.overlay.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('is-locked');
-    dom.mainModal.classList.remove('modal-wide');
+    dom.mainModal.classList.remove('modal-wide', 'modal-cinema');
     if (state.lastFocus?.focus) state.lastFocus.focus();
     state.lastFocus = null;
+}
+
+if (dom.modalExpandBtn) {
+    dom.modalExpandBtn.onclick = () => {
+        const expanded = dom.mainModal.classList.toggle('modal-cinema');
+        dom.modalExpandBtn.setAttribute('aria-pressed', String(expanded));
+    };
 }
 
 dom.modalBackBtn.onclick = () => {
@@ -692,6 +1254,7 @@ window.copyToClipboard = async (text, btn) => {
 // ============================================================
 function openDrawer() {
     state.lastFocus = document.activeElement;
+    dom.libraryFilter.value = '';
     renderFavorites();
     dom.drawer.classList.add('active');
     dom.drawerOverlay.classList.add('active');
@@ -716,22 +1279,38 @@ function closeDrawer() {
 
 dom.favoritesBtn.onclick = openDrawer;
 dom.closeDrawer.onclick  = closeDrawer;
-dom.drawerOverlay.onclick = closeDrawer;
+dom.libraryFilter.addEventListener('input', renderFavorites);
+
+function saveFavorites() {
+    try { localStorage.setItem(state.storageKey, JSON.stringify(state.favorites)); }
+    catch { showToast('Favorites are only available for this session.', 'warning'); }
+    updateFavBadge();
+}
 
 function toggleFavorite(item, type) {
     const idx = state.favorites.findIndex(f => f.url === item.url);
     if (idx >= 0) state.favorites.splice(idx, 1);
     else           state.favorites.push({ ...item, type });
-    localStorage.setItem(state.storageKey, JSON.stringify(state.favorites));
-    renderResults(state.results, type === 'movie' ? 'movie' : type);
+    saveFavorites();
+    dom.resultsGrid.querySelectorAll('.fav-toggle').forEach(button => {
+        if (button.dataset.url === item.url) updateFavoriteButton(button, idx < 0);
+    });
     if (dom.drawer.classList.contains('active')) renderFavorites();
+}
+
+function updateFavoriteButton(button, saved) {
+    button.classList.toggle('active', saved);
+    button.title = saved ? 'Remove from favorites' : 'Add to favorites';
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-pressed', String(saved));
+    button.querySelector('svg').setAttribute('fill', saved ? 'currentColor' : 'none');
 }
 
 // ============================================================
 //  Results Grid
 // ============================================================
-function renderResults(results, type) {
-    dom.resultsGrid.innerHTML = '';
+function renderResults(results, type, append = false) {
+    if (!append) dom.resultsGrid.replaceChildren();
     if (!results || results.length === 0) {
         renderEmptyState('empty');
         return;
@@ -752,7 +1331,7 @@ function renderResults(results, type) {
         const isFaselhd = item.source === 'faselhd';
         const isSahid4u = item.source === 'sahid4u';
         const isRoyal = item.source === 'royaldrama';
-        const badgeText = isEgyDead ? (item.type || 'movie') : isWecima ? (item.type || 'movie') : isFaselhd ? (item.type || 'movie') : isSahid4u ? (item.type || 'movie') : isRoyal ? (item.type || 'movie') : type;
+        const badgeText = isEgyDead ? (item.type || 'movie') : isWecima ? (item.type || 'movie') : isFaselhd ? (item.type || 'movie') : isSahid4u ? (item.type || 'movie') : isRoyal ? (item.type || 'movie') : (item.type || type);
         const badgeClass = isEgyDead ? 'type-badge badge-egydead' : isWecima ? 'type-badge badge-wecima' : isFaselhd ? 'type-badge badge-faselhd' : isSahid4u ? 'type-badge badge-sahid4u' : isRoyal ? 'type-badge badge-royaldrama' : 'type-badge';
         let sourceTag;
         if (isEgyDead) {
@@ -771,43 +1350,62 @@ function renderResults(results, type) {
 
         // Thumbnail for external source results
         const posterUrl = safeRemoteUrl(isEgyDead ? item.thumbnail : (item.poster || item.thumbnail || ''));
-        const thumbUrl = posterUrl ? (isEgyDead || isWecima ? `https://corsproxy.io/?${encodeURIComponent(posterUrl)}` : posterUrl) : null;
-        const itemName = escapeHtml(item.name || 'Untitled');
+        const thumbUrl = posterUrl;
+        const parsedTitle = extractCardTitleMeta(item.name || 'Untitled');
+        const itemName = escapeHtml(parsedTitle.title);
+        const yearHtml = parsedTitle.year ? `<span class="card-year-pill">${escapeHtml(parsedTitle.year)}</span>` : '';
         const safeBadgeText = escapeHtml(badgeText);
         const thumbHtml = thumbUrl
-            ? `<div class="result-thumb"><img src="${escapeHtml(thumbUrl)}" alt="Poster for ${itemName}" width="102" height="142" loading="lazy"></div>`
+            ? `<div class="result-thumb"><img src="${escapeHtml(thumbUrl)}" alt="Poster for ${escapeHtml(item.name || 'Untitled')}" width="102" height="142" loading="lazy"></div>`
             : '';
 
         const shell = document.createElement('div');
         shell.className = 'result-card-shell';
+        shell.dataset.source = item.source || 'akwam';
+        shell.dataset.type = item.type || type || 'movie';
+        shell.dataset.title = item.name || 'Untitled';
+        shell.dataset.year = parsedTitle.year || '';
+        const cardIndex = dom.resultsGrid.children.length;
+        shell.dataset.order = String(cardIndex);
+        if (cardIndex < 12) shell.style.setProperty('--enter-delay', `${cardIndex * 32}ms`);
         const div = document.createElement('button');
         div.type = 'button';
         div.className = 'result-item' + (thumbHtml ? ' has-thumb' : '');
+        const initialChar = (parsedTitle.title || 'V').trim().charAt(0).toUpperCase();
+        div.setAttribute('data-initial', initialChar);
         div.setAttribute('aria-label', `Open ${item.name || 'title'}`);
         div.innerHTML = `
             ${thumbHtml}
             <div class="result-info">
                 <div class="result-header">
-                    <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
+                    <div class="card-meta-row">
                         ${sourceTag}
                         <span class="${badgeClass}">${safeBadgeText}</span>
                     </div>
                 </div>
-                <h3 dir="auto">${itemName}</h3>
+                <div class="card-title-stack">
+                    <span class="card-play-cue" aria-hidden="true">▶ Open</span>
+                    ${yearHtml}
+                    <h3 dir="auto">${itemName}</h3>
+                </div>
             </div>
         `;
         const fav = document.createElement('button');
-        fav.className = `fav-toggle ${isFav ? 'active' : ''}`;
-        fav.title = isFav ? 'Remove from favorites' : 'Add to favorites';
-        fav.setAttribute('aria-label', fav.title);
-        fav.setAttribute('aria-pressed', String(isFav));
+        fav.className = 'fav-toggle';
+        fav.dataset.url = item.url;
         fav.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="${isFav ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>`;
         const poster = div.querySelector('.result-thumb img');
+        updateFavoriteButton(fav, isFav);
         poster?.addEventListener('error', () => {
             poster.parentElement.remove();
             div.classList.remove('has-thumb');
         }, { once: true });
-        fav.onclick = () => toggleFavorite(item, badgeText);
+        fav.onclick = () => {
+            fav.classList.remove('just-toggled');
+            void fav.offsetWidth;
+            fav.classList.add('just-toggled');
+            toggleFavorite(item, badgeText);
+        };
         div.onclick = () => { state.modalHistory = []; handleItemClick(item, badgeText); };
         shell.append(div, fav);
         dom.resultsGrid.appendChild(shell);
@@ -816,11 +1414,18 @@ function renderResults(results, type) {
 
 function renderFavorites() {
     dom.favoritesList.innerHTML = '';
+    dom.libraryFilter.hidden = state.favorites.length === 0;
     if (state.favorites.length === 0) {
         dom.favoritesList.innerHTML = '<div class="drawer-empty">Your favorites list is empty.</div>';
         return;
     }
-    state.favorites.forEach(item => {
+    const query = dom.libraryFilter.value.trim().toLocaleLowerCase();
+    const matches = state.favorites.filter(item => String(item.name || 'Untitled').toLocaleLowerCase().includes(query));
+    if (matches.length === 0) {
+        dom.favoritesList.innerHTML = '<div class="drawer-empty" role="status">No saved titles match your search.</div>';
+        return;
+    }
+    matches.forEach((item, index) => {
         const isEgyDead = item.source === 'egydead';
         const isWecima = item.source === 'wecima';
         const isFaselhd = item.source === 'faselhd';
@@ -847,17 +1452,23 @@ function renderFavorites() {
         div.className = 'drawer-item';
         div.setAttribute('aria-label', `Open ${item.name || 'title'}`);
         div.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-                <div style="display:flex;gap:0.4rem;">${sourceTag}<span class="type-badge">${escapeHtml(item.type)}</span></div>
+            <div class="drawer-item-body">
+                <div class="card-meta-row">${sourceTag}<span class="type-badge">${escapeHtml(item.type)}</span></div>
+                <h4 dir="auto">${escapeHtml(item.name || 'Untitled')}</h4>
             </div>
-            <h4 dir="auto">${escapeHtml(item.name || 'Untitled')}</h4>
         `;
         const fav = document.createElement('button');
         fav.className = 'fav-toggle active';
         fav.setAttribute('aria-label', 'Remove from favorites');
         fav.setAttribute('aria-pressed', 'true');
         fav.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>';
-        fav.onclick = () => toggleFavorite(item, item.type);
+        fav.onclick = () => {
+            toggleFavorite(item, item.type);
+            const remaining = dom.favoritesList.querySelectorAll('.fav-toggle');
+            const next = remaining[Math.min(index, remaining.length - 1)] ||
+                (dom.libraryFilter.hidden ? dom.closeDrawer : dom.libraryFilter);
+            next.focus();
+        };
         div.onclick = () => { closeDrawer(); state.modalHistory = []; handleItemClick(item, item.type); };
         shell.append(div, fav);
         dom.favoritesList.appendChild(shell);
@@ -868,19 +1479,36 @@ function renderFavorites() {
 //  Unified click dispatcher
 // ============================================================
 function handleItemClick(item, type) {
+    const posterUrl = safeRemoteUrl(item.poster || item.thumbnail || '');
+    const modalHeader = dom.mainModal.querySelector('.modal-header');
+    if (modalHeader) {
+        if (posterUrl) modalHeader.style.setProperty('--modal-backdrop', `url("${posterUrl.replace(/"/g, '\\"')}")`);
+        else modalHeader.style.removeProperty('--modal-backdrop');
+    }
+    const pending = openItem(item, type);
+    const active = state.activeItem;
+    pending.catch(() => {
+        if (active !== state.activeItem) return;
+        showModalLoading(false);
+        dom.modalTitle.textContent = item.name;
+        dom.modalList.textContent = 'Could not load this title. Try again or choose another source.';
+    });
+}
+
+async function openItem(item, type) {
     state.activeItem = { ...item, type };
     if (item.source === 'egydead') {
-        handleEgyDeadClick(item);
+        return handleEgyDeadClick(item);
     } else if (item.source === 'wecima') {
-        handleWecimaClick(item);
+        return handleWecimaClick(item);
     } else if (item.source === 'faselhd') {
-        handleFaselhdClick(item);
+        return handleFaselhdClick(item);
     } else if (item.source === 'sahid4u') {
-        handleSahid4uClick(item);
+        return handleSahid4uClick(item);
     } else if (item.source === 'royaldrama') {
-        handleRoyaldramaClick(item);
+        return handleRoyaldramaClick(item);
     } else {
-        handleAkwamClick(item, type);
+        return handleAkwamClick(item, type);
     }
 }
 
@@ -891,260 +1519,164 @@ async function handleAkwamClick(item, type, isBackAction = false) {
     if (type === 'series') {
         openModal('Select Episode', state.modalHistory.length > 0);
         showModalLoading(true);
-        const data = await apiGetEpisodes(item.url);
+        const data = await loadModal(apiGetEpisodes(item.url));
+        if (!data) return;
         state.currentEpisodes = data.episodes || [];
         showModalLoading(false);
 
-        const currentViewRenderer = () => handleAkwamClick(item, type, true);
+        if (!state.currentEpisodes.length) {
+            dom.modalList.textContent = 'No episodes available for this series.';
+            return;
+        }
+        const currentViewRenderer = () => {
+            state.activeItem = { ...item, type };
+            return handleAkwamClick(item, type, true);
+        };
 
         const bulkDiv = document.createElement('div');
-        bulkDiv.style.cssText = 'margin-bottom:1.5rem;padding:1rem;background:var(--bg-main);border-radius:var(--radius);display:flex;flex-direction:column;gap:0.5rem;border:1px solid var(--border);';
+        bulkDiv.className = 'bulk-resolve-card';
         bulkDiv.innerHTML = `
-            <div style="display:flex;gap:0.5rem;justify-content:space-between;align-items:center;">
-                <label style="color:var(--text-secondary);font-size:0.85rem;">From Ep:</label>
-                <input type="number" id="bulkStart" value="1" min="1" max="${state.currentEpisodes.length}" style="width:60px;padding:0.25rem;border-radius:var(--radius);border:1px solid var(--border);">
-                <label style="color:var(--text-secondary);font-size:0.85rem;">To Ep:</label>
-                <input type="number" id="bulkEnd" value="${state.currentEpisodes.length}" min="1" max="${state.currentEpisodes.length}" style="width:60px;padding:0.25rem;border-radius:var(--radius);border:1px solid var(--border);">
+            <div class="bulk-resolve-inputs">
+                <label class="bulk-resolve-field">From Ep
+                    <input type="number" id="bulkStart" class="bulk-resolve-num" value="1" min="1" max="${state.currentEpisodes.length}">
+                </label>
+                <label class="bulk-resolve-field">To Ep
+                    <input type="number" id="bulkEnd" class="bulk-resolve-num" value="${state.currentEpisodes.length}" min="1" max="${state.currentEpisodes.length}">
+                </label>
             </div>
-            <button class="btn-primary" id="btnBulkResolve" style="width:100%;margin-top:0.5rem;">RESOLVE RANGE</button>
+            <button class="btn-primary" id="btnBulkResolve">Resolve range</button>
         `;
         dom.modalList.appendChild(bulkDiv);
 
         document.getElementById('btnBulkResolve').onclick = () => {
-            let start = parseInt(document.getElementById('bulkStart').value) || 1;
-            let end   = parseInt(document.getElementById('bulkEnd').value)   || state.currentEpisodes.length;
+            let start = Math.max(1, Math.min(state.currentEpisodes.length, parseInt(document.getElementById('bulkStart').value) || 1));
+            let end = Math.max(1, Math.min(state.currentEpisodes.length, parseInt(document.getElementById('bulkEnd').value) || state.currentEpisodes.length));
             if (start > end) [start, end] = [end, start];
             const selected = state.currentEpisodes.slice(start - 1, end);
             state.modalHistory.push(currentViewRenderer);
             handleBulkResolve(selected);
         };
 
-        const gridDiv = document.createElement('div');
-        gridDiv.className = 'episodes-grid';
-
-        state.currentEpisodes.forEach((ep, index) => {
-            const row = document.createElement('div');
-            row.className = 'list-item episode-item';
-            row.innerText = `${index + 1}. ${ep.name}`;
-            row.onclick = () => {
-                state.activeItem = { name: ep.name, url: ep.url, source: 'akwam', type: 'movie' };
-                dom.shareModalBtn.style.display = 'flex';
-                state.modalHistory.push(currentViewRenderer);
-                handleQualitySelect(ep.url);
-            };
-            gridDiv.appendChild(row);
-        });
-        dom.modalList.appendChild(gridDiv);
+        renderEpisodeList(dom.modalList, state.currentEpisodes, ep => {
+            state.activeItem = { name: ep.name, url: ep.url, source: 'akwam', type: 'movie' };
+            dom.shareModalBtn.style.display = 'flex';
+            state.modalHistory.push(currentViewRenderer);
+            handleQualitySelect(ep.url);
+        }, { grid: true });
     } else {
-        handleQualitySelect(item.url);
+        return handleQualitySelect(item.url);
     }
 }
 
 async function handleQualitySelect(url) {
     openModal('Select Quality', state.modalHistory.length > 0);
     showModalLoading(true);
-    const data = await apiGetQualities(url);
+    const data = await loadModal(apiGetQualities(url));
+    if (!data) return;
     showModalLoading(false);
     const currentViewRenderer = () => handleQualitySelect(url);
 
+    if (!data.qualities?.length) {
+        dom.modalList.textContent = 'No qualities available for this title.';
+        return;
+    }
     data.qualities.forEach(q => {
         const row = document.createElement('div');
         row.className = 'list-item';
-        row.innerHTML = `<span class="quality-tag">${q.quality}</span><span class="size-tag">${q.size}</span>`;
-        row.onclick = () => { state.modalHistory.push(currentViewRenderer); resolveFinalUrl(q.link_id); };
+        row.innerHTML = `<span class="quality-tag">${escapeHtml(q.quality)}</span><span class="size-tag">${escapeHtml(q.size)}</span>`;
+        row.onclick = () => { state.modalHistory.push(currentViewRenderer); resolveFinalUrl(q); };
         dom.modalList.appendChild(row);
     });
 }
 
-async function resolveFinalUrl(link_id) {
-    openModal('Finalizing Link', state.modalHistory.length > 0);
-    dom.modalList.innerHTML = `
-        <div style="text-align:center;padding:2.5rem;">
-            <p style="margin-bottom:2rem;color:var(--text-secondary);">Preparing your secure direct link...</p>
-            <div class="spinner" style="margin:0 auto;"></div>
-        </div>`;
-    const data = await apiResolve(link_id);
-    if (data.url) renderFinalUrlScreen(data.url, link_id);
-    else dom.modalList.innerHTML = '<p style="color:var(--danger);text-align:center;padding:2rem;">Error resolving link. Try another quality.</p>';
-}
-
-function renderFinalUrlScreen(url, linkId) {
-    openModal('Direct Link', state.modalHistory.length > 0);
-    const isDirectMp4 = url.includes('.mp4') || url.includes('.mkv');
-    
-    let actionBtns = '';
-    if (isDirectMp4) {
-        actionBtns = `
-            <a href="${url}" class="btn-primary" style="text-align:center;text-decoration:none;" target="_blank">
-                DOWNLOAD VIA BROWSER
-            </a>
-            <button class="btn-secondary" style="border-color:var(--warning);color:var(--warning);padding:0.85rem;" id="btnStream">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:0.3rem;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                Stream Online
-            </button>
-        `;
-    } else {
-        actionBtns = `
-            <a href="${url}" class="btn-primary" style="text-align:center;text-decoration:none;" target="_blank">
-                OPEN DOWNLOAD PAGE
-            </a>
-            <p style="color:var(--text-secondary);font-size:0.85rem;text-align:center;margin-top:0.5rem;">
-                This is a secure Akwam page. Open it in your browser to start the final download.
-            </p>
-        `;
+async function resolveFinalUrl(choice) {
+    openModal('Preparing video…', state.modalHistory.length > 0);
+    showModalLoading(true);
+    const page = choice.download_url || choice.watch_url || choice.link_id;
+    const link = /^https?:/i.test(page) ? page : 'https://' + page;
+    const active = state.activeItem;
+    const version = modalVersion;
+    const data = await apiResolve(link).catch(() => ({}));
+    if (version !== modalVersion) return;
+    showModalLoading(false);
+    const media = remoteMediaUrl(data.url, link);
+    const downloads = choice.download_url ? [{
+        url: choice.download_url, name: 'Download page', quality: choice.quality, size: choice.size
+    }] : [];
+    const item = { ...active, name: [active?.name, choice.quality].filter(Boolean).join(' · ') };
+    const isDownet = media && /(^|\.)downet\.net$/i.test(new URL(media).hostname);
+    renderWatchPanel('akwam', item, {
+        direct_urls: media ? [media] : [],
+        akwamPage: isDownet ? link : null,
+        servers: !media && choice.watch_url ? [{url: choice.watch_url, name: 'Watch'}] : [],
+        downloads
+    });
+    if (media) {
+        const copy = document.createElement('button');
+        copy.className = 'btn-secondary btn-sm';
+        copy.textContent = 'Copy video link';
+        copy.onclick = () => copyLinkToClipboard(media, copy);
+        dom.modalList.querySelector('.player-resolve-tools').append(copy);
     }
-
-    dom.modalList.innerHTML = `
-        <div class="result-container">
-            <p class="result-label">${isDirectMp4 ? 'Direct Link:' : 'Download Page:'}</p>
-            <div class="link-display-box">
-                <code class="raw-url">${url}</code>
-                <button class="btn-secondary btn-sm" id="btnCopySingle">COPY</button>
-            </div>
-            <div style="margin-top:1.5rem;display:flex;flex-direction:column;gap:0.75rem;">
-                ${actionBtns}
-            </div>
-        </div>`;
-    
-    document.getElementById('btnCopySingle').onclick = e => copyLinkToClipboard(url, e.target);
-    const streamBtn = document.getElementById('btnStream');
-    if (streamBtn) streamBtn.onclick = () => playVideo(url, linkId);
 }
 
-function playVideo(url, linkId) {
-    state.modalHistory.push(() => renderFinalUrlScreen(url, linkId));
-    openModal('Playing Video', state.modalHistory.length > 0, true);
-
-    const isAkwamCdn = url.includes('downet.net') || url.includes('akwam');
-
-    if (isAkwamCdn && linkId) {
-        // Resolve a fresh signed URL for display/download. Embedded playback
-        // uses the same-origin Akwam stream endpoint because a subset of
-        // Downet shards currently have a broken public TLS certificate chain.
-        dom.modalList.innerHTML = `
-            <div style="text-align:center;padding:3rem;">
-                <div class="spinner" style="margin:0 auto 1.5rem;width:36px;height:36px;"></div>
-                <p style="color:var(--text-secondary);margin-bottom:0.5rem;">Bypassing CDN protection...</p>
-                <p style="color:var(--text-muted);font-size:0.8rem;">Resolving the direct download link. Takes ~3 seconds.</p>
-            </div>`;
-
-        AkwamWorker.resolveStream(linkId)
-            .then(data => data)
-            .then(data => {
-                if (data.url) {
-                    const mp4Url = data.url;
-                    dom.modalList.innerHTML = `
-                        <div style="padding:1.5rem;text-align:center;">
-                            <div style="margin-bottom:1.5rem;">
-                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:0.75rem;">
-                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                    <polyline points="7 10 12 15 17 10"></polyline>
-                                    <line x1="12" y1="15" x2="12" y2="3"></line>
-                                </svg>
-                                <p style="color:var(--text-primary);font-weight:600;font-size:1.05rem;margin-bottom:0.25rem;">Stream Ready</p>
-                                <p style="color:var(--text-secondary);font-size:0.8rem;">Use protected playback here or open the direct fallback.</p>
-                            </div>
-                            <div class="link-display-box" style="margin-bottom:1.5rem;">
-                                <code class="raw-url" style="font-size:0.7rem;word-break:break-all;">${mp4Url}</code>
-                                <button class="btn-secondary btn-sm" id="btnCopyStream">COPY</button>
-                            </div>
-                            <div style="display:flex;flex-direction:column;gap:0.75rem;">
-                                <a href="${mp4Url}" class="btn-primary" style="text-align:center;text-decoration:none;" target="_blank" rel="noopener noreferrer" id="btnOpenStream">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:0.3rem;">
-                                        <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                                    </svg>
-                                    OPEN VIDEO IN NEW TAB
-                                </a>
-                                <button class="btn-secondary" id="btnTryEmbed" style="padding:0.85rem;">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:0.3rem;">
-                                        <rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"></rect>
-                                        <line x1="7" y1="2" x2="7" y2="22"></line>
-                                        <line x1="17" y1="2" x2="17" y2="22"></line>
-                                        <line x1="2" y1="12" x2="22" y2="12"></line>
-                                        <line x1="2" y1="7" x2="7" y2="7"></line>
-                                        <line x1="2" y1="17" x2="7" y2="17"></line>
-                                        <line x1="17" y1="17" x2="22" y2="17"></line>
-                                        <line x1="17" y1="7" x2="22" y2="7"></line>
-                                    </svg>
-                                    PLAY HERE
-                                </button>
-                            </div>
-                            <p style="color:var(--text-muted);font-size:0.7rem;margin-top:1rem;">
-                                Protected playback preserves seeking and avoids host TLS/CORS failures. If it is unavailable, use "Open Video in New Tab".
-                            </p>
-                        </div>`;
-                    
-                    document.getElementById('btnCopyStream').onclick = e => copyLinkToClipboard(mp4Url, e.target);
-                    document.getElementById('btnTryEmbed').onclick = () => {
-                        const proxyUrl = `/api/akwam-stream?url=${encodeURIComponent(linkId)}`;
-                        dom.modalList.innerHTML = `
-                            <div style="padding:1rem;width:100%;display:flex;flex-direction:column;background:var(--video-bg);border-radius:var(--radius);overflow:hidden;">
-                                <video id="akwamVideo" src="${proxyUrl}" controls autoplay playsinline style="width:100%;max-height:70vh;outline:none;background:var(--video-bg);border-radius:var(--radius);object-fit:contain;">
-                                    Your browser does not support HTML5 video.
-                                </video>
-                                <p id="streamStatus" style="color:var(--text-secondary);font-size:0.8rem;text-align:center;padding:0.5rem;">Loading protected stream...</p>
-                            </div>`;
-                        const video = document.getElementById('akwamVideo');
-                        const status = document.getElementById('streamStatus');
-                        if (video) {
-                            const showPlaybackFallback = message => {
-                                if (status) {
-                                    status.style.color = '#f87171';
-                                    status.innerHTML = message + ' <a href="' + mp4Url + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">Open in new tab instead</a>';
-                                }
-                            };
-                            video._playbackTimer = setTimeout(() => {
-                                showPlaybackFallback('Protected playback timed out.');
-                            }, 20000);
-                            video.addEventListener('canplay', () => {
-                                clearTimeout(video._playbackTimer);
-                                if (status) status.textContent = '';
-                            }, { once: true });
-                            video.addEventListener('error', () => {
-                                if (video._tearingDown) return;
-                                clearTimeout(video._playbackTimer);
-                                showPlaybackFallback('Embedded playback failed.');
-                            }, { once: true });
-                        }
-                    };
-                } else {
-                    dom.modalList.innerHTML = '<p style="color:var(--danger);text-align:center;padding:2rem;">Failed to resolve stream URL. Try again.</p>';
-                }
-            })
-            .catch(err => {
-                dom.modalList.innerHTML = `<p style="color:var(--danger);text-align:center;padding:2rem;">Error: ${err.message}</p>`;
+function renderEpisodeList(container, episodes, onSelect, options = {}) {
+    const listWrap = document.createElement('div');
+    if (options.grid) listWrap.className = 'episodes-grid';
+    const rows = episodes.map((ep, idx) => {
+        const label = String(ep.title || ep.name || `Episode ${idx + 1}`);
+        const row = document.createElement('div');
+        row.className = 'list-item episode-item';
+        row.dataset.epSearch = `${idx + 1} ${label}`.toLowerCase();
+        row.innerHTML = `<span class="ep-row-main"><span class="ep-num-badge">${String(idx + 1).padStart(2, '0')}</span><span class="ep-row-title" dir="auto">${escapeHtml(label)}</span></span><span class="size-tag" aria-hidden="true">▶</span>`;
+        row.onclick = () => onSelect(ep, idx);
+        listWrap.appendChild(row);
+        return row;
+    });
+    if (episodes.length > 12) {
+        const bar = document.createElement('div');
+        bar.className = 'episode-filter-bar';
+        const input = document.createElement('input');
+        input.type = 'search';
+        input.className = 'episode-filter-input';
+        input.placeholder = `Filter ${episodes.length} episodes…`;
+        input.setAttribute('aria-label', 'Filter episodes');
+        const count = document.createElement('span');
+        count.className = 'episode-filter-count';
+        count.textContent = `${episodes.length}/${episodes.length}`;
+        input.addEventListener('input', () => {
+            const q = input.value.trim().toLowerCase();
+            let shown = 0;
+            rows.forEach(r => {
+                const match = !q || r.dataset.epSearch.includes(q);
+                r.style.display = match ? '' : 'none';
+                if (match) shown++;
             });
-        return;
+            count.textContent = `${shown}/${episodes.length}`;
+        });
+        bar.append(input, count);
+        container.appendChild(bar);
     }
-
-    // Non-Akwam videos: play directly in embedded player
-    dom.modalList.innerHTML = `
-        <div style="padding:1rem;width:100%;display:flex;flex-direction:column;background:var(--video-bg);border-radius:var(--radius);overflow:hidden;">
-            <video id="akwamVideo" controls autoplay playsinline style="width:100%;max-height:70vh;outline:none;background:var(--video-bg);border-radius:var(--radius);object-fit:contain;">
-                <source src="${url}" type="video/mp4">
-                Your browser does not support HTML5 video.
-            </video>
-        </div>`;
+    container.appendChild(listWrap);
 }
-
-
 
 async function handleBulkResolve(episodesToResolve) {
     if (!episodesToResolve || episodesToResolve.length === 0) return;
-    openModal('Bulk Resolving...', state.modalHistory.length > 0);
-    dom.modalList.innerHTML = `<div style="text-align:center;padding:2.5rem;"><p style="margin-bottom:2rem;color:var(--text-secondary);">Processing ${episodesToResolve.length} items in parallel...</p><div class="spinner" style="margin:0 auto;"></div></div>`;
+    openModal('Bulk Resolving…', state.modalHistory.length > 0);
+    dom.modalList.innerHTML = `<div class="modal-status-panel"><p>Processing ${episodesToResolve.length} items in parallel…</p><div class="spinner"></div></div>`;
     try {
-        const data = await apiBulkResolve(episodesToResolve);
+        const data = await loadModal(apiBulkResolve(episodesToResolve));
+        if (!data) return;
         if (data.results && data.results.length > 0) {
             const linksText = data.results.map(r => r.url).join('\n');
             const blob = new Blob([linksText], { type: 'text/plain' });
             const downloadUrl = URL.createObjectURL(blob);
             dom.modalList.innerHTML = `
-                <p style="margin-bottom:1rem;color:var(--text-secondary);">Successfully resolved ${data.results.length} links.</p>
-                <textarea class="links-box" readonly>${linksText}</textarea>
-                <div style="display:flex;gap:0.5rem;margin-top:1rem;">
-                    <button class="btn-primary" style="flex:1;" id="btnCopyBulk">COPY ALL</button>
-                    <a href="${downloadUrl}" download="links.txt" class="btn-secondary" style="flex:1;text-align:center;text-decoration:none;padding:0.75rem 1rem;">DOWNLOAD TXT</a>
+                <p class="result-label">Successfully resolved ${data.results.length} links.</p>
+                <textarea class="links-box" readonly>${escapeHtml(linksText)}</textarea>
+                <div class="bulk-resolve-actions">
+                    <button class="btn-primary" id="btnCopyBulk">Copy all</button>
+                    <a href="${downloadUrl}" download="links.txt" class="btn-secondary">Download TXT</a>
                 </div>`;
             document.getElementById('btnCopyBulk').onclick = e => {
                 dom.modalList.querySelector('.links-box').select();
@@ -1154,10 +1686,10 @@ async function handleBulkResolve(episodesToResolve) {
                 setTimeout(() => btn.innerText = orig, 2000);
             };
         } else {
-            dom.modalList.innerHTML = '<p style="color:var(--danger);text-align:center;">Failed to resolve links.</p>';
+            dom.modalList.innerHTML = '<p class="modal-error-note">Failed to resolve links.</p>';
         }
     } catch (e) {
-        dom.modalList.innerHTML = '<p style="color:var(--danger);text-align:center;">An error occurred.</p>';
+        dom.modalList.innerHTML = '<p class="modal-error-note">An error occurred.</p>';
     }
 }
 
@@ -1195,7 +1727,8 @@ async function handleEgyDeadClick(item) {
 async function egyDeadShowSeasons(item) {
     openModal(`${item.name}`, false);
     showModalLoading(true);
-    const data = await egyDeadGetSeasons(item.url);
+    const data = await loadModal(egyDeadGetSeasons(item.url));
+    if (!data) return;
     showModalLoading(false);
 
     const seasons = data.seasons || [];
@@ -1211,7 +1744,7 @@ async function egyDeadShowSeasons(item) {
     seasons.forEach(season => {
         const row = document.createElement('div');
         row.className = 'list-item';
-        row.innerHTML = `<span>${season.name}</span><span class="size-tag">▶</span>`;
+        row.innerHTML = `<span>${escapeHtml(season.name)}</span><span class="size-tag">▶</span>`;
         row.onclick = () => {
             state.modalHistory.push(currentViewRenderer);
             egyDeadShowEpisodes(season);
@@ -1223,168 +1756,36 @@ async function egyDeadShowSeasons(item) {
 async function egyDeadShowEpisodes(item) {
     openModal(`${item.name}`, state.modalHistory.length > 0);
     showModalLoading(true);
-    const data = await egyDeadGetEpisodes(item.url);
+    const data = await loadModal(egyDeadGetEpisodes(item.url));
+    if (!data) return;
     showModalLoading(false);
 
     const episodes = data.episodes || [];
     dom.modalTitle.innerText = `${item.name} — Episodes`;
 
     if (episodes.length === 0) {
-        dom.modalList.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:2rem;">No episodes found.</p>';
+        dom.modalList.innerHTML = '<p class="modal-empty-note">No episodes found.</p>';
         return;
     }
 
     const currentViewRenderer = () => egyDeadShowEpisodes(item);
 
-    episodes.forEach((ep, idx) => {
-        const row = document.createElement('div');
-        row.className = 'list-item';
-        row.innerHTML = `<span>${idx + 1}. ${ep.name}</span><span class="size-tag">▶</span>`;
-        row.onclick = () => {
-            state.activeItem = { name: ep.name, url: ep.url, source: 'egydead', type: 'episode' };
-            dom.shareModalBtn.style.display = 'flex';
-            state.modalHistory.push(currentViewRenderer);
-            egyDeadShowWatch(ep);
-        };
-        dom.modalList.appendChild(row);
+    renderEpisodeList(dom.modalList, episodes, ep => {
+        state.activeItem = { name: ep.name, url: ep.url, source: 'egydead', type: 'episode' };
+        dom.shareModalBtn.style.display = 'flex';
+        state.modalHistory.push(currentViewRenderer);
+        egyDeadShowWatch(ep);
     });
 }
 
 async function egyDeadShowWatch(item) {
     openModal(`Loading…`, state.modalHistory.length > 0, false);
     showModalLoading(true);
-    const data = await egyDeadGetWatch(item.url);
+    const data = await loadModal(egyDeadGetWatch(item.url));
+    if (!data) return;
     showModalLoading(false);
-    egyDeadRenderWatch(data, item);
+    renderWatchPanel('egyDead', item, data);
 }
-
-function egyDeadRenderWatch(data, item) {
-    const servers    = playableServers(data.servers);
-    const directUrls = data.direct_urls || [];
-    const downloads  = data.downloads  || [];
-
-    // ── Case 1: we have servers ──────────────────────
-    if (servers.length > 0) {
-        dom.mainModal.classList.add('modal-wide');
-        dom.modalTitle.innerText = item.name;
-
-        let serverBtns = '';
-        if (servers.length > 1) {
-            serverBtns = servers.map((s, i) =>
-                `<button class="server-btn ${i === 0 ? 'active' : ''}" data-src="${escapeHtml(s.url)}" data-referer="${escapeHtml(item.url)}" onclick="egyDeadSwitchServer(this)">${escapeHtml(s.name)}</button>`
-            ).join('');
-        }
-
-        // Build download buttons HTML — grouped by QUALITY, not by server
-        const downloadIcon = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
-        let downloadsHtml = '';
-        if (downloads.length > 0) {
-            // 1. Group by quality
-            const qualityMap = {};
-            for (const d of downloads) {
-                if (!qualityMap[d.quality]) qualityMap[d.quality] = [];
-                qualityMap[d.quality].push(d);
-            }
-
-            // 2. Sort qualities: 4K → 2160p → 1080p → 720p → 480p → rest
-            const qualityOrder = ['4K', '2160p', '1080p', '720p', '480p', '360p', '240p'];
-            const sortedQualities = Object.keys(qualityMap).sort((a, b) => {
-                const ai = qualityOrder.indexOf(a);
-                const bi = qualityOrder.indexOf(b);
-                return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
-            });
-
-            // 3. One card per quality — servers for that quality listed as chips inside
-            const qualityCards = sortedQualities.map(q => {
-                const serversForQuality = qualityMap[q];
-                const serverChips = serversForQuality.map(d => {
-                    const label = d.name && d.name !== 'Direct Download' ? d.name : 'Mirror';
-                    return `<a class="dl-server-chip" href="${d.url}" target="_blank" rel="noopener noreferrer">${downloadIcon} ${label}</a>`;
-                }).join('');
-                return `<div class="dl-quality-card">
-                    <span class="dl-quality-label">${q}</span>
-                    <div class="dl-server-chips">${serverChips}</div>
-                </div>`;
-            }).join('');
-
-            downloadsHtml = `
-                <div class="downloads-section">
-                    <div class="downloads-label">Downloads</div>
-                    <div class="dl-quality-list">${qualityCards}</div>
-                </div>`;
-        }
-
-        dom.modalList.innerHTML = `
-            <div class="watch-container">
-                ${serverBtns ? `<div class="server-row">${serverBtns}</div>` : ''}
-                ${renderPlayerFrame('egyDeadFrame', servers[0].url, `EgyDead — ${servers[0].name}`, '', item.url)}
-                ${downloadsHtml}
-                <a href="${item.url}" target="_blank" class="btn-secondary btn-open-page">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                    Open in EgyDead
-                </a>
-            </div>`;
-        return;
-    }
-
-    // ── Case 2: direct mp4/m3u8 ──────────────────────────────
-    if (directUrls.length > 0) {
-        renderFinalUrlScreen(directUrls[0]);
-        return;
-    }
-
-    // ── Case 3: nothing found, offer link to page ─────────────
-    dom.modalTitle.innerText = 'Watch';
-
-    // Even without servers/direct_urls, downloads may have been found
-    let downloadsHtml = '';
-    if (downloads.length > 0) {
-        const downloadIcon = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
-        const qualityMap = {};
-        for (const d of downloads) {
-            if (!qualityMap[d.quality]) qualityMap[d.quality] = [];
-            qualityMap[d.quality].push(d);
-        }
-        const qualityOrder = ['4K', '2160p', '1080p', '720p', '480p', '360p', '240p'];
-        const sortedQualities = Object.keys(qualityMap).sort((a, b) => {
-            const ai = qualityOrder.indexOf(a);
-            const bi = qualityOrder.indexOf(b);
-            return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
-        });
-        const qualityCards = sortedQualities.map(q => {
-            const serversForQuality = qualityMap[q];
-            const serverChips = serversForQuality.map(d => {
-                const label = d.name && d.name !== 'Direct Download' ? d.name : 'Mirror';
-                return `<a class="dl-server-chip" href="${d.url}" target="_blank" rel="noopener noreferrer">${downloadIcon} ${label}</a>`;
-            }).join('');
-            return `<div class="dl-quality-card">
-                <span class="dl-quality-label">${q}</span>
-                <div class="dl-server-chips">${serverChips}</div>
-            </div>`;
-        }).join('');
-        downloadsHtml = `
-            <div class="downloads-section" style="border-top:none;padding-top:0;">
-                <div class="downloads-label">Downloads Available</div>
-                <div class="dl-quality-list">${qualityCards}</div>
-            </div>`;
-    }
-
-    dom.modalList.innerHTML = `
-        <div style="text-align:center;padding:2rem;">
-            <p style="color:var(--text-secondary);margin-bottom:1.5rem;">
-                Could not extract a direct stream.${downloads.length > 0 ? ' But download links are available below.' : ' Open the page in your browser to watch.'}
-            </p>
-            ${downloadsHtml}
-            <a href="${item.url}" target="_blank" class="btn-primary" style="display:inline-block;text-decoration:none;margin-top:1rem;">
-                OPEN IN EGYDEAD
-            </a>
-        </div>`;
-}
-
-// Switch embed server
-window.egyDeadSwitchServer = btn => {
-    switchPlayerServer(btn, 'egyDeadFrame');
-};
 
 // ============================================================
 //  FASELHD flow
@@ -1401,8 +1802,9 @@ async function handleFaselhdClick(item) {
 async function faselhdShowSeries(item) {
     openModal(item.name, false);
     showModalLoading(true);
-    const slug = item.slug || item.url.split('/').pop();
-    const data = await faselhdSeries(slug);
+    const slug = item.slug || new URL(item.url).pathname.split('/').filter(Boolean).pop();
+    const data = await loadModal(faselhdSeries(slug));
+    if (!data) return;
     showModalLoading(false);
 
     const seasons = data.seasons || [];
@@ -1417,7 +1819,7 @@ async function faselhdShowSeries(item) {
     seasons.forEach(s => {
         const row = document.createElement('div');
         row.className = 'list-item';
-        row.innerHTML = `<span>${s.name}</span><span class="size-tag">▶</span>`;
+        row.innerHTML = `<span>${escapeHtml(s.name)}</span><span class="size-tag">▶</span>`;
         row.onclick = () => {
             state.modalHistory.push(currentView);
             faselhdShowEpisodes(item, s);
@@ -1430,34 +1832,23 @@ async function faselhdShowEpisodes(seriesItem, season) {
     openModal(`Season ${season.number || season.name}`, state.modalHistory.length > 0);
     showModalLoading(true);
 
-    const slug = seriesItem.slug || seriesItem.url.split('/').pop();
-    const data = await faselhdSeries(slug);
+    const episodes = season.episodes || [];
     showModalLoading(false);
-
-    const seasons = data.seasons || [];
-    const targetSeason = seasons.find(s => s.number === season.number || s.name === season.name);
-    const episodes = (targetSeason && targetSeason.episodes) || [];
 
     dom.modalTitle.innerText = `${seriesItem.name} — ${season.name}`;
 
     if (episodes.length === 0) {
-        dom.modalList.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:2rem;">No episodes found.</p>';
+        dom.modalList.innerHTML = '<p class="modal-empty-note">No episodes found.</p>';
         return;
     }
 
     const currentView = () => faselhdShowEpisodes(seriesItem, season);
 
-    episodes.forEach((ep, idx) => {
-        const row = document.createElement('div');
-        row.className = 'list-item';
-        row.innerHTML = `<span>${idx + 1}. ${ep.title || ep.name}</span><span class="size-tag">▶</span>`;
-        row.onclick = () => {
-            state.activeItem = { name: ep.title || ep.name, url: ep.url || '', source: 'faselhd', type: 'movie', post_id: ep.post_id || ep.id };
-            dom.shareModalBtn.style.display = 'flex';
-            state.modalHistory.push(currentView);
-            faselhdShowDetail(state.activeItem);
-        };
-        dom.modalList.appendChild(row);
+    renderEpisodeList(dom.modalList, episodes, ep => {
+        state.activeItem = { name: ep.title || ep.name, url: ep.url || '', source: 'faselhd', type: 'movie', post_id: ep.post_id || ep.id };
+        dom.shareModalBtn.style.display = 'flex';
+        state.modalHistory.push(currentView);
+        faselhdShowDetail(state.activeItem);
     });
 }
 
@@ -1468,83 +1859,23 @@ async function faselhdShowDetail(item) {
     let detail;
     const postId = item.post_id || item.id;
     if (postId) {
-        detail = await faselhdPostDetail(postId);
+        detail = await loadModal(faselhdPostDetail(postId));
+        if (!detail) return;
     } else {
         // Try to get post_id from search
-        const searchRes = await faselhdSearch(item.name);
+        const searchRes = await loadModal(faselhdSearch(item.name));
+        if (!searchRes) return;
         const found = (searchRes.results || []).find(r => r.url === item.url || r.name === item.name);
         const foundId = found && (found.post_id || found.id);
         if (foundId) {
-            detail = await faselhdPostDetail(foundId);
+            detail = await loadModal(faselhdPostDetail(foundId));
+            if (!detail) return;
         }
     }
     showModalLoading(false);
 
-    const servers = playableServers(detail && detail.servers);
-    const downloads = (detail && detail.downloads) || [];
-    const name = (detail && detail.title) || item.name;
-
-    dom.mainModal.classList.add('modal-wide');
-    dom.modalTitle.innerText = name;
-
-    if (servers.length > 0) {
-        let serverBtns = '';
-        if (servers.length > 1) {
-            serverBtns = servers.map((s, i) =>
-                        `<button class="server-btn ${i === 0 ? 'active' : ''}" data-src="${escapeHtml(s.url)}" data-referer="${escapeHtml(item.url)}" onclick="faselhdSwitchServer(this)">${escapeHtml(s.name || `Server ${i + 1}`)}</button>`
-                    ).join('');
-        }
-
-        // Build downloads HTML
-        let downloadsHtml = '';
-        if (downloads.length > 0) {
-            const dlCards = downloads.map(d =>
-                `<a class="dl-server-chip" href="${d.url}" target="_blank" rel="noopener noreferrer">${d.quality || d.name} (${d.size || ''})</a>`
-            ).join('');
-            downloadsHtml = `
-                <div class="downloads-section">
-                    <div class="downloads-label">Downloads</div>
-                    <div class="dl-quality-list">
-                        <div class="dl-quality-card">
-                            <div class="dl-server-chips">${dlCards}</div>
-                        </div>
-                    </div>
-                </div>`;
-        }
-
-        dom.modalList.innerHTML = `
-            <div class="watch-container">
-                ${serverBtns ? `<div class="server-row">${serverBtns}</div>` : ''}
-                ${renderPlayerFrame('faselhdFrame', servers[0].url, `FaselHD — ${servers[0].name}`, '', item.url)}
-                ${downloadsHtml}
-            </div>`;
-    } else if (downloads.length > 0) {
-        const dlCards = downloads.map(d =>
-            `<a class="dl-server-chip" href="${d.url}" target="_blank" rel="noopener noreferrer">${d.quality || d.name} (${d.size || ''})</a>`
-        ).join('');
-        dom.modalList.innerHTML = `
-            <div class="watch-container">
-                <p style="color:var(--text-secondary);text-align:center;padding:1rem;">No streaming servers available. Download links below.</p>
-                <div class="downloads-section">
-                    <div class="downloads-label">Downloads</div>
-                    <div class="dl-quality-list">
-                        <div class="dl-quality-card">
-                            <div class="dl-server-chips">${dlCards}</div>
-                        </div>
-                    </div>
-                </div>
-            </div>`;
-    } else {
-        dom.modalList.innerHTML = `
-            <div style="text-align:center;padding:2rem;">
-                <p style="color:var(--text-secondary);margin-bottom:1.5rem;">Could not extract servers or downloads.</p>
-            </div>`;
-    }
+    renderWatchPanel('faselhd', { ...item, url: detail?.url || item.url }, detail || {});
 }
-
-window.faselhdSwitchServer = btn => {
-    switchPlayerServer(btn, 'faselhdFrame');
-};
 
 // ============================================================
 //  WECIMA flow
@@ -1561,7 +1892,8 @@ async function handleWecimaClick(item) {
 async function wecimaShowSeries(item) {
     openModal(item.name, false);
     showModalLoading(true);
-    const data = await wecimaSeries(item.url);
+    const data = await loadModal(wecimaSeries(item.url));
+    if (!data) return;
     showModalLoading(false);
 
     const seasons = data.seasons || [];
@@ -1570,7 +1902,7 @@ async function wecimaShowSeries(item) {
 
     // If single season with episodes already on page, show them directly
     if (seasons.length <= 1 && episodes.length > 0) {
-        await wecimaShowEpisodes(item, { season_number: 1, name: 'Season 1' }, episodes);
+        await wecimaShowEpisodes(item, seasons[0] || { season_number: 1, name: 'Season 1' }, episodes);
         return;
     }
 
@@ -1585,7 +1917,7 @@ async function wecimaShowSeries(item) {
     seasons.forEach(s => {
         const row = document.createElement('div');
         row.className = 'list-item';
-        row.innerHTML = `<span>${s.name}</span><span class="size-tag">▶</span>`;
+        row.innerHTML = `<span>${escapeHtml(s.name)}</span><span class="size-tag">▶</span>`;
         row.onclick = () => {
             state.modalHistory.push(currentView);
             wecimaShowEpisodes(item, s, null, postId);
@@ -1602,7 +1934,8 @@ async function wecimaShowEpisodes(seriesItem, season, preloadedEpisodes, postId)
 
     // Load episodes via AJAX if not preloaded
     if (episodes.length === 0 && postId) {
-        const data = await wecimaEpisodes(postId, season.season_number);
+        const data = await loadModal(wecimaEpisodes(postId, season.season_number));
+        if (!data) return;
         episodes = data.episodes || [];
     }
 
@@ -1610,133 +1943,29 @@ async function wecimaShowEpisodes(seriesItem, season, preloadedEpisodes, postId)
     dom.modalTitle.innerText = `${seriesItem.name} — S${season.season_number}`;
 
     if (episodes.length === 0) {
-        dom.modalList.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:2rem;">No episodes found.</p>';
+        dom.modalList.innerHTML = '<p class="modal-empty-note">No episodes found.</p>';
         return;
     }
 
     const currentView = () => wecimaShowEpisodes(seriesItem, season, episodes, postId);
 
-    episodes.forEach((ep, idx) => {
-        const row = document.createElement('div');
-        row.className = 'list-item';
-        row.innerHTML = `<span>${idx + 1}. ${ep.name}</span><span class="size-tag">▶</span>`;
-        row.onclick = () => {
-            state.activeItem = { name: ep.name, url: ep.url, source: 'wecima', type: 'episode' };
-            dom.shareModalBtn.style.display = 'flex';
-            state.modalHistory.push(currentView);
-            wecimaShowDetail(ep);
-        };
-        dom.modalList.appendChild(row);
+    renderEpisodeList(dom.modalList, episodes, ep => {
+        state.activeItem = { name: ep.name, url: ep.url, source: 'wecima', type: 'episode' };
+        dom.shareModalBtn.style.display = 'flex';
+        state.modalHistory.push(currentView);
+        wecimaShowDetail(ep);
     });
 }
 
 async function wecimaShowDetail(item) {
     openModal(`Loading…`, state.modalHistory.length > 0);
     showModalLoading(true);
-    const data = await wecimaDetail(item.url);
+    const data = await loadModal(wecimaDetail(item.url));
+    if (!data) return;
     showModalLoading(false);
 
-    const metadata = data.metadata || {};
-    const servers = playableServers(data.servers);
-    const downloads = data.downloads || [];
-    const name = metadata.name || item.name;
-
-    dom.mainModal.classList.add('modal-wide');
-    dom.modalTitle.innerText = name;
-
-    // Build server buttons with "open in new tab" fallback per server
-    let serverBtns = '';
-    if (servers.length > 0) {
-        serverBtns = servers.map((s, i) => `
-            <div class="server-btn-wrap ${i === 0 ? 'active' : ''}">
-                <button class="server-btn" data-src="${escapeHtml(s.url)}" data-referer="${escapeHtml(item.url)}" onclick="wecimaSwitchServer(this)">
-                    ${escapeHtml(s.name)}
-                </button>
-                <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" class="server-ext-link" title="Open in new tab">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                </a>
-            </div>
-        `).join('');
-    }
-
-    // Build download links
-    const downloadIcon = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
-    let downloadsHtml = '';
-    if (downloads.length > 0) {
-        const dlCards = downloads.map(d =>
-            `<a class="dl-server-chip" href="${d.url}" target="_blank" rel="noopener noreferrer">${downloadIcon} ${d.name}</a>`
-        ).join('');
-        downloadsHtml = `
-            <div class="downloads-section">
-                <div class="downloads-label">Downloads</div>
-                <div class="dl-quality-list">
-                    <div class="dl-quality-card">
-                        <div class="dl-server-chips">${dlCards}</div>
-                    </div>
-                </div>
-            </div>`;
-    }
-
-    if (servers.length > 0) {
-        dom.modalList.innerHTML = `
-            <div class="watch-container">
-                <div class="server-row" style="flex-wrap:wrap;gap:0.35rem;">${serverBtns}</div>
-                ${renderPlayerFrame('wecimaFrame', servers[0].url, `Wecima — ${servers[0].name}`, `
-                    <div id="wecimaFrameFallback" style="display:none;text-align:center;padding:3rem;">
-                        <p style="color:var(--text-secondary);margin-bottom:1rem;">The embed player didn't load. Try opening it directly.</p>
-                        <a href="${escapeHtml(servers[0].url)}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="text-decoration:none;display:inline-block;">
-                            OPEN IN NEW TAB
-                        </a>
-                    </div>`, item.url)}
-                ${downloadsHtml}
-            </div>`;
-
-        // Handle iframe load error
-        const frame = document.getElementById('wecimaFrame');
-        frame.onerror = () => {
-            frame.style.display = 'none';
-            document.getElementById('wecimaFrameFallback').style.display = 'block';
-        };
-        // Some embed hosts don't trigger onerror for cross-origin, so add a timeout fallback
-        setTimeout(() => {
-            try {
-                if (frame.contentDocument && frame.contentDocument.body.innerHTML.trim() === '') {
-                    frame.style.display = 'none';
-                    document.getElementById('wecimaFrameFallback').style.display = 'block';
-                }
-            } catch(e) {
-                // cross-origin - can't check, assume it's loading
-            }
-        }, 8000);
-    } else if (downloads.length > 0) {
-        dom.modalList.innerHTML = `
-            <div class="watch-container">
-                <p style="color:var(--text-secondary);text-align:center;padding:1rem;">No streaming servers available. Download links below.</p>
-                ${downloadsHtml}
-            </div>`;
-    } else {
-        dom.modalList.innerHTML = `
-            <div style="text-align:center;padding:2rem;">
-                <p style="color:var(--text-secondary);margin-bottom:1.5rem;">Could not extract servers or downloads.</p>
-                <a href="${item.url}" target="_blank" class="btn-primary" style="display:inline-block;text-decoration:none;">
-                    OPEN IN WECIMA
-                </a>
-            </div>`;
-    }
+    renderWatchPanel('wecima', item, data);
 }
-
-window.wecimaSwitchServer = btn => {
-    switchPlayerServer(btn, 'wecimaFrame');
-    const frame = document.getElementById('wecimaFrame');
-    const fallback = document.getElementById('wecimaFrameFallback');
-    if (frame) {
-        frame.style.display = 'block';
-        if (fallback) fallback.style.display = 'none';
-        // Update fallback link
-        const fallbackLink = fallback?.querySelector('a');
-        if (fallbackLink) fallbackLink.href = btn.dataset.src;
-    }
-};
 
 // ============================================================
 //  SAHID4U flow
@@ -1753,7 +1982,8 @@ async function handleSahid4uClick(item) {
 async function sahid4uShowSeasons(item) {
     openModal(item.name, false);
     showModalLoading(true);
-    const data = await sahid4uGetSeasons(item.url);
+    const data = await loadModal(sahid4uGetSeasons(item.url));
+    if (!data) return;
     showModalLoading(false);
 
     const seasons = data.seasons || [];
@@ -1768,7 +1998,7 @@ async function sahid4uShowSeasons(item) {
     seasons.forEach(s => {
         const row = document.createElement('div');
         row.className = 'list-item';
-        row.innerHTML = `<span>${s.name}</span><span class="size-tag">▶</span>`;
+        row.innerHTML = `<span>${escapeHtml(s.name)}</span><span class="size-tag">▶</span>`;
         row.onclick = () => {
             state.modalHistory.push(currentView);
             sahid4uShowEpisodes(s);
@@ -1780,30 +2010,25 @@ async function sahid4uShowSeasons(item) {
 async function sahid4uShowEpisodes(seasonItem) {
     openModal(`${seasonItem.name}`, state.modalHistory.length > 0);
     showModalLoading(true);
-    const data = await sahid4uGetEpisodes(seasonItem.url);
+    const data = await loadModal(sahid4uGetEpisodes(seasonItem.url));
+    if (!data) return;
     showModalLoading(false);
 
     const episodes = data.episodes || [];
     dom.modalTitle.innerText = `${seasonItem.name} — Episodes`;
 
     if (episodes.length === 0) {
-        dom.modalList.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:2rem;">No episodes found.</p>';
+        dom.modalList.innerHTML = '<p class="modal-empty-note">No episodes found.</p>';
         return;
     }
 
     const currentView = () => sahid4uShowEpisodes(seasonItem);
 
-    episodes.forEach((ep, idx) => {
-        const row = document.createElement('div');
-        row.className = 'list-item';
-        row.innerHTML = `<span>${idx + 1}. ${ep.name}</span><span class="size-tag">▶</span>`;
-        row.onclick = () => {
-            state.activeItem = { name: ep.name, url: ep.url, source: 'sahid4u', type: 'episode' };
-            dom.shareModalBtn.style.display = 'flex';
-            state.modalHistory.push(currentView);
-            sahid4uShowWatch(ep);
-        };
-        dom.modalList.appendChild(row);
+    renderEpisodeList(dom.modalList, episodes, ep => {
+        state.activeItem = { name: ep.name, url: ep.url, source: 'sahid4u', type: 'episode' };
+        dom.shareModalBtn.style.display = 'flex';
+        state.modalHistory.push(currentView);
+        sahid4uShowWatch(ep);
     });
 }
 
@@ -1811,108 +2036,49 @@ async function sahid4uShowWatch(item) {
     openModal('Loading…', state.modalHistory.length > 0);
     showModalLoading(true);
 
-    const data = await sahid4uGetWatchDownload(item.url);
+    const data = await loadModal(sahid4uGetWatchDownload(item.url));
+    if (!data) return;
     showModalLoading(false);
 
-    const servers = playableServers(data.servers);
-    const qualities = data.qualities || [];
-
-    dom.mainModal.classList.add('modal-wide');
-    dom.modalTitle.innerText = item.name;
-
-    // Build server buttons
-    let serverBtns = '';
-    if (servers.length > 1) {
-        serverBtns = servers.map((s, i) =>
-            `<button class="server-btn ${i === 0 ? 'active' : ''}" data-src="${escapeHtml(s.url)}" data-referer="${escapeHtml(item.url)}" onclick="sahid4uSwitchServer(this)">${escapeHtml(s.name)}</button>`
-        ).join('');
-    }
-
-    // Build quality badges HTML
-    let qualitiesHtml = '';
-    if (qualities.length > 0) {
-        const badges = qualities.map(q =>
-            `<span class="dl-server-chip">${q}</span>`
-        ).join('');
-        qualitiesHtml = `
-            <div class="downloads-section">
-                <div class="downloads-label">Available Qualities</div>
-                <div class="dl-quality-list">
-                    <div class="dl-quality-card">
-                        <div class="dl-server-chips">${badges}</div>
-                    </div>
-                </div>
-            </div>`;
-    }
-
-    if (servers.length > 0) {
-        dom.modalList.innerHTML = `
-            <div class="watch-container">
-                ${serverBtns ? `<div class="server-row">${serverBtns}</div>` : ''}
-                ${renderPlayerFrame('sahid4uFrame', servers[0].url, `Sahid4u — ${servers[0].name}`, '', item.url)}
-                ${qualitiesHtml}
-                <a href="${item.url}" target="_blank" class="btn-secondary btn-open-page">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                    Open in Sahid4u
-                </a>
-            </div>`;
-    } else if (qualities.length > 0) {
-        dom.modalList.innerHTML = `
-            <div class="watch-container">
-                <p style="color:var(--text-secondary);text-align:center;padding:1rem;">No streaming servers available.</p>
-                ${qualitiesHtml}
-            </div>`;
-    } else {
-        dom.modalList.innerHTML = `
-            <div style="text-align:center;padding:2rem;">
-                <p style="color:var(--text-secondary);margin-bottom:1.5rem;">Could not extract servers or quality info.</p>
-                <a href="${item.url}" target="_blank" class="btn-primary" style="display:inline-block;text-decoration:none;">
-                    OPEN IN SAHID4U
-                </a>
-            </div>`;
-    }
+    renderWatchPanel('sahid4u', item, data);
 }
-
-window.sahid4uSwitchServer = btn => {
-    switchPlayerServer(btn, 'sahid4uFrame');
-};
 
 // ============================================================
 //  ROYAL-DRAMA flow
 // ============================================================
 async function royaldramaSearch(q) {
     const res = await fetch(`/api/royaldrama/search?q=${encodeURIComponent(q)}`);
-    const data = await res.json();
+    const data = await readResponse(res);
     return data.results || [];
 }
 async function royaldramaHome() {
     const res = await fetch('/api/royaldrama/home');
-    const data = await res.json();
+    const data = await readResponse(res);
     return (data.items || []).map(r => ({ ...r, source: 'royaldrama' }));
 }
 async function royaldramaBrowseSeries(page = 1) {
     const res = await fetch(`/api/royaldrama/series?page=${page}`);
-    const data = await res.json();
+    const data = await readResponse(res);
     return (data.items || []).map(r => ({ ...r, source: 'royaldrama' }));
 }
 async function royaldramaBrowseMovies(page = 1) {
     const res = await fetch(`/api/royaldrama/movies?page=${page}`);
-    const data = await res.json();
+    const data = await readResponse(res);
     return (data.items || []).map(r => ({ ...r, source: 'royaldrama' }));
 }
 async function royaldramaBrowseEpisodes(page = 1) {
     const res = await fetch(`/api/royaldrama/episodes?page=${page}`);
-    const data = await res.json();
+    const data = await readResponse(res);
     return (data.items || []).map(r => ({ ...r, source: 'royaldrama' }));
 }
 async function royaldramaBrowseCategory(slug, page = 1) {
     const res = await fetch(`/api/royaldrama/category?slug=${slug}`);
-    const data = await res.json();
+    const data = await readResponse(res);
     return (data.items || []).map(r => ({ ...r, source: 'royaldrama' }));
 }
 async function royaldramaDetail(url) {
     const res = await fetch(`/api/royaldrama/detail?url=${encodeURIComponent(url)}`);
-    return res.json();
+    return readResponse(res);
 }
 
 async function handleRoyaldramaClick(item) {
@@ -1923,7 +2089,8 @@ async function handleRoyaldramaClick(item) {
 async function royaldramaShowDetail(item) {
     openModal(item.name || 'Royal Drama', state.modalHistory.length > 0);
     showModalLoading(true);
-    const data = await royaldramaDetail(item.url);
+    const data = await loadModal(royaldramaDetail(item.url));
+    if (!data) return;
     showModalLoading(false);
 
     const meta = data.metadata || {};
@@ -1939,42 +2106,36 @@ async function royaldramaShowDetail(item) {
     // Episode watch pages also contain the parent series episode list. Respect
     // the searched item and play it directly instead of reopening 100+ rows.
     if (isEpisode) {
-        royaldramaPlay(item.url, name, poster, data.servers || []);
+        renderWatchPanel('royaldrama', item, data);
         return;
     }
 
     if (isSeries) {
         royaldramaEpisodes = episodes;
         royaldramaSeriesName = name;
-        royaldramaPoster = poster;
+
         const currentView = () => royaldramaShowDetail(item);
         dom.modalList.innerHTML = `
-            <div style="text-align:center;padding:0 0 1rem;">
-                ${poster ? `<img src="${poster}" alt="" style="max-height:160px;border-radius:8px;margin-bottom:.75rem;">` : ''}
-                <p style="color:var(--text-secondary);">${episodes.length} episodes — pick one to play.</p>
+            <div class="series-poster-banner">
+                ${poster ? `<img src="${escapeHtml(remoteMediaUrl(poster, item.url))}" alt="">` : ''}
+                <p>${episodes.length} episodes — pick one to play.</p>
             </div>`;
-        episodes.forEach((ep, idx) => {
-            const row = document.createElement('div');
-            row.className = 'list-item';
-            row.innerHTML = `<span>${idx + 1}. ${ep.name}</span><span class="size-tag">▶</span>`;
-            row.onclick = () => {
-                state.activeItem = { name: ep.name, url: ep.url, source: 'royaldrama', type: 'movie' };
-                dom.shareModalBtn.style.display = 'flex';
-                state.modalHistory.push(currentView);
-                royaldramaPlayEpisode(idx);
-            };
-            dom.modalList.appendChild(row);
+        renderEpisodeList(dom.modalList, episodes, (ep, idx) => {
+            state.activeItem = { name: ep.name, url: ep.url, source: 'royaldrama', type: 'episode' };
+            dom.shareModalBtn.style.display = 'flex';
+            state.modalHistory.push(currentView);
+            royaldramaPlayEpisode(idx);
         });
         return;
     }
 
     // Movie (or series page without parsed episodes) → play the watch page.
-    royaldramaPlay(item.url, name, poster, data.servers || []);
+    renderWatchPanel('royaldrama', item, data);
 }
 
 let royaldramaEpisodes = [];
 let royaldramaSeriesName = '';
-let royaldramaPoster = '';
+
 
 async function royaldramaPlayEpisode(idx) {
     const eps = royaldramaEpisodes;
@@ -1984,136 +2145,201 @@ async function royaldramaPlayEpisode(idx) {
     
     // Fetch details for the episode to get its servers
     showModalLoading(true);
-    const data = await royaldramaDetail(ep.url);
+    const data = await loadModal(royaldramaDetail(ep.url));
+    if (!data) return;
     showModalLoading(false);
     
     dom.mainModal.classList.add('modal-wide');
     const nextDisabled = idx <= 0 ? 'disabled' : '';
     const prevDisabled = idx >= eps.length - 1 ? 'disabled' : '';
     
-    const servers = playableServers(data.servers);
-    let serverBtns = '';
-    let playerHtml = '';
-    
-    if (servers.length > 0) {
-        if (servers.length > 1) {
-            serverBtns = servers.map((s, i) =>
-                `<button class="server-btn ${i === 0 ? 'active' : ''}" data-src="${escapeHtml(s.url)}" data-referer="${escapeHtml(ep.url)}" onclick="royaldramaSwitchServer(this)">${escapeHtml(s.name)}</button>`
-            ).join('');
-        }
-        playerHtml = `
-            ${serverBtns ? `<div class="server-row">${serverBtns}</div>` : ''}
-            ${renderPlayerFrame('royaldramaFrame', servers[0].url, `Royal Drama — ${servers[0].name}`, '', ep.url)}
-        `;
-    } else {
-        playerHtml = `
-            <div class="downloads-section">
-                <p style="color:var(--text-secondary);font-size:.85rem;text-align:center;">
-                    No direct player available for this episode.
-                </p>
-            </div>
-        `;
-    }
-    
-    dom.modalList.innerHTML = `
-        <div class="watch-container">
-            <div class="episode-nav">
-                <button class="server-btn" ${prevDisabled} onclick="royaldramaPlayEpisode(${idx + 1})">◀ Prev</button>
-                <span class="ep-nav-title" style="flex:1;text-align:center;font-weight:bold;">${ep.name}</span>
-                <button class="server-btn" ${nextDisabled} onclick="royaldramaPlayEpisode(${idx - 1})">Next ▶</button>
-            </div>
-            ${playerHtml}
+    state.activeItem = { ...ep, source: 'royaldrama', type: 'episode' };
+    const navigation = `
+        <div class="episode-nav">
+            <button class="server-btn" ${prevDisabled} onclick="royaldramaPlayEpisode(${idx + 1})">◀ Prev</button>
+            <span class="ep-nav-title">${escapeHtml(ep.name)}</span>
+            <button class="server-btn" ${nextDisabled} onclick="royaldramaPlayEpisode(${idx - 1})">Next ▶</button>
         </div>`;
+    renderWatchPanel('royaldrama', ep, data, navigation);
 }
-
-async function royaldramaPlay(url, name, poster, servers = []) {
-    openModal(name || 'Royal Drama', state.modalHistory.length > 0);
-    dom.mainModal.classList.add('modal-wide');
-    servers = playableServers(servers);
-    
-    let serverBtns = '';
-    let playerHtml = '';
-    
-    if (servers.length > 0) {
-        if (servers.length > 1) {
-            serverBtns = servers.map((s, i) =>
-                `<button class="server-btn ${i === 0 ? 'active' : ''}" data-src="${escapeHtml(s.url)}" data-referer="${escapeHtml(url)}" onclick="royaldramaSwitchServer(this)">${escapeHtml(s.name)}</button>`
-            ).join('');
-        }
-        playerHtml = `
-            ${serverBtns ? `<div class="server-row">${serverBtns}</div>` : ''}
-            ${renderPlayerFrame('royaldramaFrame', servers[0].url, `Royal Drama — ${servers[0].name}`, '', url)}
-        `;
-    } else {
-        playerHtml = `
-            <div class="downloads-section">
-                <p style="color:var(--text-secondary);font-size:.85rem;text-align:center;">
-                    No direct player available for this title.
-                </p>
-            </div>
-        `;
-    }
-    
-    dom.modalList.innerHTML = `
-        <div class="watch-container">
-            ${playerHtml}
-        </div>`;
-}
-
-window.royaldramaSwitchServer = btn => {
-    switchPlayerServer(btn, 'royaldramaFrame');
-};
 
 // ============================================================
 //  Search dispatcher
 // ============================================================
+async function readResponse(response) {
+    if (!response.ok) throw new Error(`Request failed (${response.status})`);
+    return response.json();
+}
+
+let searchVersion = 0;
+const searchStatus = document.getElementById('searchStatus');
+const searches = {
+    akwam: apiSearch,
+    egydead: egyDeadSearch,
+    wecima: wecimaSearch,
+    faselhd: faselhdSearch,
+    sahid4u: sahid4uSearch,
+    royaldrama: royaldramaSearch
+};
+
+function sourceSearchUrl(source, query, type) {
+    const q = encodeURIComponent(query);
+    return {
+        akwam: `https://akwam.ss/search?q=${q}&section=${type}`,
+        egydead: `https://egydead.skin/?s=${q}`,
+        sahid4u: `https://shahidfuryu.day/search?s=${q}`,
+        wecima: `https://wecima.cx/?s=${q}`,
+        faselhd: `https://faselhd.rip/?s=${q}`,
+        royaldrama: `https://e.royal-drama.com/search.php?keywords=${q}`
+    }[source];
+}
+
+async function searchSource(provider, query, type) {
+    let timer;
+    try {
+        const data = await Promise.race([
+            searches[provider](query, type),
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error('Search timed out')), 35000);
+            })
+        ]);
+        const items = Array.isArray(data) ? data : data.results;
+        if (!Array.isArray(items)) throw new Error('Invalid search response');
+        return items.filter(item => item?.name && safeRemoteUrl(item.url)).map(item => ({
+            ...item, source: provider, type: provider === 'akwam' ? type : item.type || 'movie',
+            post_id: item.post_id ?? item.id
+        }));
+    } finally { clearTimeout(timer); }
+}
+
 async function doSearch() {
-    const q = dom.searchInput.value.trim();
-    if (!q) {
+    const query = dom.searchInput.value.trim();
+    if (!query) {
         showToast('Enter a title to start searching.', 'warning');
         dom.searchInput.focus();
         return;
     }
-
-    showLoading(true);
-    dom.resultsGrid.innerHTML = '';
-    state.results = [];
-
-    try {
-        if (state.provider === 'egydead') {
-            const data = await egyDeadSearch(q);
-            state.results = data.results || [];
-            renderResults(state.results, 'egydead');
-        } else if (state.provider === 'wecima') {
-            const data = await wecimaSearch(q);
-            state.results = data.results || [];
-            renderResults(state.results, 'wecima');
-        } else if (state.provider === 'faselhd') {
-            const data = await faselhdSearch(q);
-            state.results = (data.results || []).map(r => ({ ...r, source: 'faselhd', post_id: r.id }));
-            renderResults(state.results, 'faselhd');
-        } else if (state.provider === 'sahid4u') {
-            const data = await sahid4uSearch(q);
-            state.results = (data.results || []).map(r => ({ ...r, source: 'sahid4u' }));
-            renderResults(state.results, 'sahid4u');
-        } else if (state.provider === 'royaldrama') {
-            const data = await royaldramaSearch(q);
-            state.results = (data || []).map(r => ({ ...r, source: 'royaldrama' }));
-            renderResults(state.results, 'royaldrama');
-        } else {
-            const data = await apiSearch(q, state.type);
-            state.results = data.results || [];
-            renderResults(state.results, state.type);
-        }
-    } catch (e) {
-        renderEmptyState('error');
-    } finally {
-        showLoading(false);
+    const version = ++searchVersion;
+    saveRecentSearch(query);
+    syncClearBtn();
+    activeFilter.source = 'all';
+    activeFilter.type = 'all';
+    activeFilter.sort = 'default';
+    if (dom.resultsFilterBar) {
+        dom.resultsFilterBar.hidden = true;
+        dom.resultsFilterBar.replaceChildren();
     }
+    const all = state.provider === 'all';
+    const jobs = all ? Object.keys(searches).map(source => [source, 'movie']) : [[state.provider, state.type]];
+    if (all) jobs.push(['akwam', 'series']);
+    const failed = [];
+    let remaining = jobs.length;
+    showLoading(true);
+    setSkeletons(true);
+    setResultsLayout(true);
+    dom.loading.querySelector('span').textContent = all ? 'Searching six sources…' : 'Searching selected source…';
+    searchStatus.textContent = '';
+    dom.resultsGrid.replaceChildren();
+    state.results = [];
+    const seen = new Set();
+    await Promise.all(jobs.map(async ([source, type]) => {
+        let items;
+        try {
+            items = await searchSource(source, query, type);
+        } catch {
+            if (version !== searchVersion) return;
+            const label = dom.providerSwitch.querySelector(`[data-value="${source}"]`).textContent.trim();
+            const link = document.createElement('a');
+            link.textContent = source === 'akwam' ? label + ' ' + type : label;
+            link.href = sourceSearchUrl(source, query, type);
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            failed.push(link);
+            items = [];
+        }
+        if (version !== searchVersion) return;
+        remaining--;
+        const fresh = items.filter(item => {
+            if (seen.has(item.url)) return false;
+            seen.add(item.url);
+            return true;
+        });
+        if (fresh.length) {
+            setSkeletons(false);
+            state.results.push(...fresh);
+            renderResults(fresh, type, true);
+            renderFilterBar();
+            applyResultFilters();
+        }
+        const count = state.results.length;
+        searchStatus.textContent = `${count} ${count === 1 ? 'match' : 'matches'} for “${query}”`;
+        if (failed.length) {
+            searchStatus.append(' · Unavailable here. Try directly: ');
+            failed.forEach((link, index) => {
+                if (index) searchStatus.append(', ');
+                searchStatus.append(link);
+            });
+        }
+        if (!remaining) {
+            showLoading(false);
+            setSkeletons(false);
+            if (!count) renderEmptyState(failed.length === jobs.length ? 'error' : 'empty');
+        }
+    }));
 }
 
+resetSearch();
 dom.searchBtn.onclick = doSearch;
 dom.searchInput.onkeydown = e => { if (e.key === 'Enter') doSearch(); };
+dom.searchInput.addEventListener('input', syncClearBtn);
+if (dom.clearSearchBtn) {
+    dom.clearSearchBtn.onclick = () => {
+        dom.searchInput.value = '';
+        syncClearBtn();
+        resetSearch();
+        dom.searchInput.focus();
+    };
+}
+document.addEventListener('keydown', e => {
+    if (dom.overlay.style.display === 'flex' || dom.drawer.classList.contains('active') ||
+        dom.donationOverlay.classList.contains('active')) return;
+    if (e.altKey && !e.metaKey && !e.ctrlKey && /^[0-6]$/.test(e.key)) {
+        const idx = Number(e.key);
+        const btn = dom.providerOpts[idx];
+        if (btn) {
+            e.preventDefault();
+            btn.click();
+            showToast(`Source: ${btn.textContent.trim()}`);
+        }
+        return;
+    }
+    if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || document.activeElement?.isContentEditable) return;
+    e.preventDefault();
+    dom.searchInput.focus();
+});
+
+const brandLink = document.querySelector('.brand-lockup');
+if (brandLink) {
+    brandLink.addEventListener('click', e => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        dom.searchInput.value = '';
+        syncClearBtn();
+        resetSearch();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+}
+
+if (dom.scrollTopBtn) {
+    const toggleScrollTop = () => {
+        dom.scrollTopBtn.hidden = window.scrollY < 480;
+    };
+    window.addEventListener('scroll', toggleScrollTop, { passive: true });
+    dom.scrollTopBtn.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+    toggleScrollTop();
+}
 
 
 // ============================================================
@@ -2162,6 +2388,7 @@ function shareActiveItem() {
         s: state.activeItem.source,
         t: state.activeItem.type,
         n: state.activeItem.name,
+        id: state.activeItem.post_id, slug: state.activeItem.slug,
         u: state.activeItem.url
     };
     const code = encodeShareData(data);
@@ -2190,7 +2417,7 @@ function shareFavoritesList() {
         t: f.type,
         n: f.name,
         u: f.url,
-        th: f.thumbnail
+        id: f.post_id, slug: f.slug, th: f.thumbnail
     }));
     const code = encodeShareData(data);
     const shareUrl = `${window.location.origin}${window.location.pathname}?favs=${code}`;
@@ -2220,19 +2447,17 @@ function openImportDialog(sharedFavs) {
     
     const count = sharedFavs.length;
     dom.modalList.innerHTML = `
-        <div style="text-align:center;padding:1.5rem;">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:1rem;color:var(--accent);">
+        <div class="import-dialog">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
-            <h3 style="margin-bottom:0.75rem;font-size:1.25rem;">Import Shared List?</h3>
-            <p style="color:var(--text-secondary);font-size:0.9rem;margin-bottom:1.5rem;">
-                Someone shared a list of <strong>${count}</strong> favorite titles with you. Would you like to add them to your favorites?
-            </p>
-            <div style="display:flex;gap:0.75rem;">
-                <button class="btn-primary" id="btnImportConfirm" style="flex:1;">IMPORT & MERGE</button>
-                <button class="btn-secondary" id="btnImportCancel" style="flex:1;">CANCEL</button>
+            <h3>Import Shared List?</h3>
+            <p>Someone shared a list of <strong>${count}</strong> favorite titles with you. Would you like to add them to your favorites?</p>
+            <div class="import-dialog-actions">
+                <button class="btn-primary" id="btnImportConfirm">Import & merge</button>
+                <button class="btn-secondary" id="btnImportCancel">Cancel</button>
             </div>
         </div>
     `;
@@ -2248,14 +2473,14 @@ function openImportDialog(sharedFavs) {
                     type: s.t,
                     name: s.n,
                     url: s.u,
-                    thumbnail: s.th
+                    post_id: s.id, slug: s.slug, thumbnail: s.th
                 });
                 importedCount++;
             }
         });
         
         if (importedCount > 0) {
-            localStorage.setItem(state.storageKey, JSON.stringify(state.favorites));
+            saveFavorites();
             renderFavorites();
             showToast(`Successfully imported ${importedCount} new favorites!`);
         } else {
@@ -2276,7 +2501,7 @@ function checkUrlParams() {
                 source: data.s,
                 type: data.t,
                 name: data.n,
-                url: data.u
+                post_id: data.id, slug: data.slug, url: data.u
             };
             window.history.replaceState({}, document.title, window.location.pathname);
             state.activeItem = item;

@@ -4,147 +4,181 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Vortex Premium — fast, clean link resolver for Akwam, EgyDead, and Wecima content.">
-    <title id="pageTitle">Vortex Premium</title>
-    <link rel="stylesheet" href="style.css?v=20260726-4">
+    <meta name="theme-color" content="#050608">
+    <meta name="description" content="Vortex — cinema command center to search, watch, and download movies and series across six sources.">
+    <title id="pageTitle">Vortex</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="style.css?v=20261219-7">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="apple-touch-icon" href="favicon.svg">
 </head>
 
-<body>
-    <div class="container">
-        <header>
-            <div class="brand-lockup">
-                <div id="brandIcon" class="brand-icon">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+<body data-provider="all">
+    <!-- Atmospheric ambient light field -->
+    <div class="ambient-field" aria-hidden="true">
+        <div class="ambient-orb ambient-orb-primary"></div>
+        <div class="ambient-orb ambient-orb-secondary"></div>
+        <div class="ambient-grain"></div>
+    </div>
+
+    <div class="app-shell">
+        <!-- Minimal floating top bar -->
+        <header class="floating-topbar">
+            <a href="./" class="brand-lockup" aria-label="Vortex home">
+                <div id="brandIcon" class="brand-icon" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
                         <path d="M2 17l10 5 10-5"></path>
                         <path d="M2 12l10 5 10-5"></path>
                     </svg>
                 </div>
                 <h1 id="brandName">Vortex</h1>
-            </div>
+            </a>
 
             <div class="header-actions">
-                <button id="donateBtn" class="btn-icon" title="Support the project" aria-label="Support the project">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
-                    </svg>
-                </button>
-
-                <button id="favoritesBtn" class="btn-icon" title="My Favorites" aria-label="Open favorites" aria-expanded="false" aria-controls="drawer">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                <button id="favoritesBtn" class="dock-btn" title="Favorites" aria-label="Open favorites" aria-expanded="false" aria-controls="drawer">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                         stroke-linecap="round" stroke-linejoin="round">
                         <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                    <span class="dock-btn-label">Library</span>
+                    <span id="favCountBadge" class="fav-count-badge" hidden>0</span>
+                </button>
+
+                <button id="donateBtn" class="dock-btn dock-btn-icon" title="Support the project" aria-label="Support the project">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
                     </svg>
                 </button>
             </div>
         </header>
 
-        <main>
-            <section class="search-card">
-                <div class="provider-row">
-                    <div class="field-heading">
-                        <span class="provider-label">Choose a source</span>
-                        <span class="field-note">6 source options</span>
-                    </div>
-                    <div class="provider-switch" id="providerSwitch" role="group" aria-label="Content source">
-                        <button type="button" class="provider-opt active" data-value="akwam" id="providerAkwam" aria-pressed="true">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                                <path d="M21 15V6m-14 5l7-7 7 7M3 21h18" />
-                            </svg>
-                            Akwam
-                        </button>
-                        <button type="button" class="provider-opt" data-value="egydead" id="providerEgydead" aria-pressed="false">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                                <polygon points="5 3 19 12 5 21 5 3" />
-                            </svg>
-                            EgyDead
-                        </button>
-                        <button type="button" class="provider-opt" data-value="sahid4u" id="providerSahid4u" aria-pressed="false">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                                <circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>
-                            </svg>
-                            Sahid4u
-                        </button>
-                        <button type="button" class="provider-opt" data-value="wecima" id="providerWecima" aria-pressed="false">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                                <rect x="2" y="3" width="20" height="14" rx="2"/>
-                                <line x1="8" y1="21" x2="16" y2="21"/>
-                                <line x1="12" y1="17" x2="12" y2="21"/>
-                            </svg>
-                            Wecima
-                        </button>
-                        <button type="button" class="provider-opt" data-value="faselhd" id="providerFaselhd" aria-pressed="false">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                                <circle cx="12" cy="12" r="10"/>
-                                <polyline points="12 6 12 12 16 14"/>
-                            </svg>
-                            FaselHD
-                        </button>
-                        <button type="button" class="provider-opt" data-value="royaldrama" id="providerRoyaldrama" aria-pressed="false">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                                <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12z"/>
-                                <circle cx="12" cy="12" r="3"/>
-                            </svg>
-                            Royal Drama
-                        </button>
-                    </div>
+        <main class="stage">
+            <!-- Spotlight command stage: centered when idle, condenses into floating glass dock when browsing -->
+            <section class="command-stage" aria-label="Search cinema catalog">
+                <div class="hero-copy">
+                    <h2 class="headline">Watch anything.</h2>
+                    <p class="hero-subtitle">Search six Arabic and global catalogs in one dark-room player.</p>
                 </div>
 
-                <div class="search-label-row">
-                    <label for="searchInput">Search by title</label>
-                    <span>Press Enter to search</span>
-                </div>
-                <div class="input-group">
-                    <div class="select-wrapper" id="typeWrapper">
-                        <div class="search-type-container">
-                            <div class="search-switch" id="searchTypeSwitch" role="group" aria-label="Content type">
-                                <button type="button" class="switch-opt active" data-value="movie" aria-pressed="true">Movies</button>
-                                <button type="button" class="switch-opt" data-value="series" aria-pressed="false">Series</button>
+                <div class="command-dock">
+                    <div class="omni-bar">
+                        <svg class="omni-icon" width="19" height="19" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="11" cy="11" r="8"></circle>
+                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                        </svg>
+
+                        <input type="text" id="searchInput" dir="auto" enterkeyhint="search"
+                            aria-label="Search for a title"
+                            placeholder="Search a movie, series, or Arabic title…" autocomplete="off">
+
+                        <button type="button" id="clearSearchBtn" class="clear-search-btn" title="Clear search" aria-label="Clear search" hidden>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                            </svg>
+                        </button>
+
+                        <div class="select-wrapper" id="typeWrapper" style="display:none">
+                            <div class="search-type-container">
+                                <div class="search-switch" id="searchTypeSwitch" role="group" aria-label="Content type">
+                                    <button type="button" class="switch-opt active" data-value="movie" aria-pressed="true">Movies</button>
+                                    <button type="button" class="switch-opt" data-value="series" aria-pressed="false">Series</button>
+                                </div>
                             </div>
                         </div>
+
+                        <kbd class="shortcut-hint" aria-hidden="true">/</kbd>
+                        <button id="searchBtn" class="btn-primary" type="button">Search</button>
                     </div>
-                    <input type="text" id="searchInput" aria-label="Search for a title" placeholder="Search for a title…" autocomplete="off">
-                    <button id="searchBtn" class="btn-primary">Search</button>
+
+                    <div class="source-rail-wrap">
+                        <div class="provider-switch" id="providerSwitch" role="group" aria-label="Content source">
+                            <button type="button" class="provider-opt active" data-value="all" aria-pressed="true" title="All sources (Alt+0)">
+                                <span class="provider-dot" aria-hidden="true"></span>
+                                All sources
+                            </button>
+                            <button type="button" class="provider-opt" data-value="akwam" id="providerAkwam" aria-pressed="false" title="Akwam (Alt+1)">
+                                <span class="provider-dot" aria-hidden="true"></span>
+                                Akwam
+                            </button>
+                            <button type="button" class="provider-opt" data-value="egydead" id="providerEgydead" aria-pressed="false" title="EgyDead (Alt+2)">
+                                <span class="provider-dot" aria-hidden="true"></span>
+                                EgyDead
+                            </button>
+                            <button type="button" class="provider-opt" data-value="sahid4u" id="providerSahid4u" aria-pressed="false" title="Sahid4u (Alt+3)">
+                                <span class="provider-dot" aria-hidden="true"></span>
+                                Sahid4u
+                            </button>
+                            <button type="button" class="provider-opt" data-value="wecima" id="providerWecima" aria-pressed="false" title="Wecima (Alt+4)">
+                                <span class="provider-dot" aria-hidden="true"></span>
+                                Wecima
+                            </button>
+                            <button type="button" class="provider-opt" data-value="faselhd" id="providerFaselhd" aria-pressed="false" title="FaselHD (Alt+5)">
+                                <span class="provider-dot" aria-hidden="true"></span>
+                                FaselHD
+                            </button>
+                            <button type="button" class="provider-opt" data-value="royaldrama" id="providerRoyaldrama" aria-pressed="false" title="Royal Drama (Alt+6)">
+                                <span class="provider-dot" aria-hidden="true"></span>
+                                Royal Drama
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </section>
 
-            <div id="loading" class="loading" role="status" aria-live="polite" aria-label="Searching">
-                <div class="spinner"></div>
-                <span>Searching selected source…</span>
-            </div>
-
-            <div id="resultsGrid" class="results-grid" aria-live="polite" aria-busy="false">
-                <div class="empty-state empty-state-ready">
-                    <span class="empty-index">01</span>
-                    <div>
-                        <h3>Ready when you are.</h3>
-                        <p>Search for a movie or series above. You can switch sources at any time.</p>
-                    </div>
+            <!-- Live search telemetry & instant filter bar -->
+            <div class="results-meta">
+                <div id="loading" class="loading" role="status" aria-live="polite" aria-label="Searching">
+                    <div class="spinner"></div>
+                    <span>Searching selected source…</span>
+                </div>
+                <div class="results-meta-row">
+                    <p id="searchStatus" role="status"></p>
+                    <div id="resultsFilterBar" class="results-filter-bar" role="toolbar" aria-label="Filter loaded results" hidden></div>
                 </div>
             </div>
+
+            <!-- Skeleton poster shimmer shown during initial search -->
+            <div id="skeletonGrid" class="skeleton-grid" aria-hidden="true" hidden></div>
+
+            <!-- Full-bleed poster wall -->
+            <div id="resultsGrid" class="results-grid" aria-live="polite" aria-busy="false"></div>
         </main>
     </div>
 
-    <!-- Main Modal -->
+    <!-- Theater Watch Modal / Mobile Bottom Sheet -->
     <div id="overlay" class="overlay" aria-hidden="true">
         <div class="modal" id="mainModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+            <div class="sheet-handle" aria-hidden="true"></div>
             <div class="modal-header">
-                <div style="display:flex;align-items:center;gap:0.5rem;">
-                    <button id="modalBackBtn" class="btn-icon btn-icon-compact" style="display:none;" title="Go Back" aria-label="Go back">
+                <div class="modal-header-main">
+                    <button id="modalBackBtn" class="btn-icon btn-icon-compact" style="display:none;" title="Go back" aria-label="Go back">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M19 12H5"></path>
                             <polyline points="12 19 5 12 12 5"></polyline>
                         </svg>
                     </button>
                     <div id="modalTitle" class="modal-title" dir="auto">Select Episode</div>
                 </div>
-                <div style="display:flex;align-items:center;gap:0.5rem;">
-                    <button id="shareModalBtn" class="btn-icon btn-icon-compact" style="display:none;" title="Share Link" aria-label="Share this title">
+                <div class="modal-header-actions">
+                    <button id="modalExpandBtn" class="btn-icon btn-icon-compact modal-expand-btn" style="display:none;" title="Toggle theater width" aria-label="Toggle theater width" aria-pressed="false">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="15 3 21 3 21 9"></polyline>
+                            <polyline points="9 21 3 21 3 15"></polyline>
+                            <line x1="21" y1="3" x2="14" y2="10"></line>
+                            <line x1="3" y1="21" x2="10" y2="14"></line>
+                        </svg>
+                    </button>
+                    <button id="shareModalBtn" class="btn-icon btn-icon-compact" style="display:none;" title="Share title" aria-label="Share this title">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <circle cx="18" cy="5" r="3"></circle>
@@ -154,7 +188,14 @@
                             <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
                         </svg>
                     </button>
-                    <button id="closeModal" class="close-modal" aria-label="Close">&times;</button>
+                    <kbd class="modal-esc-hint" aria-hidden="true">ESC</kbd>
+                    <button id="closeModal" class="close-modal" aria-label="Close">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <line x1="18" y1="6" x2="6" y2="18"></line>
+                            <line x1="6" y1="6" x2="18" y2="18"></line>
+                        </svg>
+                    </button>
                 </div>
             </div>
             <div id="modalLoading" class="loading" role="status" aria-live="polite" aria-label="Loading details">
@@ -166,39 +207,49 @@
         </div>
     </div>
 
-    <!-- Donation Modal -->
+    <!-- Support Modal -->
     <div id="donationOverlay" class="overlay" aria-hidden="true">
         <div class="modal donation-modal" role="dialog" aria-modal="true" aria-labelledby="donationTitle">
+            <div class="sheet-handle" aria-hidden="true"></div>
             <div class="modal-header">
-                <h3 class="modal-title" id="donationTitle">Support Project Vortex</h3>
-                <button id="closeDonation" class="close-modal" aria-label="Close">&times;</button>
+                <h3 class="modal-title" id="donationTitle">Support Vortex</h3>
+                <button id="closeDonation" class="close-modal" aria-label="Close">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
             </div>
-            <div class="modal-body" style="text-align:center;">
-                <p style="margin-bottom:1.5rem;color:var(--text-secondary);font-size:0.9rem;">Your support keeps this tool free and running for everyone.</p>
+            <div class="modal-body donation-body">
+                <p class="donation-note">Help keep the player free and maintained.</p>
 
                 <div class="donation-card">
-                    <div class="donation-type">Binance ID: 425075013</div>
+                    <div class="donation-type">Binance ID: <span class="mono-num">425075013</span></div>
                     <img src="/static/binance id  425075013.jpg" alt="Binance QR Code" class="donation-qr">
-                    <button class="btn-secondary btn-sm" onclick="copyToClipboard('425075013', this)">COPY ID</button>
+                    <button class="btn-secondary btn-sm" onclick="copyToClipboard('425075013', this)">Copy ID</button>
                 </div>
 
-                <div class="donation-card" style="margin-top:1.25rem;">
+                <div class="donation-card">
                     <div class="donation-type">USDT (BNB Chain)</div>
-                    <div style="font-size:0.72rem;word-break:break-all;margin-bottom:0.75rem;font-family:monospace;color:var(--text-secondary);">0xe21e3f2149caae5330702ca0e6cf6e66f668433f</div>
+                    <div class="donation-addr">0xe21e3f2149caae5330702ca0e6cf6e66f668433f</div>
                     <img src="/static/0xe21e3f2149caae5330702ca0e6cf6e66f668433f.jpg" alt="USDT QR Code" class="donation-qr">
-                    <button class="btn-secondary btn-sm" onclick="copyToClipboard('0xe21e3f2149caae5330702ca0e6cf6e66f668433f', this)">COPY ADDRESS</button>
+                    <button class="btn-secondary btn-sm" onclick="copyToClipboard('0xe21e3f2149caae5330702ca0e6cf6e66f668433f', this)">Copy address</button>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- Favorites Drawer -->
+    <!-- Frosted Library / Favorites Drawer -->
     <div id="drawerOverlay" class="drawer-overlay" aria-hidden="true"></div>
-    <aside id="drawer" class="drawer" aria-label="Favorites" aria-hidden="true" inert>
+    <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true" inert>
         <div class="drawer-header">
-            <h3 id="drawerTitle">My Favorites</h3>
-            <div style="display:flex;align-items:center;gap:0.5rem;">
-                <button id="shareFavoritesBtn" class="btn-icon btn-icon-compact" title="Share Favorites List" aria-label="Share favorites list">
+            <div class="drawer-title-group">
+                <h3 id="drawerTitle">Library</h3>
+                <span id="drawerCountLabel" class="drawer-count">0 saved</span>
+            </div>
+            <div class="modal-header-actions">
+                <button id="shareFavoritesBtn" class="btn-icon btn-icon-compact" title="Share library" aria-label="Share favorites list">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                         stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <circle cx="18" cy="5" r="3"></circle>
@@ -208,20 +259,32 @@
                         <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
                     </svg>
                 </button>
-                <button id="closeDrawer" class="close-modal" aria-label="Close">&times;</button>
+                <button id="closeDrawer" class="close-modal" aria-label="Close">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
             </div>
         </div>
-        <div id="favoritesList" class="drawer-body">
-            <!-- Injected by JS -->
-        </div>
+        <input id="libraryFilter" class="library-filter" type="search" dir="auto"
+            placeholder="Find a saved title" aria-label="Find a saved title" aria-controls="favoritesList" hidden>
+        <div id="favoritesList" class="drawer-body"></div>
     </aside>
+
+    <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="Back to top" title="Back to top" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="18 15 12 9 6 15"></polyline>
+        </svg>
+    </button>
 
     <div id="toastContainer" class="toast-container" role="status" aria-live="polite"></div>
 
-    <script src="akwam-worker.js?v=20260727-2"></script>
+    <script src="akwam-worker.js?v=20261219-3"></script>
     <script src="faselhd-worker.js?v=20260726"></script>
     <script src="sahid4u-worker.js?v=20260727-4"></script>
-    <script src="app.js?v=20260727-19"></script>
+    <script src="app.js?v=20261219-7"></script>
 </body>
 
 </html>

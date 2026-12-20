@@ -17,9 +17,11 @@ import html as html_lib
 import re
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 from curl_cffi import requests as _req
+from .provider_links import download_links
+from bs4 import BeautifulSoup
 
-BASE = "https://w9.royal-drama.com"
-HOMEPAGE = BASE + "/home8"
+BASE = "https://e.royal-drama.com"
+HOMEPAGE = BASE + "/home16"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -47,6 +49,7 @@ def _to_google_translate_url(url: str) -> str:
         return url
     url_goog = url.replace("https://w8.royal-drama.com", "https://w8-royal--drama-com.translate.goog")
     url_goog = url_goog.replace("https://w9.royal-drama.com", "https://w9-royal--drama-com.translate.goog")
+    url_goog = url_goog.replace("https://e.royal-drama.com", "https://e-royal--drama-com.translate.goog")
     url_goog = url_goog.replace("https://royal-drama.com", "https://royal--drama-com.translate.goog")
     if "?" in url_goog:
         url_goog += "&_x_tr_sl=auto&_x_tr_tl=ar"
@@ -56,17 +59,22 @@ def _to_google_translate_url(url: str) -> str:
 
 
 def _fetch(url: str, timeout: int = 30) -> str | None:
-    try:
-        goog_url = _to_google_translate_url(_clean_url(url))
-        r = _req.get(goog_url, headers=HEADERS, impersonate="chrome110", timeout=timeout)
-        r.raise_for_status()
-        text = r.text
-        # Revert google translate links inside HTML
-        text = text.replace("-royal--drama-com.translate.goog", ".royal-drama.com")
-        text = text.replace("royal--drama-com.translate.goog", "royal-drama.com")
-        return text
-    except Exception:
-        return None
+    # Use the provider's canonical page first. A translated page can lose
+    # data attributes and add navigation parameters to signed links.
+    direct = _clean_url(url)
+    for target in dict.fromkeys((direct, _to_google_translate_url(direct))):
+        try:
+            r = _req.get(target, headers=HEADERS, impersonate="chrome120", timeout=min(10, timeout), allow_redirects=True)
+            if r.status_code in (403, 429) or 'Just a moment...' in r.text:
+                if target == direct:
+                    return None
+                continue
+            r.raise_for_status()
+            return r.text.replace('-royal--drama-com.translate.goog', '.royal-drama.com').replace(
+                'royal--drama-com.translate.goog', 'royal-drama.com')
+        except _req.RequestsError:
+            continue
+    return None
 
 
 def _abs(url: str) -> str:
@@ -83,11 +91,15 @@ def _abs(url: str) -> str:
 
 
 def _clean_url(url: str) -> str:
-    """Remove Google Translate navigation parameters from returned site URLs."""
+    """Remove Google Translate navigation wrappers and parameters from URLs."""
     url = html_lib.unescape((url or "").strip())
     if not url:
         return ""
     parts = urlsplit(url)
+    if (parts.hostname or "").lower() == "translate.google.com" and parts.path == "/website":
+        target = dict(parse_qsl(parts.query, keep_blank_values=True)).get("u", "")
+        if target.startswith(("http://", "https://")):
+            return _clean_url(target)
     query = [
         (key, value)
         for key, value in parse_qsl(parts.query, keep_blank_values=True)
@@ -157,15 +169,19 @@ def _parse_grid(html: str, force_type: str | None = None) -> list[dict]:
 
 
 def search(query: str) -> list[dict]:
-    """Search is bot-protected. We query the search.php endpoint through Google Translate proxy."""
+    """Search the provider catalog."""
     url = f"{BASE}/search.php?keywords={quote_plus(query)}"
     html = _fetch(url)
-    return _parse_grid(html) if html else []
+    if not html or 'Just a moment...' in html:
+        raise RuntimeError('Royal Drama is unavailable')
+    return _parse_grid(html)
 
 
 def get_homepage() -> list[dict]:
     html = _fetch(HOMEPAGE)
-    return _parse_grid(html) if html else []
+    if not html or 'Just a moment...' in html:
+        raise RuntimeError('Royal Drama is unavailable')
+    return _parse_grid(html)
 
 
 def get_series(page: int = 1) -> list[dict]:
@@ -253,39 +269,49 @@ def get_detail(url: str) -> dict:
 
     ctype = "series" if episodes else "movie"
 
-    # Server entry = the watch page itself, routed through /api/resolve-embed.
-    servers = []
     view_url = url.replace("watch.php", "view.php")
-    try:
-        v_html = _fetch(view_url)
-        for li_match in re.finditer(r'<li[^>]*data-embed="([^"]+)"[^>]*>(.*?)</li>', v_html, re.IGNORECASE | re.DOTALL):
-            embed_html = html_lib.unescape(li_match.group(1))
-            inner_html = li_match.group(2)
-            
-            src_match = re.search(r"src=['\"]([^'\"]+)['\"]", embed_html, re.IGNORECASE)
-            name_match = re.search(r"<strong>([^<]+)</strong>", inner_html, re.IGNORECASE)
-            if not name_match:
-                name_match = re.search(r">([^<]+)</a>", inner_html, re.IGNORECASE)
-                
-            if src_match and name_match:
-                server_url = _normalize_server_url(src_match.group(1))
-                if server_url and all(server_url != server["url"] for server in servers):
-                    servers.append({"name": _clean(name_match.group(1)), "url": server_url})
-                
-        # If no servers found from li tags, try finding an iframe directly in view_url
-        if not servers and v_html:
-            iframe_match = re.search(r'<iframe[^>]*src=["\']([^"\']+)["\']', v_html, re.IGNORECASE)
-            if iframe_match:
-                servers.append({"name": "Server 1", "url": _normalize_server_url(iframe_match.group(1))})
-                
-    except Exception as e:
-        pass
-    
-    if not servers:
-        # Try finding an iframe directly in watch url
-        iframe_match = re.search(r'<iframe[^>]*src=["\']([^"\']+)["\']', html, re.IGNORECASE)
-        if iframe_match:
-            servers.append({"name": "Server 1", "url": _normalize_server_url(iframe_match.group(1))})
+    view = _fetch(view_url) or '' if view_url != url else ''
+    servers = {}
+    for markup in (view, html):
+        soup = BeautifulSoup(markup, 'html.parser')
+        for li in soup.select('[data-embed]'):
+            embed = li.get('data-embed', '').strip()
+            frame = BeautifulSoup(embed, 'html.parser').find('iframe') if '<' in embed else None
+            src = frame.get('src') if frame else embed
+            if not src or not src.startswith(('https://', 'http://', '/')):
+                continue
+            target = _normalize_server_url(src)
+            label = li.find('strong') or li
+            servers.setdefault(target, {
+                'name': label.get_text(' ', strip=True) or f'Server {len(servers) + 1}',
+                'url': target,
+            })
+        if not servers:
+            for frame in soup.select('iframe[src]'):
+                target = _normalize_server_url(frame['src'])
+                if target and not any(t in target for t in ('youtube.com', 'youtu.be', 'recaptcha')):
+                    servers.setdefault(target, {'name': f'Server {len(servers) + 1}', 'url': target})
+        if servers:
+            break
+    downloads = download_links(html + '\n' + view, url)
+    # Royal Drama serves external download host links on downloads.php?vid=...
+    dl_page_url = url.replace("watch.php", "downloads.php") if "watch.php" in url else ""
+    if dl_page_url and ("downloads.php" in html or "downloads.php" in view):
+        dl_html = _fetch(dl_page_url) or ''
+        if dl_html:
+            seen_dl = {d['url'] for d in downloads}
+            dl_soup = BeautifulSoup(dl_html, 'html.parser')
+            for a in dl_soup.select('a[href^="http"]'):
+                href = _clean_url(a.get('href', ''))
+                host = (urlsplit(href).hostname or '').lower()
+                if (not href or href in seen_dl
+                        or 'royal-drama' in host
+                        or any(s in host for s in ('facebook.', 'twitter.', 'x.com', 'telegram.', 't.me', 'instagram.', 'youtube.', 'youtu.be', 'google.'))):
+                    continue
+                seen_dl.add(href)
+                label = a.get_text(' ', strip=True) or host
+                quality = re.search(r'\b(?:\d{3,4}p|4k)\b', label, re.I)
+                downloads.append({'name': label, 'url': href, 'quality': quality[0] if quality else ''})
 
     return {
         "metadata": {
@@ -296,5 +322,6 @@ def get_detail(url: str) -> dict:
         },
         "type": ctype,
         "episodes": episodes,
-        "servers": servers,
+        "servers": list(servers.values()),
+        "downloads": downloads,
     }
