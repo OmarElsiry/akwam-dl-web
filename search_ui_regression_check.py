@@ -10,6 +10,7 @@ def run():
     errors = []
     pending = []
     loading_player = []
+    waiting_for_video = []
 
     def respond(route):
         url = urlsplit(route.request.url)
@@ -23,11 +24,41 @@ def run():
         if not url.path.startswith('/api/'):
             return route.fulfill(path=root / (url.path[1:] or 'index.html'))
         params = parse_qs(url.query)
+        if params.get('q') == ['Season test']:
+            source = url.path.split('/')[-2]
+            if source == 'api' and params['type'][0] == 'movie':
+                return route.fulfill(json={'results': []})
+            return route.fulfill(json={'results': [
+                {'name': 'Season test', 'type': 'series', 'url': 'https://example.org/season-test'}
+            ]})
+        episodes = [{'name': f'Episode {n}', 'episode': n, 'url': f'https://example.org/episode/{n}',
+                     'post_id': 80 + n} for n in range(1, 4)]
+        if url.path.endswith('/seasons') or url.path in ['/api/faselhd/series/season-test', '/api/wecima/series']:
+            return route.fulfill(json={'seasons': [
+                {'name': 'Season 1', 'season_number': 1, 'url': 'https://example.org/season/1', 'episodes': episodes}
+            ]})
+        if url.path.endswith('/episodes'):
+            return route.fulfill(json={'episodes': episodes})
+        if (url.path.endswith('/watch') or url.path.startswith('/api/faselhd/post/8') or
+                (url.path == '/api/wecima/detail' and '/episode/' in route.request.post_data)):
+            return route.fulfill(json={'servers': [{'name': 'Video', 'url': 'https://otherhost.example/embed'}]})
         if params.get('q') == ['slow']:
             pending.append(route)
             return
         if url.path.endswith('/home'):
             return route.fulfill(json={'items': []})
+        if url.path == '/api/qualities':
+            return route.fulfill(json={'qualities': [
+                {'quality': q, 'download_url': f'https://akwam.ss/download/1/{q}', 'size': '10 MB'}
+                for q in ('720p', '480p')
+            ]})
+        if url.path == '/api/resolve':
+            return route.fulfill(json={'url': 'https://s1.dl365s.com/stream.mp4'})
+        if url.path == '/api/akwam-stream':
+            waiting_for_video.append(route)
+            return
+        if params.get('q') == ['Unavailable & more'] and 'egydead' in url.path:
+            return route.fulfill(status=502, json={'detail': 'unavailable'})
         if params.get('q') == ['partial'] and 'wecima' in url.path:
             return route.fulfill(status=503, json={'detail': 'offline'})
         if params.get('q') == ['Dune'] and 'egydead' in url.path:
@@ -43,6 +74,10 @@ def run():
                 for n in range(30, 0, -1)
             ]
             if url.path == '/api/royaldrama/detail':
+                if params.get('url') == ['https://example.org/episode/5']:
+                    return route.fulfill(json={'episodes': episodes, 'type': 'episode', 'servers': [
+                        {'name': f'Mirror {i}', 'url': f'https://otherhost.example/embed/{i}'} for i in range(1, 14)
+                    ], 'downloads': [f'https://otherhost.example/download/{i}' for i in range(8)]})
                 return route.fulfill(json={'episodes': episodes, 'type': 'episode', 'servers': [
                     {'name': 'Voe', 'url': 'https://voe.sx/e/mock'},
                     {'name': 'Retired', 'url': 'https://strmup.cc/e/old'},
@@ -189,6 +224,24 @@ def run():
         page.frame_locator('.embed-frame-stage iframe').get_by_role('button').click()
         page.locator('.episode-nav').get_by_text('Next').click()
         expect(page.locator('.ep-nav-title')).to_have_text('Episode 5')
+        picker = page.get_by_role('combobox', name='Server', exact=True)
+        expect(picker).to_be_visible()
+        expect(picker.locator('option')).to_have_count(13)
+        picker.select_option(label='Mirror 13')
+        expect(frame).to_have_attribute('src', 'https://otherhost.example/embed/13')
+        with page.expect_request('**/api/resolve-embed') as resolve:
+            page.get_by_role('button', name='Play direct').click()
+        assert resolve.value.post_data_json == {
+            'url': 'https://otherhost.example/embed/13', 'referer': 'https://example.org/episode/5'
+        }
+        page.get_by_role('button', name='Next server').click()
+        expect(picker).to_have_value('0')
+        expect(frame).to_have_attribute('src', 'https://otherhost.example/embed/1')
+        expect(page.locator('.player-open-link')).to_have_attribute('href', 'https://otherhost.example/embed/1')
+        expect(page.locator('.dl-server-chip').first).to_be_hidden()
+        page.locator('details.downloads-section summary').click()
+        expect(page.locator('.dl-server-chip').first).to_be_visible()
+        assert page.locator('#mainModal').evaluate('(m) => m.scrollWidth <= m.clientWidth + 1')
         page.locator('.episode-nav').get_by_text('Previous').click()
         expect(page.locator('.ep-nav-title')).to_have_text('Episode 4')
         page.locator('#modalBackBtn').click()
@@ -206,6 +259,82 @@ def run():
         page.keyboard.press('Escape')
         cards.filter(has_text='2024').click()
         expect(page.get_by_role('button', name='Watch on Akwam')).to_be_visible()
+        # Sharing a catalogue listing must keep its publisher and its year.
+        # Intercept the share sheet so this test never sends anything externally.
+        page.evaluate("""Object.defineProperty(navigator, 'share', {
+            value: async ({url}) => { window.sharedUrl = url; }
+        })""")
+        page.locator('#shareModalBtn').click()
+        shared_url = page.evaluate('window.sharedUrl')
+        assert shared_url.startswith('http://app.test/?item=')
+        page.keyboard.press('Escape')
+        page.goto(shared_url)
+        expect(page.get_by_role('link', name='Open EgyDead')).to_be_visible()
+        expect(page.get_by_role('button', name='Watch on Akwam')).to_be_visible()
+        page.keyboard.press('Escape')
+        field.fill('Unavailable & more')
+        page.locator('#sourceToggle').click()
+        page.locator('#providerEgydead').click()
+        open_site = page.locator('#noMatches').get_by_role('link', name='Open EgyDead')
+        expect(open_site).to_have_attribute('href', 'https://tv11.egydead.live/?s=Unavailable%20%26%20more')
+        page.get_by_role('button', name='Search all sources').click()
+        expect(cards).to_have_count(6)
+        for provider in ('faselhd', 'wecima', 'egydead', 'sahid4u', 'akwam'):
+            field.fill('Season test')
+            page.locator('#sourceToggle').click()
+            page.locator(f'.provider-opt[data-value="{provider}"]').click()
+            expect(cards).to_have_count(1)
+            cards.click()
+            if provider != 'akwam':
+                season = page.get_by_role('button', name='Season 1')
+                season.press('Enter')
+            expect(page.locator('.episode-item')).to_have_count(3)
+            page.locator('.episode-item').first.click()
+            if provider == 'akwam':
+                page.get_by_text('480p', exact=True).click()
+            expect(page.locator('.ep-nav-title')).to_have_text('Episode 1')
+            expect(page.locator('.episode-nav button').first).to_be_disabled()
+            for number in (2, 3):
+                page.locator('.episode-nav').get_by_text('Next').click()
+                expect(page.locator('.ep-nav-title')).to_have_text(f'Episode {number}')
+            expect(page.locator('.episode-nav button').last).to_be_disabled()
+            page.locator('.episode-nav').get_by_text('Previous').click()
+            expect(page.locator('.ep-nav-title')).to_have_text('Episode 2')
+            if provider == 'akwam':
+                expect(page.locator('#modalTitle')).to_contain_text('Episode 2 · 480p')
+                page.locator('#modalBackBtn').click()
+                expect(page.locator('.quality-tag')).to_have_count(2)
+            page.locator('#modalBackBtn').click()
+            expect(page.locator('.episode-item')).to_have_count(3)
+            if provider != 'akwam':
+                page.locator('#modalBackBtn').click()
+                expect(season).to_be_visible()
+            expect(page.locator('#modalBackBtn')).to_be_hidden()
+            page.keyboard.press('Escape')
+        page.locator('#navigation [data-view=home]').click()
+        page.clock.install()
+        page.evaluate("Object.defineProperty(navigator, 'connection', {value: {effectiveType: '4g', saveData: false}})")
+        with page.expect_request('**/api/akwam-stream?*'):
+            page.get_by_role('button', name='Watch now').click()
+        expect(page.locator('#modalTitle')).to_contain_text('720p')
+        smaller = page.get_by_role('button', name='Switch to 480p')
+        expect(smaller).to_be_hidden()
+        page.clock.fast_forward(8500)
+        with page.expect_request('**/api/akwam-stream?*'):
+            smaller.click()
+        expect(page.locator('#modalTitle')).to_contain_text('480p')
+        expect(smaller).to_have_count(0)
+        page.get_by_role('button', name='Change quality').click()
+        expect(page.locator('.quality-tag')).to_have_count(2)
+        expect(page.locator('#modalBackBtn')).to_be_hidden()
+        page.keyboard.press('Escape')
+        page.evaluate('navigator.connection.saveData = true')
+        with page.expect_request('**/api/akwam-stream?*'):
+            page.get_by_role('button', name='Watch now').click()
+        expect(page.locator('#modalTitle')).to_contain_text('480p')
+        page.keyboard.press('Escape')
+        for route in waiting_for_video:
+            route.abort()
         assert not errors, errors
         browser.close()
 

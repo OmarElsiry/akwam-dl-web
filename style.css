@@ -263,7 +263,8 @@ select, .library-filter, .episode-filter-input, .bulk-resolve-num, .links-box {
 .skeleton { width: 100%; aspect-ratio: 2/3; border-radius: 10px; background: #1a1c1f; }
 .empty-state, .drawer-empty { padding: 12vh 12px; text-align: center; color: var(--muted); }
 .empty-state h2, .drawer-empty h3 { color: var(--light); margin-bottom: 12px; }
-.empty-state button { margin-top: 20px; }
+.empty-state > button, .empty-state .recovery { margin-top: 20px; }
+.empty-state p { margin-inline: auto; max-width: 44ch; text-wrap: balance; }
 
 /* Library and dialogs */
 .overlay, .drawer-overlay {
@@ -287,7 +288,7 @@ select, .library-filter, .episode-filter-input, .bulk-resolve-num, .links-box {
 }
 .modal { width: min(100%, 600px); max-height: calc(100vh - 44px); max-height: calc(100dvh - 44px); border-radius: 16px; }
 .modal-wide { width: min(100%, 1020px); }
-.modal-cinema { width: 100%; }
+.modal-wide.modal-cinema { width: 100%; }
 .modal-header, .drawer-header {
     display: flex;
     align-items: center;
@@ -374,6 +375,8 @@ select, .library-filter, .episode-filter-input, .bulk-resolve-num, .links-box {
 .list-item:last-child { margin-bottom: 0; }
 .quality-tag .icon { width: 16px; color: var(--accent); }
 .size-tag, .episode-filter-count { flex: none; font-size: 13px; color: #babac1; font-weight: 450; }
+.size-tag { display: inline-flex; align-items: center; gap: 8px; }
+.size-tag .icon { width: 16px; }
 .series-poster-banner { margin-bottom: 18px; }
 .series-poster-banner img { width: 58px; border-radius: 5px; }
 .ep-row-title { text-align: start; font-size: 15px; }
@@ -402,6 +405,10 @@ select, .library-filter, .episode-filter-input, .bulk-resolve-num, .links-box {
 .server-btn.active { color: #1a150a; background: var(--accent); border-color: var(--accent); }
 .server-count-label, .player-resolve-status, .player-notice { color: var(--muted); font-size: 14px; }
 .server-count-label { margin-right: 6px; }
+.server-picker { flex-wrap: nowrap; font-size: 14px; color: var(--muted); }
+.server-picker select { flex: 1; min-width: 0; max-width: 230px; color: var(--light); }
+.server-picker .next-server { flex: none; }
+.server-position { font-size: 13px; margin-inline: 4px; font-variant-numeric: tabular-nums; }
 .embed-frame-stage {
     position: relative;
     aspect-ratio: 16/9;
@@ -437,6 +444,9 @@ select, .library-filter, .episode-filter-input, .bulk-resolve-num, .links-box {
 .player-resolve-status:empty { display: none; }
 .btn-open-page { justify-self: start; }
 .downloads-section { border-top: 1px solid var(--line); padding-top: 16px; }
+.downloads-section summary { color: var(--muted); font-size: 14px; cursor: pointer; }
+.downloads-section summary:hover { color: var(--light); }
+.downloads-section[open] summary { margin-bottom: 12px; }
 .dl-quality-card + .dl-quality-card { margin-top: 8px; }
 .dl-quality-label { min-width: 64px; font-size: 14px; font-weight: 600; }
 .dl-server-chips { min-width: 0; }
@@ -541,6 +551,8 @@ select, .library-filter, .episode-filter-input, .bulk-resolve-num, .links-box {
     .embed-frame-stage { border-radius: 5px; }
     .episode-nav { gap: 6px; font-size: 13px; }
     .server-count-label { flex-basis: 100%; }
+    .server-picker select { max-width: none; }
+    .server-position { display: none; }
     .modal-wide .server-row { max-height: 135px; overflow-y: auto; }
     .bulk-resolve-card .btn-primary { flex: 1 0 auto; min-height: 40px; }
     .bulk-resolve-inputs { justify-content: center; flex-grow: 1; }

@@ -26,11 +26,12 @@ def check_provider_referers_reach_direct_player():
     assert 'data-referer="${escapeHtml(referer)}"' in source
     assert "const referer = safeRemoteUrl(button.dataset.referer);" in source
     assert "JSON.stringify({ url: embedUrl, referer: referer || null })" in source
-    assert "resolveBtn.dataset.referer = safeRemoteUrl(btn.dataset.referer);" in source
     for source_name in ('akwam', 'egyDead', 'faselhd', 'wecima', 'sahid4u', 'royaldrama'):
         assert f"renderWatchPanel('{source_name}'" in source
     assert "renderPlayerFrame(frameId, servers[0].url, item.name, pageUrl" in source
-    assert 'data-referer="${escapeHtml(pageUrl)}"' in source
+    # Server changes replace the embed URL on the same resolver button.
+    # search_ui_regression_check also verifies the outgoing POST after a switch.
+    assert "play.dataset.src = url;" in source
 
 
 def check_hls_rewrite():

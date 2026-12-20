@@ -254,8 +254,11 @@ function renderDownloads(data, pageUrl) {
     const rows = [...grouped].sort(([a], [b]) => rank(b) - rank(a)).map(([quality, links]) =>
         `<div class="dl-quality-card" data-q="${qualityTone(quality)}"><span class="dl-quality-label">${escapeHtml(quality)}</span>
         <div class="dl-server-chips">${links.join('')}</div></div>`).join('');
-    return `<section class="downloads-section"><h3 class="downloads-label">Provider download links</h3>
-        <div class="dl-quality-list">${rows}</div></section>`;
+    const list = `<div class="dl-quality-list">${rows}</div>`;
+    if (seen.size > 4) {
+        return `<details class="downloads-section"><summary>Provider download links (${seen.size})</summary>${list}</details>`;
+    }
+    return `<section class="downloads-section"><h3 class="downloads-label">Provider download links</h3>${list}</section>`;
 }
 
 // Voe refuses sandboxed frames. Keep the sandbox for all embedded players
@@ -294,7 +297,24 @@ function renderPlayerFrame(id, url, title, referer, serverName = 'Selected serve
     </div>`;
 }
 
-function renderWatchPanel(source, item, data, navigation = '') {
+function renderServerPicker(servers) {
+    if (servers.length < 2) return '';
+    if (servers.length > 4) {
+        const options = servers.map((server, index) =>
+            `<option value="${index}">${escapeHtml(server.name)}</option>`).join('');
+        return `<div class="server-row server-picker">
+            <label for="videoServer">Server</label>
+            <select id="videoServer">${options}</select>
+            <span class="server-position"></span>
+        </div>`;
+    }
+    const buttons = servers.map((server, index) =>
+        `<button type="button" class="server-btn ${index ? '' : 'active'}" aria-pressed="${!index}">${escapeHtml(server.name)}</button>`
+    ).join('');
+    return `<div class="server-row"><span class="server-count-label">Server</span>${buttons}</div>`;
+}
+
+function renderWatchPanel(source, item, data) {
     const pageUrl = remoteMediaUrl(item.url);
     const servers = playableServers(data, pageUrl);
     const downloads = renderDownloads(data, pageUrl);
@@ -302,21 +322,19 @@ function renderWatchPanel(source, item, data, navigation = '') {
     dom.mainModal.classList.add('modal-wide');
     if (dom.modalExpandBtn) dom.modalExpandBtn.style.display = 'inline-flex';
     dom.modalTitle.textContent = data.metadata?.name || data.title || item.name;
-    const buttons = servers.map((server, index) =>
-        `<button type="button" class="server-btn ${index ? '' : 'active'}" aria-pressed="${!index}"
-            data-src="${escapeHtml(server.url)}" data-referer="${escapeHtml(pageUrl)}">${escapeHtml(server.name)}</button>`
-    ).join('');
     const player = servers.length
         ? renderPlayerFrame(frameId, servers[0].url, item.name, pageUrl, servers[0].name)
         : '<p class="player-notice">No player was available for this title.</p>';
     const open = pageUrl ? `<a href="${escapeHtml(pageUrl)}" class="btn-secondary btn-open-page"
         target="_blank" rel="noopener noreferrer">Open original page ↗</a>` : '';
-    const serverLabel = servers.length > 1 ? '<span class="server-count-label">Server</span>' : '';
     dom.modalList.innerHTML = `<div class="watch-container">
-        ${navigation}
-        ${servers.length > 1 ? `<div class="server-row">${serverLabel}${buttons}</div>` : ''}
+        ${renderServerPicker(servers)}
         ${player}${downloads}${open}
     </div>`;
+    const playlist = state.activeItem?.playlist;
+    if (playlist) {
+        renderEpisodeNavigation(playlist.episodes, playlist.index, index => playlist.openAt(index, data.quality));
+    }
     if (!servers.length) {
         dom.modalList.querySelector('.player-notice').after(otherSourcesButton(item));
         return;
@@ -331,19 +349,37 @@ function renderWatchPanel(source, item, data, navigation = '') {
     dom.modalList.querySelector('.watch-container').append(alternatives);
     const play = wrap.querySelector('.player-resolve-btn');
     const download = wrap.querySelector('.player-download-btn');
-    wrap._servers = Array.from(dom.modalList.querySelectorAll('.server-row .server-btn'));
-    wrap._servers.forEach(btn => {
-        btn.onclick = () => switchPlayerServer(btn, frameId);
-    });
-    if (wrap._servers.length > 1) {
+    if (servers.length > 1) {
+        const row = dom.modalList.querySelector('.server-row');
+        const picker = row.querySelector('select');
+        const position = row.querySelector('.server-position');
+        const buttons = row.querySelectorAll('.server-btn');
+        let selected = 0;
+        const select = index => {
+            if (!servers[index]) return;
+            selected = index;
+            if (picker) {
+                picker.selectedIndex = index;
+                position.textContent = `${index + 1} of ${servers.length}`;
+            }
+            buttons.forEach((button, i) => {
+                button.classList.toggle('active', i === index);
+                button.setAttribute('aria-pressed', String(i === index));
+            });
+            switchPlayerServer(wrap, servers[index]);
+        };
+        if (picker) {
+            position.textContent = `1 of ${servers.length}`;
+            picker.onchange = () => select(picker.selectedIndex);
+        }
+        buttons.forEach((button, i) => { button.onclick = () => select(i); });
+        wrap._nextServer = () => select((selected + 1) % servers.length);
         const next = document.createElement('button');
         next.className = 'btn-secondary btn-sm next-server';
         next.textContent = 'Next server';
-        next.onclick = () => {
-            const current = wrap._servers.findIndex(btn => btn.classList.contains('active'));
-            wrap._servers[(current + 1) % wrap._servers.length].click();
-        };
-        wrap.querySelector('.player-resolve-tools').prepend(next);
+        next.onclick = wrap._nextServer;
+        if (picker) row.append(next);
+        else wrap.querySelector('.player-resolve-tools').prepend(next);
     }
     play.onclick = () => window.vortexResolvePlayerStream(play);
     download.onclick = () => window.vortexResolvePlayerStream(play, true);
@@ -360,6 +396,7 @@ function teardownPlayerVideo(video) {
     if (!video) return;
     video._tearingDown = true;
     clearTimeout(video._playbackTimer);
+    clearTimeout(video._slowTimer);
     video._playbackTimer = null;
     if (video._hls) {
         try { video._hls.destroy(); } catch (_) { /* Best-effort player cleanup. */ }
@@ -381,61 +418,40 @@ function teardownPlayerContent(root = dom.mainModal) {
     root.querySelectorAll('iframe').forEach(frame => { frame.src = 'about:blank'; });
 }
 
-function switchPlayerServer(btn, frameId) {
-    const src = safeRemoteUrl(btn.dataset.src);
-    if (!src) return;
-    const row = btn.closest('.server-row');
-    row?.querySelectorAll('.server-btn').forEach(element => {
-        element.classList.toggle('active', element === btn);
-        element.setAttribute('aria-pressed', String(element === btn));
-    });
-    const frame = document.getElementById(frameId);
-    if (frame) {
-        const directVideo = frame.parentElement?.querySelector('video.player-direct-video');
-        if (directVideo) {
-            teardownPlayerVideo(directVideo);
-            directVideo.remove();
-        }
-        // A slow replacement navigation otherwise keeps the previous player's
-        // picture, audio or error page alive under the newly selected name.
-        const wrap = frame.closest('.embed-frame-wrap');
-        const replacement = frame.cloneNode(false);
-        const direct = isMediaFile(src) || needsHostPage(src);
-        replacement.style.display = '';
-        replacement.src = direct ? 'about:blank' : src;
-        frame.replaceWith(replacement);
-        const standbyTitle = wrap?.querySelector('.player-standby-title');
-        const standbySub = wrap?.querySelector('.player-standby-sub');
-        if (standbyTitle) standbyTitle.textContent = btn.textContent.trim() || 'Selected server';
-        if (standbySub) {
-            standbySub.textContent = direct
-                ? 'Preparing video…'
-                : 'Connecting to player…';
-        }
-        if (wrap?._resolveController) wrap._resolveController.abort();
-        if (wrap) {
-            wrap.querySelector('.host-recovery')?.remove();
-            wrap.querySelector('.player-standby').hidden = false;
-            wrap.querySelector('.player-open-link').hidden = false;
-            wrap._resolveController = null;
-            wrap._cachedMedia = null;
-            wrap._downloadFrame = null;
-            wrap.querySelector('.player-download-btn').disabled = false;
-        }
-        const resolveBtn = wrap?.querySelector('.player-resolve-btn');
-        const openLink = wrap?.querySelector('.player-open-link');
-        const status = wrap?.querySelector('.player-resolve-status');
-        if (resolveBtn) {
-            resolveBtn.dataset.src = src;
-            resolveBtn.dataset.referer = safeRemoteUrl(btn.dataset.referer);
-            resolveBtn.disabled = false;
-            resolveBtn.hidden = false;
-            resolveBtn.textContent = 'Play direct';
-        }
-        if (openLink) openLink.href = src;
-        if (status) status.textContent = '';
-        if (prefersDirect(src) && resolveBtn) window.vortexResolvePlayerStream(resolveBtn);
-    }
+function switchPlayerServer(wrap, {name, url}) {
+    // Servers were validated and deduplicated by playableServers.
+    const frame = wrap.querySelector('iframe');
+    const video = wrap.querySelector('video.player-direct-video');
+    teardownPlayerVideo(video);
+    video?.remove();
+    wrap._resolveController?.abort();
+    wrap._resolveController = null;
+    wrap._cachedMedia = null;
+    wrap._downloadFrame = null;
+
+    // Replacing the frame immediately stops the old picture and sound, even
+    // if the next host takes a long time to start loading.
+    const replacement = frame.cloneNode(false);
+    const direct = isMediaFile(url) || needsHostPage(url);
+    replacement.style.display = '';
+    replacement.src = direct ? 'about:blank' : url;
+    frame.replaceWith(replacement);
+    wrap.querySelector('.host-recovery')?.remove();
+    wrap.querySelector('.player-standby').hidden = false;
+    wrap.querySelector('.player-standby-title').textContent = name;
+    wrap.querySelector('.player-standby-sub').textContent = direct
+        ? 'Preparing video…' : 'Connecting to player…';
+    const open = wrap.querySelector('.player-open-link');
+    open.hidden = false;
+    open.href = url;
+    wrap.querySelector('.player-resolve-status').textContent = '';
+    wrap.querySelector('.player-download-btn').disabled = false;
+    const play = wrap.querySelector('.player-resolve-btn');
+    play.dataset.src = url;
+    play.disabled = false;
+    play.hidden = false;
+    play.textContent = 'Play direct';
+    if (prefersDirect(url)) window.vortexResolvePlayerStream(play);
 }
 
 let hlsLibraryPromise = null;
@@ -565,12 +581,11 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             link.className = 'btn-primary';
             link.textContent = 'Open Voe ↗';
             recovery.append(note, link);
-            const next = wrap.querySelector('.next-server');
-            if (next) {
+            if (wrap._nextServer) {
                 const retry = document.createElement('button');
                 retry.className = 'btn-secondary';
                 retry.textContent = 'Try next server';
-                retry.onclick = () => next.click();
+                retry.onclick = wrap._nextServer;
                 recovery.append(retry);
             }
             frame.after(recovery);
@@ -578,8 +593,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         }
         // Only the initial automatic selection may change servers. Never interrupt
         // a stream that has started, a download or a user's explicit selection.
-        if (initial && !started && wrap._servers.length > 1) {
-            wrap._servers[1].click();
+        if (initial && !started && wrap._nextServer) {
+            wrap._nextServer();
             return;
         }
         button.hidden = false;
@@ -632,6 +647,21 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         const art = state.activeItem && featuredMatch(state.activeItem)?.backdrop;
         if (art) video.poster = art;
         if (status) status.textContent = 'Starting playback…';
+        // A long MP4 can still be fetching its index at this point. Offer the
+        // smaller edition without interrupting a quality the viewer chose.
+        const suggestLowerQuality = () => {
+            const lower = wrap.querySelector('.lower-quality');
+            if (!lower?.hidden || video._slowTimer) return;
+            video._slowTimer = setTimeout(() => {
+                if (!video._tearingDown && video.readyState < 3) lower.hidden = false;
+                video._slowTimer = null;
+            }, 8000);
+        };
+        const clearSuggestionTimer = () => {
+            clearTimeout(video._slowTimer);
+            video._slowTimer = null;
+        };
+        suggestLowerQuality();
         // Large MP4 indexes can take several requests to load on a slow connection.
         // Keep the timeout for a stalled connection, not a steadily arriving file.
         const start = performance.now();
@@ -653,14 +683,19 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         }
         video.addEventListener('playing', () => {
             started = true;
+            clearSuggestionTimer();
             clearTimeout(video._playbackTimer);
             status.textContent = '';
         });
         video.addEventListener('waiting', () => {
-            if (started && !video._tearingDown) status.textContent = 'Buffering video…';
+            if (started && !video._tearingDown) {
+                status.textContent = 'Buffering video…';
+                suggestLowerQuality();
+            }
         });
         video.addEventListener('canplay', () => {
             if (video._tearingDown) return;
+            clearSuggestionTimer();
             clearTimeout(video._playbackTimer);
             status.textContent = 'Ready';
             video.play().catch(() => {
@@ -1754,7 +1789,9 @@ function otherSourcesButton(item) {
     button.onclick = () => {
         closeModal();
         selectSource('all');
-        dom.searchInput.value = titleMeta(item).title.replace(/\s+(?:الحلقة|الموسم|الحلقه|season|episode)\s+.*/i,'');
+        const title = item.playlist?.seriesTitle || titleMeta(item).title;
+        dom.searchInput.value = title.replace(/\s+(?:الحلقة|الموسم|الحلقه|season|episode)\s+.*/i,'');
+        syncClearBtn();
         doSearch();
     };
     return button;
@@ -1785,11 +1822,11 @@ async function openItem(item, type, playNow) {
 // ============================================================
 //  AKWAM flow
 // ============================================================
-async function handleAkwamClick(item, type, playNow = false) {
+async function handleAkwamClick(item, type, playNow = false, cached = null) {
     if (type === 'series') {
         openModal(item.name, state.modalHistory.length > 0);
-        showModalLoading(true);
-        const data = await loadModal(apiGetEpisodes(item.url));
+        showModalLoading(!cached);
+        const data = cached || await loadModal(apiGetEpisodes(item.url));
         if (!data) return;
         state.currentEpisodes = data.episodes || [];
         showModalLoading(false);
@@ -1800,7 +1837,7 @@ async function handleAkwamClick(item, type, playNow = false) {
         }
         const currentViewRenderer = () => {
             state.activeItem = { ...item, type };
-            return handleAkwamClick(item, type, true);
+            return handleAkwamClick(item, type, false, data);
         };
 
         const bulkDiv = document.createElement('details');
@@ -1830,13 +1867,8 @@ async function handleAkwamClick(item, type, playNow = false) {
             handleBulkResolve(selected);
         };
 
-        renderEpisodeList(dom.modalList, state.currentEpisodes, (ep, index) => {
-            const name = item.name + ' · Episode ' + (ep.episode || index + 1);
-            state.activeItem = { name, url: ep.url, source: 'akwam', type: 'episode' };
-            dom.shareModalBtn.style.display = 'flex';
-            state.modalHistory.push(currentViewRenderer);
-            handleQualitySelect(ep.url);
-        }, { grid: true });
+        showSeasonEpisodes('akwam', state.currentEpisodes, currentViewRenderer,
+            (ep, quality) => handleQualitySelect(ep.url, quality));
     } else {
         return handleQualitySelect(item.url, playNow);
     }
@@ -1851,11 +1883,24 @@ async function handleQualitySelect(url, autoPlay = false, cached = null, resumeA
         titleUnavailable('No video qualities are available from this source.');
         return;
     }
+    const smaller = data.qualities.find(q => q.quality === '480p');
     const select = q => {
-        state.modalHistory.push(position => handleQualitySelect(url, false, data, position || resumeAt));
-        return resolveFinalUrl(q, resumeAt);
+        let lastPosition = resumeAt;
+        state.modalHistory.push(position => handleQualitySelect(url, false, data, position || lastPosition));
+        const useSmaller = smaller && parseInt(q.quality, 10) > 480 && (position => {
+            lastPosition = position || lastPosition;
+            return resolveFinalUrl(smaller, lastPosition);
+        });
+        return resolveFinalUrl(q, resumeAt, useSmaller);
     };
-    if (autoPlay) return select(data.qualities.find(q => q.quality === '720p') || data.qualities[0]);
+    if (autoPlay) {
+        const previous = data.qualities.find(q => q.quality === autoPlay);
+        if (previous) return select(previous);
+        const connection = navigator.connection;
+        const conserveData = connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
+        if (smaller && conserveData) return select(smaller);
+        return select(data.qualities.find(q => q.quality === '720p') || data.qualities[0]);
+    }
     const heading = document.createElement('h3');
     heading.className = 'panel-label';
     heading.textContent = 'Select quality · Akwam';
@@ -1874,7 +1919,7 @@ async function handleQualitySelect(url, autoPlay = false, cached = null, resumeA
     });
 }
 
-async function resolveFinalUrl(choice, resumeAt) {
+async function resolveFinalUrl(choice, resumeAt, useSmaller) {
     openModal('Preparing video…', state.modalHistory.length > 0);
     showModalLoading(true);
     const page = choice.download_url || choice.watch_url || choice.link_id;
@@ -1891,7 +1936,7 @@ async function resolveFinalUrl(choice, resumeAt) {
     const item = { ...active, name: [active?.name, choice.quality].filter(Boolean).join(' · ') };
     const isDownet = media && /(^|\.)(?:downet\.net|dl365s\.com)$/i.test(new URL(media).hostname);
     renderWatchPanel('akwam', item, {
-        resumeAt,
+        resumeAt, quality: choice.quality,
         direct_urls: media ? [media] : [],
         akwamPage: isDownet ? link : null,
         servers: !media && choice.watch_url ? [{url: choice.watch_url, name: 'Watch'}] : [],
@@ -1904,6 +1949,14 @@ async function resolveFinalUrl(choice, resumeAt) {
         quality.textContent = 'Change quality';
         quality.onclick = () => dom.modalBackBtn.click();
         tools.prepend(quality);
+        if (useSmaller && isDownet) {
+            const lower = document.createElement('button');
+            lower.className = 'btn-primary btn-sm lower-quality';
+            lower.hidden = true;
+            lower.textContent = 'Switch to 480p';
+            lower.onclick = () => useSmaller(dom.modalList.querySelector('video')?.currentTime);
+            quality.after(lower);
+        }
     }
     if (media && tools) {
         const copy = document.createElement('button');
@@ -1914,9 +1967,53 @@ async function resolveFinalUrl(choice, resumeAt) {
     }
 }
 
-function renderEpisodeList(container, episodes, onSelect, options = {}) {
+function renderSeasons(seasons, returnToSeasons, onSelect) {
+    const parent = state.activeItem;
+    seasons.forEach((season, index) => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'list-item';
+        const label = season.name || 'Season ' + (season.season_number || index + 1);
+        const count = season.episodes?.length;
+        row.innerHTML = `<span dir="auto">${escapeHtml(label)}</span>
+            <span class="size-tag">${count ? count + (count === 1 ? ' episode' : ' episodes') : ''}${icon('next')}</span>`;
+        row.onclick = () => {
+            state.modalHistory.push(() => {
+                state.activeItem = parent;
+                returnToSeasons();
+            });
+            onSelect(season);
+        };
+        dom.modalList.append(row);
+    });
+}
+
+function showSeasonEpisodes(source, episodes, returnToList, play) {
+    const parent = state.activeItem;
+    // Next and previous replace the current episode. Back always returns to
+    // the list, even after several changes of episode or video quality.
+    const history = [...state.modalHistory, () => {
+        state.activeItem = parent;
+        returnToList();
+    }];
+    function openAt(index, quality) {
+        const ep = episodes[index];
+        const number = ep.episode || ep.number || index + 1;
+        const name = source === 'akwam' ? parent.name + ' · Episode ' + number :
+            ep.title || ep.name || 'Episode ' + number;
+        state.modalHistory = history.slice();
+        state.activeItem = {
+            source, type: 'episode', name, url: ep.url, slug: ep.slug, post_id: ep.post_id || ep.id,
+            playlist: { episodes, index, openAt, seriesTitle: titleMeta(parent).title }
+        };
+        play(state.activeItem, quality);
+    }
+    renderEpisodeList(dom.modalList, episodes, (_, index) => openAt(index));
+}
+
+function renderEpisodeList(container, episodes, onSelect) {
     const listWrap = document.createElement('div');
-    if (options.grid) listWrap.className = 'episodes-grid';
+    listWrap.className = 'episodes-grid';
     const rows = episodes.map((ep, idx) => {
         const number = ep.episode || ep.number || idx + 1;
         const label = String(ep.title || ep.name || `Episode ${number}`).replace(/\s+(?:وال)?[اأ]ل[اأ]خير[ةه]$/, '');
@@ -2019,10 +2116,10 @@ async function handleEgyDeadClick(item) {
     }
 }
 
-async function egyDeadShowSeasons(item) {
+async function egyDeadShowSeasons(item, cached = null) {
     openModal(`${item.name}`, false);
-    showModalLoading(true);
-    const data = await loadModal(egyDeadGetSeasons(item.url));
+    showModalLoading(!cached);
+    const data = cached || await loadModal(egyDeadGetSeasons(item.url));
     if (!data) return;
     showModalLoading(false);
 
@@ -2033,25 +2130,14 @@ async function egyDeadShowSeasons(item) {
         return;
     }
 
-    const currentViewRenderer = () => egyDeadShowSeasons(item);
-    dom.modalTitle.innerText = `${item.name} — Seasons`;
-
-    seasons.forEach(season => {
-        const row = document.createElement('div');
-        row.className = 'list-item';
-        row.innerHTML = `<span>${escapeHtml(season.name)}</span><span class="size-tag">▶</span>`;
-        row.onclick = () => {
-            state.modalHistory.push(currentViewRenderer);
-            egyDeadShowEpisodes(season);
-        };
-        dom.modalList.appendChild(row);
-    });
+    dom.modalTitle.innerText = item.name + ' — Seasons';
+    renderSeasons(seasons, () => egyDeadShowSeasons(item, data), season => egyDeadShowEpisodes(season));
 }
 
-async function egyDeadShowEpisodes(item) {
+async function egyDeadShowEpisodes(item, cached = null) {
     openModal(`${item.name}`, state.modalHistory.length > 0);
-    showModalLoading(true);
-    const data = await loadModal(egyDeadGetEpisodes(item.url));
+    showModalLoading(!cached);
+    const data = cached || await loadModal(egyDeadGetEpisodes(item.url));
     if (!data) return;
     showModalLoading(false);
 
@@ -2059,18 +2145,11 @@ async function egyDeadShowEpisodes(item) {
     dom.modalTitle.innerText = `${item.name} — Episodes`;
 
     if (episodes.length === 0) {
-        dom.modalList.innerHTML = '<p class="modal-empty-note">No episodes found.</p>';
+        titleUnavailable('No episodes were available for this season.');
         return;
     }
 
-    const currentViewRenderer = () => egyDeadShowEpisodes(item);
-
-    renderEpisodeList(dom.modalList, episodes, ep => {
-        state.activeItem = { name: ep.name, url: ep.url, source: 'egydead', type: 'episode' };
-        dom.shareModalBtn.style.display = 'flex';
-        state.modalHistory.push(currentViewRenderer);
-        egyDeadShowWatch(ep);
-    });
+    showSeasonEpisodes('egydead', episodes, () => egyDeadShowEpisodes(item, data), egyDeadShowWatch);
 }
 
 async function egyDeadShowWatch(item) {
@@ -2094,11 +2173,11 @@ async function handleFaselhdClick(item) {
     }
 }
 
-async function faselhdShowSeries(item) {
+async function faselhdShowSeries(item, cached = null) {
     openModal(item.name, false);
-    showModalLoading(true);
+    showModalLoading(!cached);
     const slug = item.slug || new URL(item.url).pathname.split('/').filter(Boolean).pop();
-    const data = await loadModal(faselhdSeries(slug));
+    const data = cached || await loadModal(faselhdSeries(slug));
     if (!data) return;
     showModalLoading(false);
 
@@ -2109,18 +2188,7 @@ async function faselhdShowSeries(item) {
     }
 
     dom.modalTitle.innerText = `${item.name} — Seasons`;
-    const currentView = () => faselhdShowSeries(item);
-
-    seasons.forEach(s => {
-        const row = document.createElement('div');
-        row.className = 'list-item';
-        row.innerHTML = `<span>${escapeHtml(s.name)}</span><span class="size-tag">▶</span>`;
-        row.onclick = () => {
-            state.modalHistory.push(currentView);
-            faselhdShowEpisodes(item, s);
-        };
-        dom.modalList.appendChild(row);
-    });
+    renderSeasons(seasons, () => faselhdShowSeries(item, data), season => faselhdShowEpisodes(item, season));
 }
 
 async function faselhdShowEpisodes(seriesItem, season) {
@@ -2133,18 +2201,11 @@ async function faselhdShowEpisodes(seriesItem, season) {
     dom.modalTitle.innerText = `${seriesItem.name} — ${season.name}`;
 
     if (episodes.length === 0) {
-        dom.modalList.innerHTML = '<p class="modal-empty-note">No episodes found.</p>';
+        titleUnavailable('No episodes were available for this season.');
         return;
     }
 
-    const currentView = () => faselhdShowEpisodes(seriesItem, season);
-
-    renderEpisodeList(dom.modalList, episodes, ep => {
-        state.activeItem = { name: ep.title || ep.name, url: ep.url || '', source: 'faselhd', type: 'episode', slug: ep.slug, post_id: ep.post_id || ep.id };
-        dom.shareModalBtn.style.display = 'flex';
-        state.modalHistory.push(currentView);
-        faselhdShowDetail(state.activeItem);
-    });
+    showSeasonEpisodes('faselhd', episodes, () => faselhdShowEpisodes(seriesItem, season), faselhdShowDetail);
 }
 
 async function faselhdShowDetail(item) {
@@ -2182,10 +2243,10 @@ async function handleWecimaClick(item) {
     }
 }
 
-async function wecimaShowSeries(item) {
+async function wecimaShowSeries(item, cached = null) {
     openModal(item.name, false);
-    showModalLoading(true);
-    const data = await loadModal(wecimaSeries(item.url));
+    showModalLoading(!cached);
+    const data = cached || await loadModal(wecimaSeries(item.url));
     if (!data) return;
     showModalLoading(false);
 
@@ -2205,18 +2266,8 @@ async function wecimaShowSeries(item) {
     }
 
     dom.modalTitle.innerText = `${item.name} — Seasons`;
-    const currentView = () => wecimaShowSeries(item);
-
-    seasons.forEach(s => {
-        const row = document.createElement('div');
-        row.className = 'list-item';
-        row.innerHTML = `<span>${escapeHtml(s.name)}</span><span class="size-tag">▶</span>`;
-        row.onclick = () => {
-            state.modalHistory.push(currentView);
-            wecimaShowEpisodes(item, s, s.episodes, postId);
-        };
-        dom.modalList.appendChild(row);
-    });
+    renderSeasons(seasons, () => wecimaShowSeries(item, data),
+        season => wecimaShowEpisodes(item, season, season.episodes, postId));
 }
 
 async function wecimaShowEpisodes(seriesItem, season, preloadedEpisodes, postId) {
@@ -2236,18 +2287,12 @@ async function wecimaShowEpisodes(seriesItem, season, preloadedEpisodes, postId)
     dom.modalTitle.innerText = `${seriesItem.name} — S${season.season_number}`;
 
     if (episodes.length === 0) {
-        dom.modalList.innerHTML = '<p class="modal-empty-note">No episodes found.</p>';
+        titleUnavailable('No episodes were available for this season.');
         return;
     }
 
-    const currentView = () => wecimaShowEpisodes(seriesItem, season, episodes, postId);
-
-    renderEpisodeList(dom.modalList, episodes, ep => {
-        state.activeItem = { name: ep.name, url: ep.url, source: 'wecima', type: 'episode' };
-        dom.shareModalBtn.style.display = 'flex';
-        state.modalHistory.push(currentView);
-        wecimaShowDetail(ep);
-    });
+    showSeasonEpisodes('wecima', episodes,
+        () => wecimaShowEpisodes(seriesItem, season, episodes, postId), wecimaShowDetail);
 }
 
 async function wecimaShowDetail(item) {
@@ -2272,10 +2317,10 @@ async function handleSahid4uClick(item) {
     }
 }
 
-async function sahid4uShowSeasons(item) {
+async function sahid4uShowSeasons(item, cached = null) {
     openModal(item.name, false);
-    showModalLoading(true);
-    const data = await loadModal(sahid4uGetSeasons(item.url));
+    showModalLoading(!cached);
+    const data = cached || await loadModal(sahid4uGetSeasons(item.url));
     if (!data) return;
     showModalLoading(false);
 
@@ -2286,24 +2331,14 @@ async function sahid4uShowSeasons(item) {
     }
 
     dom.modalTitle.innerText = `${item.name} — Seasons`;
-    const currentView = () => sahid4uShowSeasons(item);
-
-    seasons.forEach(s => {
-        const row = document.createElement('div');
-        row.className = 'list-item';
-        row.innerHTML = `<span>${escapeHtml(s.name)}</span><span class="size-tag">▶</span>`;
-        row.onclick = () => {
-            state.modalHistory.push(currentView);
-            sahid4uShowEpisodes(s);
-        };
-        dom.modalList.appendChild(row);
-    });
+    renderSeasons(seasons, () => sahid4uShowSeasons(item, data),
+        season => sahid4uShowEpisodes(season));
 }
 
-async function sahid4uShowEpisodes(seasonItem) {
+async function sahid4uShowEpisodes(seasonItem, cached = null) {
     openModal(`${seasonItem.name}`, state.modalHistory.length > 0);
-    showModalLoading(true);
-    const data = await loadModal(sahid4uGetEpisodes(seasonItem.url));
+    showModalLoading(!cached);
+    const data = cached || await loadModal(sahid4uGetEpisodes(seasonItem.url));
     if (!data) return;
     showModalLoading(false);
 
@@ -2311,18 +2346,11 @@ async function sahid4uShowEpisodes(seasonItem) {
     dom.modalTitle.innerText = `${seasonItem.name} — Episodes`;
 
     if (episodes.length === 0) {
-        dom.modalList.innerHTML = '<p class="modal-empty-note">No episodes found.</p>';
+        titleUnavailable('No episodes were available for this season.');
         return;
     }
 
-    const currentView = () => sahid4uShowEpisodes(seasonItem);
-
-    renderEpisodeList(dom.modalList, episodes, ep => {
-        state.activeItem = { name: ep.name, url: ep.url, source: 'sahid4u', type: 'episode' };
-        dom.shareModalBtn.style.display = 'flex';
-        state.modalHistory.push(currentView);
-        sahid4uShowWatch(ep);
-    });
+    showSeasonEpisodes('sahid4u', episodes, () => sahid4uShowEpisodes(seasonItem, data), sahid4uShowWatch);
 }
 
 async function sahid4uShowWatch(item) {
@@ -2408,21 +2436,25 @@ async function royaldramaShowDetail(item, cached) {
     }
 
     const idx = episodes.findIndex(ep => ep.url === item.url);
-    const current = episodes[idx];
     renderWatchPanel('royaldrama', item, data);
+    renderEpisodeNavigation(episodes, idx, index => royaldramaShowDetail(episodes[index]));
+}
+
+function renderEpisodeNavigation(episodes, idx, openAt) {
+    const current = episodes[idx];
     if (!current || episodes.length < 2) return;
     const navigation = document.createElement('div');
     navigation.className = 'episode-nav';
     const label = document.createElement('span');
     label.className = 'ep-nav-title';
-    label.textContent = 'Episode ' + (current.episode || idx + 1);
+    label.textContent = 'Episode ' + (current.episode || current.number || idx + 1);
     const step = (name, delta) => {
         const next = episodes[idx + delta];
         const button = document.createElement('button');
         button.className = 'server-btn';
         button.textContent = name;
         button.disabled = !next;
-        if (next) button.onclick = () => royaldramaShowDetail(next);
+        if (next) button.onclick = () => openAt(idx + delta);
         return button;
     };
     navigation.append(step('Previous', -1), label, step('Next', 1));
@@ -2500,11 +2532,24 @@ function catalogMatches(source, query, type) {
 }
 
 function showEmptyResults(all, failed) {
+    const source = state.provider;
     const text = failed ? (all ? 'Couldn’t reach the selected sources.' :
-        sourceLabels[state.provider] + ' search is unavailable here.') : 'No matching titles found.';
+        sourceLabels[source] + ' search is unavailable here.') : 'No matching titles found.';
+    const hint = all ? 'Try another title or a shorter spelling.' : failed ?
+        'Open the provider’s website or look for the same title on other sources.' :
+        'Try searching across all six sources.';
     dom.noMatches.hidden = false;
-    dom.noMatches.innerHTML = `<h2>${text}</h2><p>${all ? 'Try another title or a shorter spelling.' : 'Try searching across all six sources.'}</p>
-        <button class="btn-primary">${all ? 'Edit search' : 'Search all sources'}</button>`;
+    dom.noMatches.innerHTML = `<h2>${escapeHtml(text)}</h2><p>${hint}</p><div class="recovery">
+        <button class="btn-primary">${all ? 'Edit search' : 'Search all sources'}</button></div>`;
+    if (!all && failed) {
+        const open = document.createElement('a');
+        open.className = 'btn-secondary';
+        open.textContent = 'Open ' + sourceLabels[source] + ' ↗';
+        open.href = sourceSearchUrl(source, state.query, 'movie');
+        open.target = '_blank';
+        open.rel = 'noopener noreferrer';
+        dom.noMatches.querySelector('.recovery').append(open);
+    }
     dom.noMatches.querySelector('button').onclick = () => {
         if (all) {
             dom.searchInput.focus();
@@ -2654,16 +2699,27 @@ function decodeShareData(str) {
     }
 }
 
+function shareFields(item) {
+    return {
+        s: item.source, t: item.type, n: item.name, u: item.url,
+        id: item.post_id, slug: item.slug, y: item.year,
+        listing: item.catalogue_only || undefined, announcement: item.announcement_url
+    };
+}
+
+function readSharedTitle(data) {
+    if (!data || !Object.hasOwn(searches, data.s) || typeof data.n !== 'string' || !data.n.trim() ||
+            typeof data.t !== 'string' || !remoteMediaUrl(data.u)) return null;
+    return {
+        source: data.s, type: data.t, name: data.n, url: data.u,
+        post_id: data.id, slug: data.slug, thumbnail: data.th, year: data.y,
+        catalogue_only: data.listing === true, announcement_url: data.announcement
+    };
+}
+
 function shareActiveItem() {
     if (!state.activeItem) return;
-    const data = {
-        s: state.activeItem.source,
-        t: state.activeItem.type,
-        n: state.activeItem.name,
-        id: state.activeItem.post_id, slug: state.activeItem.slug,
-        u: state.activeItem.url
-    };
-    const code = encodeShareData(data);
+    const code = encodeShareData(shareFields(state.activeItem));
     const shareUrl = `${window.location.origin}${window.location.pathname}?item=${code}`;
 
     if (navigator.share) {
@@ -2672,7 +2728,7 @@ function shareActiveItem() {
             text: `Watch ${state.activeItem.name} on ${dom.brandName.innerText || 'Vortex'}`,
             url: shareUrl
         }).catch(err => {
-            copyShareUrl(shareUrl);
+            if (err.name !== 'AbortError') copyShareUrl(shareUrl);
         });
     } else {
         copyShareUrl(shareUrl);
@@ -2684,13 +2740,7 @@ function shareFavoritesList() {
         showToast('Your favorites list is empty.', 'warning');
         return;
     }
-    const data = state.favorites.map(f => ({
-        s: f.source,
-        t: f.type,
-        n: f.name,
-        u: f.url,
-        id: f.post_id, slug: f.slug, th: f.poster || f.thumbnail
-    }));
+    const data = state.favorites.map(f => ({ ...shareFields(f), th: f.poster || f.thumbnail }));
     const code = encodeShareData(data);
     const shareUrl = `${window.location.origin}${window.location.pathname}?favs=${code}`;
 
@@ -2700,7 +2750,7 @@ function shareFavoritesList() {
             text: `Check out my favorites list on ${dom.brandName.innerText || 'Vortex'}`,
             url: shareUrl
         }).catch(err => {
-            copyShareUrl(shareUrl);
+            if (err.name !== 'AbortError') copyShareUrl(shareUrl);
         });
     } else {
         copyShareUrl(shareUrl);
@@ -2737,16 +2787,10 @@ function openImportDialog(sharedFavs) {
     document.getElementById('btnImportCancel').onclick = closeModal;
     document.getElementById('btnImportConfirm').onclick = () => {
         let importedCount = 0;
-        sharedFavs.forEach(s => {
-            const exists = state.favorites.some(f => f.url === s.u);
+        sharedFavs.forEach(item => {
+            const exists = state.favorites.some(f => f.url === item.url);
             if (!exists) {
-                state.favorites.push({
-                    source: s.s,
-                    type: s.t,
-                    name: s.n,
-                    url: s.u,
-                    post_id: s.id, slug: s.slug, thumbnail: s.th
-                });
+                state.favorites.push(item);
                 importedCount++;
             }
         });
@@ -2767,14 +2811,8 @@ function checkUrlParams() {
     
     const itemCode = params.get('item');
     if (itemCode) {
-        const data = decodeShareData(itemCode);
-        if (data && data.s && data.t && data.n && data.u) {
-            const item = {
-                source: data.s,
-                type: data.t,
-                name: data.n,
-                post_id: data.id, slug: data.slug, url: data.u
-            };
+        const item = readSharedTitle(decodeShareData(itemCode));
+        if (item) {
             window.history.replaceState({}, document.title, window.location.pathname);
             state.activeItem = item;
             handleItemClick(item, item.type);
@@ -2784,8 +2822,9 @@ function checkUrlParams() {
     
     const favsCode = params.get('favs');
     if (favsCode) {
-        const sharedFavs = decodeShareData(favsCode);
-        if (Array.isArray(sharedFavs) && sharedFavs.length > 0) {
+        const data = decodeShareData(favsCode);
+        const sharedFavs = Array.isArray(data) ? data.map(readSharedTitle).filter(Boolean) : [];
+        if (sharedFavs.length > 0) {
             window.history.replaceState({}, document.title, window.location.pathname);
             openImportDialog(sharedFavs);
         }
