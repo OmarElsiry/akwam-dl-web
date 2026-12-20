@@ -8,6 +8,16 @@ from .provider_links import card_poster, web_link
 from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
 
 ORIGINS = ("https://myweecima.boats", "https://wemycimaa.lifestyle")
+TABS = {"new": "newvideos", "movies": "movies", "series": "all-series",
+        "episodes": "episodes", "trends": "topvideos"}
+CATEGORIES = {
+    "foreign-movies": "foreign-films", "arabic-movies": "arabic-movies",
+    "indian-movies": "indian-movies", "turkish-movies": "turkish-films",
+    "anime-movies": "anime-and-cartoon-movies", "foreign-series": "foreign-tv-series",
+    "arabic-series": "arabic-tv-series", "indian-series": "indian-tv-series",
+    "asian-series": "asian-dramas", "turkish-series": "turkish-series",
+    "anime-series": "anime-and-cartoons", "tv-shows": "tv-programs",
+}
 
 
 def owns(url):
@@ -31,12 +41,13 @@ def _kind(name):
     return "movie"
 
 
-def _results(query, origin):
-    url = f"{origin}/search.php?keywords={quote_plus(query)}"
+def _grid(url, *, is_search=False, kind=None):
     soup = page(url, ORIGINS)
     grid = soup.select_one("#pm-grid")
-    if not grid or not soup.select_one("h1 mark"):
-        raise CatalogueUnavailable("Invalid Wecima search page")
+    if not grid and soup.select_one("h1") and soup.find("p", string=re.compile("لا توجد اى ملفات")):
+        return []
+    if not grid or (is_search and not soup.select_one("h1 mark")):
+        raise CatalogueUnavailable("Invalid Wecima listing")
     items = {}
     for card in grid.select(".pm-video-thumb"):
         link = card.select_one('a[href*="watch.php?vid="][title]')
@@ -46,7 +57,7 @@ def _results(query, origin):
         name = link["title"].strip()
         if name and target:
             items[target] = {"name": name, "url": target, "poster": card_poster(card, url),
-                             "type": _kind(name), "source": "wecima"}
+                             "type": kind or _kind(name), "source": "wecima"}
     return list(items.values())
 
 
@@ -54,7 +65,7 @@ def search(query):
     available = False
     for origin in ORIGINS:
         try:
-            results = _results(query, origin)
+            results = _grid(f"{origin}/search.php?keywords={quote_plus(query)}", is_search=True)
         except CatalogueUnavailable:
             continue
         available = True
@@ -63,6 +74,18 @@ def search(query):
     if not available:
         raise CatalogueUnavailable("Wecima search unavailable")
     return []
+
+
+def browse(tab="new"):
+    kind = {"movies": "movie", "series": "series", "episodes": "episode"}.get(tab)
+    return _grid(f"{ORIGINS[0]}/{TABS.get(tab, 'newvideos')}.php", kind=kind)
+
+
+def category(slug, number=1):
+    url = f"{ORIGINS[0]}/category.php?cat={CATEGORIES[slug]}"
+    if number and number > 1:
+        url += f"&page={number}&order=DESC"
+    return _grid(url)
 
 
 def _seasons(soup, url):
@@ -93,7 +116,14 @@ def series(url):
     if not _watch_link(url, url):
         raise CatalogueUnavailable("Invalid Wecima series")
     seasons = _seasons(page(url, ORIGINS), url)
-    return {"seasons": seasons, "episodes": seasons[0]["episodes"] if len(seasons) == 1 else []}
+    return {"post_id": url, "seasons": seasons, "episodes": seasons[0]["episodes"] if len(seasons) == 1 else []}
+
+
+def episodes(url, number):
+    for season in series(url)["seasons"]:
+        if season["season_number"] == number:
+            return season["episodes"]
+    return []
 
 
 def _downloads(soup, url):

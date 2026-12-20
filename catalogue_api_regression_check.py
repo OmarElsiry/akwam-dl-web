@@ -95,6 +95,8 @@ def test_wecima_seasons_and_servers(pages):
     show = asyncio.run(index.wecima_series_detail(index.LinkRequest(url=url)))
     assert show["seasons"][0]["season_number"] == 2
     assert [ep["episode"] for ep in show["episodes"]] == [1, 2]
+    request = index.WecimaSeasonRequest(post_id=show["post_id"], season=2)
+    assert asyncio.run(index.wecima_season_episodes(request))["episodes"] == show["episodes"]
     pages[backup + "/play.php?vid=one"] = """
         <meta property="og:title" content="Example 1"><ul class="list_servers">
         <li data-embed="&lt;iframe src='https://video.example/e/first'&gt;&lt;/iframe&gt;">Video</li>
@@ -105,6 +107,23 @@ def test_wecima_seasons_and_servers(pages):
     data = asyncio.run(index.wecima_content_detail(request))
     assert data["servers"] == [{"name": "Video", "url": "https://video.example/e/first"}]
     assert data["downloads"][0]["url"].endswith("/downloads.php?vid=one")
+
+
+def test_wecima_browse_pagination_and_empty_category(pages):
+    base = we.ORIGINS[0]
+    grid = """<ul id="pm-grid"><li class="pm-video-thumb">
+        <a title="Example" href="/watch.php?vid=a1"></a></li></ul>"""
+    pages[base + "/all-series.php"] = grid
+    pages[base + "/topvideos.php"] = grid
+    pages[base + "/category.php?cat=foreign-films&page=2&order=DESC"] = grid
+    pages[base + "/category.php?cat=tv-programs"] = "<h1>TV</h1><p>عذراً- لا توجد اى ملفات بهذا التصنيف حالياً</p>"
+    categories = asyncio.run(index.wecima_list_categories())["categories"]
+    assert {c["slug"] for c in categories} == set(we.CATEGORIES)
+    assert asyncio.run(index.wecima_homepage_ep("series"))["items"][0]["type"] == "series"
+    assert asyncio.run(index.wecima_trends_ep())["items"][0]["name"] == "Example"
+    films = index.WecimaSlugRequest(slug="foreign-movies", page=2)
+    assert asyncio.run(index.wecima_category(films))["items"][0]["url"] == base + "/watch.php?vid=a1"
+    assert asyncio.run(index.wecima_category(index.WecimaSlugRequest(slug="tv-shows")))["items"] == []
 
 
 def test_shahid4u_result_quality_and_download_mapping(pages):
@@ -127,6 +146,34 @@ def test_shahid4u_result_quality_and_download_mapping(pages):
     data = asyncio.run(index.sahid4u_watch_ep(index.LinkRequest(url=item["url"])))
     assert [s["name"] for s in data["servers"]] == ["Uqload · 1080p", "Uqload · 720p"]
     assert [d["quality"] for d in data["downloads"]] == ["720p", "1080p"]
+    request = index.LinkRequest(url=item["url"])
+    assert asyncio.run(index.sahid4u_servers_ep(request))["servers"] == data["servers"]
+
+
+def test_shahid4u_episode_metadata_and_series_navigation(pages):
+    episode = sh.BASE + "/episode-example-s1-e2/"
+    series = sh.BASE + "/series/example/"
+    pages[episode] = """<title>Example 2</title>
+        <a class="shahid4u-watch-action"></a><a class="shahid4u-download-action"></a>
+        <section id="ay-episodes-list"><h2><small>Example</small></h2></section>
+        <div class="shahid4u-single-seasons"><a href="/series/example/" class="is-current">S1</a></div>"""
+    pages[series] = """<div class="shahid4u-series-seasons">
+        <a href="/series/example/"><strong>1</strong></a></div>
+        <div class="shahid4u-series-episodes-panel">
+        <a href="/episode-example-s1-e2/"><strong>2</strong></a>
+        <a href="/episode-example-s1-e1/"><strong>1</strong></a>
+        <a href="https://other.example/episode-example-s1-e3/"><strong>3</strong></a></div>"""
+    request = index.LinkRequest(url=episode)
+    assert asyncio.run(index.sahid4u_info_ep(request)) == {
+        "title": "Example 2", "watch_url": sh.BASE + "/watch/episode-example-s1-e2/servers/",
+        "download_url": sh.BASE + "/download/episode-example-s1-e2/"}
+    metadata = asyncio.run(index.sahid4u_episode_series_info_ep(request))
+    assert metadata["series"] == {"name": "Example", "url": series}
+    season, = asyncio.run(index.sahid4u_seasons_ep(index.LinkRequest(url=series)))["seasons"]
+    assert season["season_number"] == 1
+    episodes = asyncio.run(index.sahid4u_episodes_ep(index.LinkRequest(url=season["url"])))["episodes"]
+    assert [ep["episode"] for ep in episodes] == [1, 2]
+    assert episodes[-1]["url"] == episode
 
 
 def test_empty_results_are_distinct_from_unavailable(pages):
@@ -180,6 +227,11 @@ def test_verification_uses_dated_titles_without_repeated_page_requests(pages, mo
     monkeypatch.setattr(egydead_index, "monotonic", lambda: egydead_index._retry_after + 1)
     pages[egy.BASE + "/search/Example"] = bootstrap("search", results=[])
     assert egydead_index.search("Example") == []
+
+
+def test_egydead_saved_search_normalizes_accents_and_arabic_diacritics():
+    assert egydead_index._words("Shōgun") == egydead_index._words("shogun")
+    assert egydead_index._words("إِنتَاج") == egydead_index._words("انتاج")
 
 
 def test_release_index_only_contains_publishable_metadata():

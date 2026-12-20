@@ -194,6 +194,8 @@ h3 { font-size: 18px; }
 .rail-controls a { color: #c6c6ca; font-size: 14px; font-weight: 550; margin-right: 9px; }
 .rail-controls a:hover { color: var(--accent); }
 .grid, .rail { display: grid; gap: 26px var(--gap); grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); }
+.grid.landscape-results { grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(260px, 26vw, 360px)), 1fr)); }
+.landscape-results .poster { aspect-ratio: 16/9; }
 .rail {
     grid-template-columns: none;
     grid-auto-flow: column;

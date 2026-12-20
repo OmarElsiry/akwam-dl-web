@@ -451,7 +451,7 @@ async def wecima_search_ep(q: str):
 async def wecima_list_categories():
     """List all available Wecima categories."""
     try:
-        return {"categories": wecima_categories()}
+        return {"categories": [c for c in wecima_categories() if c["slug"] in mywecima.CATEGORIES]}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -460,9 +460,14 @@ async def wecima_category(req: WecimaSlugRequest):
     """Get items from a specific category page."""
     try:
         loop = asyncio.get_event_loop()
-        items = await loop.run_in_executor(
-            None, wecima_category_items, req.slug, req.page
-        )
+        number = req.page or 1
+        if req.slug in mywecima.CATEGORIES:
+            try:
+                items = await loop.run_in_executor(None, mywecima.category, req.slug, number)
+                return {"items": items}
+            except public_catalogue.CatalogueUnavailable:
+                pass
+        items = await loop.run_in_executor(None, wecima_category_items, req.slug, number)
         return {"items": items}
     except WecimaUnavailable as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
@@ -498,11 +503,10 @@ async def wecima_season_episodes(req: WecimaSeasonRequest):
     """Get episodes for a given season of a series."""
     try:
         loop = asyncio.get_event_loop()
-        episodes = await loop.run_in_executor(
-            None, wecima_episodes, req.post_id, req.season
-        )
+        handler = mywecima.episodes if mywecima.owns(req.post_id) else wecima_episodes
+        episodes = await loop.run_in_executor(None, handler, req.post_id, req.season)
         return {"episodes": episodes}
-    except WecimaUnavailable as e:
+    except (WecimaUnavailable, public_catalogue.CatalogueUnavailable) as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
 
 @app.get("/api/wecima/homepage")
@@ -510,7 +514,10 @@ async def wecima_homepage_ep(tab: str = "new"):
     """Get homepage content by tab: new, movies, series, episodes."""
     try:
         loop = asyncio.get_event_loop()
-        items = await loop.run_in_executor(None, wecima_homepage, tab)
+        try:
+            items = await loop.run_in_executor(None, mywecima.browse, tab)
+        except public_catalogue.CatalogueUnavailable:
+            items = await loop.run_in_executor(None, wecima_homepage, tab)
         return {"items": items}
     except WecimaUnavailable as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
@@ -520,7 +527,10 @@ async def wecima_trends_ep():
     """Get trending content."""
     try:
         loop = asyncio.get_event_loop()
-        items = await loop.run_in_executor(None, wecima_trends)
+        try:
+            items = await loop.run_in_executor(None, mywecima.browse, "trends")
+        except public_catalogue.CatalogueUnavailable:
+            items = await loop.run_in_executor(None, wecima_trends)
         return {"items": items}
     except WecimaUnavailable as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
@@ -587,8 +597,11 @@ async def sahid4u_episode_series_info_ep(req: LinkRequest):
     """Get series and season info from an episode page."""
     try:
         loop = asyncio.get_event_loop()
-        data = await loop.run_in_executor(None, sahid4u_episode_series_info, req.url)
+        handler = shahid4u_catalogue.episode_series_info if shahid4u_catalogue.owns(req.url) else sahid4u_episode_series_info
+        data = await loop.run_in_executor(None, handler, req.url)
         return data
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, "Provider page unavailable") from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -787,8 +800,11 @@ async def sahid4u_servers_ep(req: LinkRequest):
 
     try:
         loop = asyncio.get_event_loop()
-        servers = await loop.run_in_executor(None, sahid4u_servers, req.url)
+        handler = shahid4u_catalogue.servers if shahid4u_catalogue.owns(req.url) else sahid4u_servers
+        servers = await loop.run_in_executor(None, handler, req.url)
         return {"servers": servers}
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, "Provider page unavailable") from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -798,8 +814,11 @@ async def sahid4u_info_ep(req: LinkRequest):
 
     try:
         loop = asyncio.get_event_loop()
-        info = await loop.run_in_executor(None, sahid4u_content_info, req.url)
+        handler = shahid4u_catalogue.info if shahid4u_catalogue.owns(req.url) else sahid4u_content_info
+        info = await loop.run_in_executor(None, handler, req.url)
         return info
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, "Provider page unavailable") from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

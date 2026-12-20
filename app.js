@@ -852,6 +852,7 @@ function setView(view) {
         else link.removeAttribute('aria-current');
     });
     dom.resultsGrid.replaceChildren();
+    dom.resultsGrid.classList.remove('landscape-results');
     dom.resultsFilterBar.hidden = dom.noMatches.hidden = true;
     dom.filterSort.value = 'default';
     dom.filterType.value = 'all';
@@ -2514,9 +2515,9 @@ function sourceSearchUrl(source, query, type) {
     const q = encodeURIComponent(query);
     return {
         akwam: `https://akwam.ss/search?q=${q}&section=${type}`,
-        egydead: `https://tv11.egydead.live/?s=${q}`,
-        sahid4u: `https://shahied4u.info/search?s=${q}`,
-        wecima: 'https://wecima.tips/',
+        egydead: `https://egydead.ca/search/${q}`,
+        sahid4u: `https://shfu.cam/?s=${q}`,
+        wecima: `https://myweecima.boats/search.php?keywords=${q}`,
         faselhd: `https://faselhd.online/search?q=${q}`,
         royaldrama: 'https://w13.royal-drama.com/home16'
     }[source];
@@ -2652,6 +2653,9 @@ async function doSearch(push = true) {
         if (fresh.length) {
             setSkeletons(false);
             state.results.push(...fresh);
+            if (!all && source === 'wecima' && fresh.every(item => catalogueHost(item))) {
+                dom.resultsGrid.classList.add('landscape-results');
+            }
             renderResults(fresh);
         }
         const count = state.groups.size;
@@ -2667,7 +2671,7 @@ async function doSearch(push = true) {
             dom.searchStatus.append(' · ' + (all ? 'EgyDead catalogue' : 'Saved catalogue') + ' from ' + date + ' · ');
             const original = document.createElement('a');
             original.textContent = 'Search on EgyDead ↗';
-            original.href = 'https://egydead.ca/search/' + encodeURIComponent(query);
+            original.href = sourceSearchUrl('egydead', query);
             original.target = '_blank';
             original.rel = 'noopener noreferrer';
             dom.searchStatus.append(original);

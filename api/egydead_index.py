@@ -1,6 +1,7 @@
 """Serve public metadata from the release index when a live catalogue is unavailable."""
 import json
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from time import monotonic
@@ -22,8 +23,8 @@ def read():
 
 
 def _words(text):
-    normalized = re.sub("[ً-ْ]", "", text.casefold())
-    normalized = re.sub("[أإآ]", "ا", normalized)
+    folded = unicodedata.normalize("NFKD", text.casefold())
+    normalized = "".join(c for c in folded if not unicodedata.combining(c))
     return re.findall(r"\w+", normalized)
 
 

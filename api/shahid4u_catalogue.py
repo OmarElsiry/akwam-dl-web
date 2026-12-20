@@ -105,10 +105,42 @@ def _downloads(target):
     return list(downloads.values()) or [{"name": "Download page", "url": target}]
 
 
-def watch(url):
+def _slug(url):
     if not _title_link(url) or "/series/" in url:
         raise CatalogueUnavailable("Invalid Shahid4u title")
+    return urlsplit(url).path.strip("/")
+
+
+def info(url):
+    if not _title_link(url):
+        raise CatalogueUnavailable("Invalid Shahid4u title")
+    soup = page(url, ORIGINS)
     slug = urlsplit(url).path.strip("/")
+    return {
+        "title": soup.title.get_text(strip=True) if soup.title else "",
+        "watch_url": f"{BASE}/watch/{slug}/servers/" if soup.select_one(".shahid4u-watch-action") else None,
+        "download_url": f"{BASE}/download/{slug}/" if soup.select_one(".shahid4u-download-action") else None,
+    }
+
+
+def episode_series_info(url):
+    _slug(url)
+    soup = page(url, ORIGINS)
+    current = soup.select_one(".shahid4u-single-seasons a.is-current[href]")
+    link = _title_link(current["href"], url) if current else ""
+    if not link or "/series/" not in link:
+        return {"series": None, "season": None}
+    title = soup.select_one("#ay-episodes-list h2 small")
+    return {"series": {"name": title.get_text(" ", strip=True) if title else "Series", "url": link},
+            "season": {"name": current.get_text(" ", strip=True), "url": link}}
+
+
+def servers(url):
+    return watch(url)["servers"]
+
+
+def watch(url):
+    slug = _slug(url)
     target = f"{BASE}/watch/{slug}/servers/"
     soup = page(target, ORIGINS)
     if not soup.select_one(".shahid4u-watch-grid"):

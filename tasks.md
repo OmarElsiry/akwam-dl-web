@@ -9,9 +9,9 @@ The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Checks bel
 | Akwam | Dune Part Two and The Batman played at 1280 × 544 and continued after seeking. Dune resumed from 5:29 after switching to 480p. Breaking Bad returned five seasons, seven thumbnails for season one and two quality options for the first episode. | A large video can take over a minute to start and can rebuffer. The first 2 MiB took about 26 seconds through both the local and deployed players in one check. |
 | FaselHD | The Boys S5 E8 played in the visible embedded player at 1728 × 720. After a seek to 5:26, playback advanced past 5:41. | Individual hosts may expire. |
 | Royal Drama | Paper Tiger played on Uqload. After seeking to 1:20, playback advanced past 1:23 at 1280 × 532. Search and season navigation returned all 30 episodes of الطبعة. | The Uqload files for الطبعة episode 4 and سندس في عالم قندس had expired. The latter played locally on Voe at 1334 × 720, but Voe refused the production request. |
-| Sahid4u | The production server received HTTP 403. | Batman Knightfall Part 2 played and sought locally at 1280 × 720 before the provider started refusing requests. |
-| Wecima | First-party search requires browser verification. Ten manually checked publisher listings are linked from the curated catalogue. | In-app playback from this source remains unverified. |
-| EgyDead | Public announcements and verified publisher links are available. A regular browser opened the provider’s search results. | Automated requests for title pages require verification. In-app playback from this source remains unverified. |
+| Sahid4u | Onslaught and Sunshine Girls S1 E1 played and continued after seeking. Next opened episode 2 and Back returned to ten episodes. Onslaught offered 57 download links grouped by quality. | Live search uses shfu.cam. Host availability and playback resolution vary. |
+| Wecima | Batman Knightfall Part 2 and Batman Caped Crusader S2 E1 played and continued after seeking. The season appeared once with ten episodes. | Live search uses myweecima.boats and wemycimaa.lifestyle. The TV Shows category was empty at the source. |
+| EgyDead | The Dark Knight and Batman Caped Crusader S1 E1 played and continued after seeking. Next and Back worked. Breaking Bad S5 E16 played and sought on a phone-sized screen. | The production server sometimes receives a verification page from egydead.ca. The app identifies saved results by date and links to the full publisher search. |
 
 ## Completed work
 
@@ -26,10 +26,19 @@ The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Checks bel
 - [x] Test switching servers, opening a provider page after an error, sharing a listing, choosing 480p on a slow connection, and navigating episodes with the keyboard.
 - [x] Release to the production branch, verify the Vercel alias and inspect live browser playback.
 
-## Outstanding live checks
+## Additional production checks
 
-- [ ] Verify Sahid4u playback in production when its server accepts requests.
-- [ ] Verify live Wecima and EgyDead search, episode selection and playback when the providers allow the server to access them.
+- [x] Play a movie and an episode through each of Wecima, Sahid4u and EgyDead. Confirm the player decodes more frames after seeking.
+- [x] Check Wecima landscape thumbnails and the mobile season list. Check Sahid4u quality labels and server options.
+- [x] Verify EgyDead search during a catalogue outage, episode navigation and the start of a video download.
+
+These three integrations use alternate public catalogues. Their domains appear in the app. The original addresses still returned verification pages or access errors during testing. The alternate sites may have different owners and selections.
+
+### Updating the EgyDead catalogue
+
+The 20 December 2026 release includes 166 movies and 16 series with 44 seasons and 377 episodes. Live search takes precedence. The saved index covers selected titles and stores public metadata and player identifiers. Playback still needs a working host. Other titles may be absent during an outage.
+
+Run `python -m scripts.refresh_egydead` from the repository root to refresh the index before a release. It uses ordinary public pages, spaces requests a second apart and resumes from its partial file after an interruption. If verification is required, keep the last complete index. Review the generated changes and run the checks below before deploying.
 
 ## Repeatable checks
 
