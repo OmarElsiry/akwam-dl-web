@@ -36,7 +36,7 @@ These three integrations use alternate public catalogues. Their domains appear i
 
 ### Updating the EgyDead catalogue
 
-The 20 December 2026 release includes 166 movies and 16 series with 44 seasons and 377 episodes. Live search takes precedence. The saved index covers selected titles and stores public metadata and player identifiers. Playback still needs a working host. Other titles may be absent during an outage.
+The 20 December 2026 release includes 169 movies and 43 series with 84 seasons and 753 episodes. Live search takes precedence. The saved index covers selected titles and stores public metadata and player identifiers. Playback still needs a working host. Other titles may be absent during an outage.
 
 Run `python -m scripts.refresh_egydead` from the repository root to refresh the index before a release. It uses ordinary public pages, spaces requests a second apart and resumes from its partial file after an interruption. If verification is required, keep the last complete index. Review the generated changes and run the checks below before deploying.
 

@@ -827,6 +827,13 @@ async def sahid4u_info_ep(req: LinkRequest):
 #  Resolves embed player URLs to direct video URLs using yt-dlp.
 # ------------------------------------------------------------------ #
 
+async def _egybestvid_playlist(embed_url: str):
+    try:
+        return await asyncio.to_thread(egydead_ca.public_playlist, embed_url)
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, 'No public playlist available') from exc
+
+
 @app.post("/api/resolve-embed")
 async def resolve_embed(req: ResolveEmbedRequest):
     """
@@ -847,10 +854,10 @@ async def resolve_embed(req: ResolveEmbedRequest):
         if not embed_hostname or _up.urlsplit(req.url).scheme not in ('http', 'https'):
             raise HTTPException(400, 'Invalid player URL')
         if embed_hostname == 'egybestvid.com':
-            try:
-                manifest = await asyncio.to_thread(egydead_ca.public_playlist, req.url)
-            except public_catalogue.CatalogueUnavailable as exc:
-                raise HTTPException(502, 'No public playlist available') from exc
+            embed = egydead_ca.EMBED_URL.fullmatch(req.url)
+            if not embed:
+                raise HTTPException(400, 'Invalid player URL')
+            manifest = await _egybestvid_playlist(req.url)
             result = ResolvedVideo(url=manifest, ext='m3u8', media_referer=req.url)
         if not media_extension(req.url) and (embed_hostname == 'govid.live' or embed_hostname.endswith('.govid.live')):
             # FaselHD's Govid wrapper exposes the real HLS source as hex JS.
@@ -883,6 +890,14 @@ async def resolve_embed(req: ResolveEmbedRequest):
             "formats": result.formats,
         }
         from urllib.parse import quote
+        if embed_hostname == 'egybestvid.com':
+            # A download can land on a different serverless instance. This
+            # public player needs only its ID to obtain a fresh playlist.
+            response['download_url'] = f'/api/download/egybestvid/{embed[1]}'
+            response['proxy_url'] = (
+                f"/api/hls-seg?url={quote(result.url, safe='')}&ref={quote(req.url, safe='')}"
+            )
+            return response
         embed_host = f"{_up.urlparse(req.url).scheme}://{_up.urlparse(req.url).netloc}"
         # Cookie-backed results need the session proxy.  Media CDNs generally
         # validate the embed origin, while req.referer is only the partner page
@@ -948,6 +963,14 @@ async def resolve_embed(req: ResolveEmbedRequest):
 #  Resolves embed URL and streams video directly as a file download.
 # ------------------------------------------------------------------ #
 
+@app.get("/api/download/egybestvid/{video_id}")
+async def download_egybestvid(video_id: str, filename: str = "video"):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", video_id):
+        raise HTTPException(400, 'Invalid player ID')
+    manifest = await _egybestvid_playlist(f'https://egybestvid.com/embed-{video_id}.html')
+    return await download_media(manifest, filename, {}, [])
+
+
 @app.get("/api/download/{sid}")
 async def download_video(sid: str, filename: str = "video"):
     """Use the same resolved file, referrer and session as the selected player."""
@@ -968,8 +991,11 @@ async def download_video(sid: str, filename: str = "video"):
 async def egydead_download(req: DownloadRequest):
     """Keep the original endpoint compatible with the shared streaming path."""
     data = await resolve_embed(ResolveEmbedRequest(url=req.url))
+    filename = req.filename or data.get('title') or 'video'
+    if egydead_ca.EMBED_URL.fullmatch(req.url):
+        return await download_media(data['url'], filename, {}, [])
     sid = data['download_url'].rsplit('/', 1)[1]
-    return await download_video(sid, req.filename or data.get('title') or 'video')
+    return await download_video(sid, filename)
 
 
 # ------------------------------------------------------------------ #

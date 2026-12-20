@@ -7,6 +7,7 @@ from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
 
 BASE = "https://egydead.ca"
 ORIGINS = {BASE, "https://www.egydead.ca"}
+EMBED_URL = re.compile(r"https://egybestvid\.com/embed-([A-Za-z0-9_-]{1,128})\.html")
 TITLE_PATH = re.compile(
     r"/titles/(?P<title>\d+)/[\w%-]+(?:/season/(?P<season>\d+)(?:/episode/(?P<episode>\d+))?)?/?"
 )
@@ -56,13 +57,16 @@ def _title_page(url, kind):
 def _name(title):
     # The catalogue puts release information on both sides of its display title.
     name = (title.get("name") or "").strip()
-    name = re.sub(r"^(?:(?:HD\s*-\s*|متر[جح]م\s+|فيلم\s+|مسلسل\s+))+", "", name, flags=re.I)
+    name = re.sub(r"^(?:(?:HD|4K)\s*-\s*|متر[جح]م\s+|فيلم\s+|مسلسل\s+)+", "", name, flags=re.I)
     name = re.sub(r"(?:\s+(?:فيلم|مسلسل|مترجم))+$", "", name)
     return name.removesuffix(f" {title.get('year')}").strip()
 
 
 def _poster(record):
-    url = player_url(record.get("poster"), BASE)
+    raw = record.get("poster")
+    if isinstance(raw, str) and re.fullmatch(r"/?storage/title-posters/[\w-]+\.(?:jpe?g|webp|png)", raw, re.I):
+        return BASE + "/" + raw.lstrip("/")
+    url = player_url(raw, BASE)
     if url.startswith("https://image.tmdb.org/t/p/original/"):
         return url.replace("/original/", "/w342/", 1)
     return url
@@ -131,7 +135,7 @@ def is_playlist_host(url):
 
 def public_playlist(embed_url):
     """Read the advertised master playlist, retaining all available qualities."""
-    if not re.fullmatch(r"https://egybestvid\.com/embed-[a-zA-Z0-9_-]+\.html", embed_url):
+    if not EMBED_URL.fullmatch(embed_url):
         raise CatalogueUnavailable("Invalid EgyBestVid embed")
     soup = page(embed_url, {"https://egybestvid.com"})
     for script in soup.find_all("script", src=False):

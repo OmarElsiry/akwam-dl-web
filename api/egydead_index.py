@@ -53,16 +53,20 @@ def _saved_search(query):
     words = _words(query)
     if not words:
         return []
+    phrase = " ".join(words)
     matches = []
     for title in titles.values():
-        name = " ".join(_words(title["name"] + " " + title["year"]))
-        if all(word in name for word in words):
+        name = " ".join(_words(title["name"]))
+        dated = (name + " " + title["year"]).strip()
+        if all(word in dated for word in words):
             item = {field: title[field] for field in ("name", "year", "type", "url", "poster", "source")}
             item["catalogue_date"] = date
-            matches.append(item)
+            relevance = (phrase in (name, dated), dated.startswith(phrase), phrase in dated, title["year"])
+            matches.append((relevance, item))
     if not matches:
         raise CatalogueUnavailable("No indexed matches")
-    return sorted(matches, key=lambda item: item["year"], reverse=True)[:60]
+    matches.sort(key=lambda result: result[0], reverse=True)
+    return [item for _, item in matches[:60]]
 
 
 def _item(url):

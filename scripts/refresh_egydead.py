@@ -18,7 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "api" / "egydead_titles.json"
 FEATURES = ("Batman", "Dune", "The Boys", "Breaking Bad", "Paper Tiger", "Onslaught",
             "Sunshine Girls", "John Wick", "Harry Potter", "Avengers", "Spider Man",
-            "The Lord of the Rings", "The Dark Knight", "Avatar", "Joker", "Matrix")
+            "The Lord of the Rings", "The Dark Knight", "Avatar", "Joker", "Matrix",
+            "Game of Thrones", "The Godfather", "Squid Game", "The Penguin")
+HOME_CHANNELS = {"Movies", "trending", "Action", "anime-movies-series", "series", "turkish-series",
+                 "Netflix", "Family-movies", "Drama-Movies", "horror_movies"}
 
 
 def selection():
@@ -33,11 +36,10 @@ def selection():
                 yield card
     home = source._loader(source.BASE + "/", "channel")
     for category in home["channel"]["content"]["data"]:
-        if category.get("slug") not in {"Movies", "trending", "Action", "anime-movies-series",
-                                         "Netflix", "Family-movies", "Drama-Movies", "horror_movies"}:
+        if category.get("slug") not in HOME_CHANNELS:
             continue
         for card in source.cards(category["content"]["data"]):
-            if card["type"] == "movie" and title_id(card) not in seen:
+            if title_id(card) not in seen:
                 seen.add(title_id(card))
                 yield card
 
@@ -48,7 +50,7 @@ def title_id(card):
 
 def embed_id(page):
     for server in page["servers"]:
-        match = re.fullmatch(r"https://egybestvid\.com/embed-([A-Za-z0-9_-]+)\.html", server["url"])
+        match = source.EMBED_URL.fullmatch(server["url"])
         if match:
             return match[1]
     return None
@@ -111,10 +113,11 @@ def main():
 
     source.page = spaced
     items = json.loads(args.work.read_text(encoding="utf-8")) if args.work.exists() else {}
+    completed = {title_id(item) for item in items.values()}
     picks = list(selection())
     print("Titles selected", len(picks), "Series", sum(i["type"] == "series" for i in picks))
     for card in sorted(picks, key=lambda c: c["type"]):
-        if card["url"] in items:
+        if title_id(card) in completed:
             continue
         print("Checking", card["name"], flush=True)
         record = collect(card)

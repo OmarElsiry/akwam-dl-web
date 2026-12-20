@@ -1,7 +1,7 @@
 """Offline public catalogue coverage. Only the upstream HTTP transport is replaced."""
 import asyncio
 import json
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -51,6 +51,35 @@ def test_egydead_search_and_watch(pages):
     assert resolved["ext"] == "m3u8" and resolved["url"].endswith("?x=2&y=3")
     assert resolved["proxy_url"].startswith("/api/hls-seg?")
     assert "%3Fx%3D2%26y%3D3" in resolved["proxy_url"]
+    assert resolved["download_url"] == "/api/download/egybestvid/abcd"
+
+
+def test_egydead_download_resolves_fresh_playlist_on_another_worker(pages, monkeypatch):
+    embed = "https://egybestvid.com/embed-abc_123.html"
+    pages[embed] = '''<script>player.setup({sources: [{file:"https://s1.egybestvid.com/1/master.m3u8"}]})</script>'''
+    monkeypatch.setattr(index, "_store_session", Mock(side_effect=AssertionError("unexpected session")))
+    resolved = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=embed)))
+    assert resolved["download_url"] == "/api/download/egybestvid/abc_123"
+    pages[embed] = pages[embed].replace("/1/", "/2/")
+    download = AsyncMock(return_value="stream")
+    monkeypatch.setattr(index, "download_media", download)
+    assert asyncio.run(index.download_egybestvid("abc_123", "Film")) == "stream"
+    download.assert_awaited_once_with("https://s1.egybestvid.com/2/master.m3u8", "Film", {}, [])
+    download.reset_mock()
+    assert asyncio.run(index.egydead_download(index.DownloadRequest(url=embed, filename="Film"))) == "stream"
+    download.assert_awaited_once_with("https://s1.egybestvid.com/2/master.m3u8", "Film", {}, [])
+    for invalid in ("../other", "id?query", "http://other.example", "id.html", "a" * 129):
+        with pytest.raises(index.HTTPException) as exc:
+            asyncio.run(index.download_egybestvid(invalid))
+        assert exc.value.status_code == 400
+
+
+def test_egydead_relative_poster_and_title_cleanup():
+    item, = egy.cards([{"id": 13, "name": "4K - مترجم Example 2011 مسلسل", "model_type": "title",
+                        "is_series": True, "release_date": "2011-04-17", "poster": "storage/title-posters/13.jpg"}])
+    assert (item["name"], item["year"]) == ("Example", "2011")
+    assert item["poster"] == egy.BASE + "/storage/title-posters/13.jpg"
+    assert not egy._poster({"poster": "storage/title-posters/../other.jpg"})
 
 
 def test_egydead_season_and_episode_identity(pages):
@@ -232,6 +261,16 @@ def test_verification_uses_dated_titles_without_repeated_page_requests(pages, mo
 def test_egydead_saved_search_normalizes_accents_and_arabic_diacritics():
     assert egydead_index._words("Shōgun") == egydead_index._words("shogun")
     assert egydead_index._words("إِنتَاج") == egydead_index._words("انتاج")
+
+
+def test_saved_search_prefers_exact_title_then_prefix_then_substring(monkeypatch):
+    entries = [("Return to Example", "2026"), ("Example Two", "2024"), ("Example", "2018")]
+    records = {name: dict(name=name, year=year, poster="", url="", source="egydead", type="movie")
+               for name, year in entries}
+    monkeypatch.setattr(egydead_index, "read", lambda: ("2026-12-20", records))
+    assert [item["name"] for item in egydead_index._saved_search("example")] == [
+        "Example", "Example Two", "Return to Example"]
+    assert [item["name"] for item in egydead_index._saved_search("example 2024")] == ["Example Two"]
 
 
 def test_release_index_only_contains_publishable_metadata():
