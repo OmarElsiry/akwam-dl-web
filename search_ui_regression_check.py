@@ -12,6 +12,7 @@ def run():
     loading_player = []
     waiting_for_video = []
     long_link = 'https://egydead.ca/titles/74/' + 'long-series-' * 14 + 'example'
+    episode_link = long_link + '/season/2/episode/35'
     episode_requests = []
 
     def respond(route):
@@ -26,6 +27,11 @@ def run():
         if not url.path.startswith('/api/'):
             return route.fulfill(path=root / (url.path[1:] or 'index.html'))
         params = parse_qs(url.query)
+        if params.get('q') == [episode_link]:
+            return route.fulfill(json={'results': [
+                {'name': 'حلم أشرف · Season 2 · Episode 35', 'type': 'episode', 'year': '2025',
+                 'url': episode_link}
+            ]})
         if params.get('q') == [long_link]:
             assert url.path == '/api/egydead/search'
             return route.fulfill(json={'results': [
@@ -345,6 +351,12 @@ def run():
         expect(open_site).to_have_attribute('href', 'https://egydead.ca/search/Unavailable%20%26%20more')
         page.get_by_role('button', name='Search all sources').click()
         expect(cards).to_have_count(6)
+        field.fill(episode_link)
+        field.press('Enter')
+        expect(cards.locator('strong')).to_have_text('حلم أشرف')
+        expect(cards.locator('.chapter-number')).to_have_text('S2 E35')
+        expect(cards).to_have_accessible_name('Open حلم أشرف · Season 2 · Episode 35')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         field.fill(long_link + '?tracking=private#anchor')
         field.press('Enter')
         expect(cards).to_have_count(1)

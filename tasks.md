@@ -40,6 +40,7 @@ These three integrations use alternate public catalogues. Their domains appear i
 - [x] Check all 11 seasons of The Walking Dead and episodes beyond the first 30 for two longer seasons. Include only verified extra pages and let the viewer retry incomplete lookups.
 - [x] Accept direct egydead.ca title, season and episode links in the search field. Preserve merged results when navigating back from a player.
 - [x] Resolve numbered seasons and episodes in Arabic and English. Check that Next can cross a page boundary and Back restores the full list.
+- [x] Play Prison Break S1 E2 and حلم أشرف S2 E35 directly from search. On narrow screens, show the episode number separately from the title and preserve its full accessible name.
 
 Search by title in English or Arabic. You can include a season and episode, as in `Prison Break S01E02` or `حلم أشرف الموسم الثاني الحلقة ٣٥`. For a title outside the first page of matches, paste its public EgyDead link. The app strips query strings and fragments and selects EgyDead automatically. Lists with more entries offer a button to continue.
 

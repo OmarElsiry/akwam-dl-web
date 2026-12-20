@@ -225,6 +225,7 @@ h3 { font-size: 18px; }
 .metadata { color: var(--muted); font-size: 13px; margin-top: 3px; gap: 0 7px; }
 .metadata > span + span::before { margin-right: 7px; background: #85868b; }
 .type-badge { text-transform: capitalize; }
+.chapter-number { color: var(--accent); font-weight: 600; white-space: nowrap; }
 .catalogue-only { display: block; color: #d8b77a; font-size: 13px; }
 .result-item strong {
     display: -webkit-box;

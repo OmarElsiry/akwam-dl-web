@@ -1557,9 +1557,13 @@ function titleCard(item, kind, index = 0) {
     const source = sourceLabels[item.source] || sourceLabels.akwam;
     const site = catalogueHost(item);
     if (site) open.title = `${item.name} · ${site}`;
+    // Keep the episode number visible when the title wraps or reads right to left.
+    const chapter = item.source === 'egydead' && ['season','episode'].includes(item.type) &&
+        title.match(/^(.+) · Season (\d+)(?: · Episode (\d+))?$/);
+    const label = chapter ? (chapter[3] ? `S${chapter[2]} E${chapter[3]}` : `Season ${chapter[2]}`) : item.type;
     const details = kind === 'pick' ? (item.type === 'series' ? 'Season 1' : '') :
-        `<span class="type-badge">${escapeHtml(item.type)}</span><span>${escapeHtml(source)}</span>`;
-    info.innerHTML = `<strong dir="auto">${escapeHtml(title)}</strong>
+        `<span class="type-badge${chapter ? ' chapter-number' : ''}">${escapeHtml(label)}</span><span>${escapeHtml(source)}</span>`;
+    info.innerHTML = `<strong dir="auto">${escapeHtml(chapter ? chapter[1] : title)}</strong>
         <span class="metadata">${year ? '<span>'+escapeHtml(year)+'</span>' : ''}${details}</span>`;
     if (item.catalogue_only) {
         const notice = document.createElement('span');
