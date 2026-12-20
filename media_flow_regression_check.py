@@ -118,6 +118,8 @@ def upstream_fixtures(root):
         if urlsplit(url).hostname == 's1.dl365s.com':
             assert url.endswith('?x=2&y=3')
             requested.append('/akwam-stream')
+            if kwargs['headers'].get('Range'):
+                requested.append('range-' + kwargs['headers']['Range'])
             code, headers, body = ranged(file, kwargs['headers'].get('Range'))
             result = response(url, body, code)
             result.headers.update(headers)
@@ -165,6 +167,8 @@ def upstream_fixtures(root):
         <strong>MP4</strong></btn><li data-href="{MIRROR}" class="openLinkDown download-item">
         <span class="resolution">720p</span></li>'''
     with ExitStack() as stack:
+        # Exercise range continuation and seek across boundaries in a tiny file.
+        stack.enter_context(patch('api.index.PLAYBACK_WINDOW', 65536))
         for key, function in [
             ('httpx.AsyncClient', client),
             ('requests.Session.get', session_get),
@@ -278,6 +282,8 @@ def run():
                 page.keyboard.press('Escape')
                 expect(page.locator('#overlay')).to_be_hidden()
                 print(provider, 'search, playback, seek and decoded download OK', path.stat().st_size, flush=True)
+            assert 'range-bytes=0-65535' in requested, requested
+            assert any(re.match(r'range-bytes=[1-9]', entry) for entry in requested), requested
             assert '/akwam-stream' in requested and '/redirected/stream.m3u8' in requested
             assert '/redirected/fragmented.m3u8' in requested
             assert not errors, errors

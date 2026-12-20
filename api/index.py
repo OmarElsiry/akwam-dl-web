@@ -1,4 +1,5 @@
 import asyncio
+import re
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -196,6 +197,21 @@ async def akwam_resolve_stream(url: str):
     return {"url": mp4_url, "referer": referer}
 
 
+# A browser can request the rest of a multi-gigabyte film in one open-ended
+# range. Bound those responses so seeks and closed players don't leave a
+# serverless function reading the whole movie. A compliant player continues
+# at the next byte indicated by Content-Range. Downloads remain unmodified.
+PLAYBACK_WINDOW = 8 * 1024 * 1024
+
+
+def _playback_range(value):
+    match = re.fullmatch(r'bytes=([0-9]{1,19})-', value or '', re.IGNORECASE)
+    if not match:
+        return value
+    start = int(match[1])
+    return f'bytes={start}-{start + PLAYBACK_WINDOW - 1}'
+
+
 @app.get("/api/akwam-stream")
 async def akwam_stream(url: str, request: Request, download: str = ""):
     """Resolve an Akwam page and proxy its media with byte-range support.
@@ -216,8 +232,9 @@ async def akwam_stream(url: str, request: Request, download: str = ""):
         raise HTTPException(status_code=403, detail="Only Akwam pages are allowed")
 
     loop = asyncio.get_event_loop()
+    requested = request.headers.get('range')
     upstream, info = await loop.run_in_executor(
-        None, akwam.stream_video, url, request.headers.get('range'))
+        None, akwam.stream_video, url, requested if download else _playback_range(requested))
     # ``requests.Response`` is falsey for 4xx/5xx statuses.  Keep a real
     # upstream response so range errors such as 416 reach the browser with
     # their Content-Range metadata instead of being collapsed into a 502.

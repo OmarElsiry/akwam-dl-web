@@ -102,6 +102,13 @@ def check_hls_proxy_preserves_browser_session():
     asyncio.run(run())
 
 
+def check_open_playback_ranges():
+    for original in (None, 'bytes=10-99', 'bytes=-700', 'bytes=1-3,8-12', 'invalid'):
+        assert api_index._playback_range(original) == original
+    assert api_index._playback_range('bytes=0-') == 'bytes=0-8388607'
+    assert api_index._playback_range('bytes=1099511627776-') == 'bytes=1099511627776-1099520016383'
+
+
 def check_akwam_stream_rejects_lookalike_hosts():
     async def run():
         request = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
@@ -428,6 +435,7 @@ def run():
     check_manifest_candidate_prefers_stable_variants()
     check_hls_proxy_uses_redirected_player_origin()
     check_hls_proxy_preserves_browser_session()
+    check_open_playback_ranges()
     check_akwam_stream_rejects_lookalike_hosts()
     check_akwam_stream_preserves_range_errors()
     check_session_store_is_bounded()
