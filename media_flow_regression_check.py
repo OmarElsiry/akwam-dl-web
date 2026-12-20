@@ -171,6 +171,9 @@ def upstream_fixtures(root):
         stack.enter_context(patch('api.index.PLAYBACK_WINDOW', 65536))
         for key, function in [
             ('httpx.AsyncClient', client),
+            # Force the public catalogue fallback so these fixtures continue
+            # to exercise saved URLs and the original provider parsers offline.
+            ('httpx.get', lambda *args, **kwargs: httpx.Response(503)),
             ('requests.Session.get', session_get),
             ('api.akwam_api.safe_get', akwam),
             ('api.faselhd_api.safe_get', fasel),

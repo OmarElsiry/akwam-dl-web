@@ -89,7 +89,7 @@ def run():
                 return route.fulfill(json={'results': [
                     {'name': 'فيلم Sample: The Return 2024 مترجم', 'type': 'movie', 'url': 'https://example.org/film'},
                     *[{'name': f'Show الموسم الاول الحلقة {n}', 'type': 'episode',
-                       'url': f'https://example.org/ep/{n}'} for n in (10, 2, 1)]
+                       'url': f'https://shfu.cam/episode-fixture-e{n}/'} for n in (10, 2, 1)]
                 ]})
             if 'faselhd' in url.path:
                 return route.fulfill(json={'results': [
@@ -184,6 +184,14 @@ def run():
         expect(cards.filter(has_text='Sample')).to_contain_text('2 sources')
         cards.filter(has_text='3 episodes').click()
         expect(page.locator('.choice .list-item')).to_have_text(['Episode 1', 'Episode 2', 'Episode 10'])
+        page.get_by_role('button', name='Episode 1', exact=True).click()
+        expect(page.locator('.ep-nav-title')).to_have_text('Episode 1')
+        expect(page.get_by_role('link', name='Open shfu.cam')).to_have_attribute(
+            'href', 'https://shfu.cam/episode-fixture-e1/')
+        page.locator('.episode-nav button').last.click()
+        expect(page.locator('.ep-nav-title')).to_have_text('Episode 2')
+        page.locator('#modalBackBtn').click()
+        expect(page.locator('.choice')).to_have_count(3)
         page.keyboard.press('Escape')
         cards.filter(has_text='Sample').click()
         with page.expect_request('https://slow-player.example/embed'):

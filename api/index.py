@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
+from . import egydead_ca, mywecima, public_catalogue, shahid4u_catalogue
 from .egydead_api import EgyDeadAPI, EgyDeadUnavailable
 from .faselhd_api import FaselhdAPI
 from .wecima_api import (
@@ -49,6 +50,7 @@ import urllib.parse as _up
 import time
 
 app = FastAPI(title="Vortex Media API")
+
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 app.mount("/artwork", StaticFiles(directory=os.path.join(PROJECT_ROOT, "artwork")), name="artwork")
 PUBLIC_ASSETS = {
@@ -365,7 +367,9 @@ async def egydead_search(q: str):
     """Search EgyDead for movies, series, seasons and episodes."""
     try:
         loop = asyncio.get_event_loop()
-        results = await asyncio.wait_for(loop.run_in_executor(None, egydead.search, q), timeout=28)
+        results = await asyncio.wait_for(loop.run_in_executor(
+            None, public_catalogue.search, q, egydead_ca.search, egydead.search
+        ), timeout=28)
         return {"results": results}
     except asyncio.TimeoutError as e:
         raise HTTPException(status_code=504, detail="Source search timed out") from e
@@ -377,9 +381,10 @@ async def egydead_seasons(req: LinkRequest):
     """Get seasons list for an EgyDead series page."""
     try:
         loop = asyncio.get_event_loop()
-        seasons = await loop.run_in_executor(None, egydead.get_seasons, req.url)
+        handler = egydead_ca.seasons if egydead_ca.owns(req.url) else egydead.get_seasons
+        seasons = await loop.run_in_executor(None, handler, req.url)
         return {"seasons": seasons}
-    except EgyDeadUnavailable as e:
+    except (EgyDeadUnavailable, public_catalogue.CatalogueUnavailable) as e:
         raise HTTPException(status_code=502, detail="EgyDead seasons unavailable") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -389,9 +394,10 @@ async def egydead_episodes(req: LinkRequest):
     """Get episode list for an EgyDead season page."""
     try:
         loop = asyncio.get_event_loop()
-        episodes = await loop.run_in_executor(None, egydead.get_episodes, req.url)
+        handler = egydead_ca.episodes if egydead_ca.owns(req.url) else egydead.get_episodes
+        episodes = await loop.run_in_executor(None, handler, req.url)
         return {"episodes": episodes}
-    except EgyDeadUnavailable as e:
+    except (EgyDeadUnavailable, public_catalogue.CatalogueUnavailable) as e:
         raise HTTPException(status_code=502, detail="EgyDead episodes unavailable") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -401,9 +407,10 @@ async def egydead_watch(req: LinkRequest):
     """Extract embed / direct stream URLs from a movie or episode page."""
     try:
         loop = asyncio.get_event_loop()
-        watch_data = await loop.run_in_executor(None, egydead.get_watch_url, req.url)
+        handler = egydead_ca.watch if egydead_ca.owns(req.url) else egydead.get_watch_url
+        watch_data = await loop.run_in_executor(None, handler, req.url)
         return watch_data
-    except EgyDeadUnavailable as e:
+    except (EgyDeadUnavailable, public_catalogue.CatalogueUnavailable) as e:
         raise HTTPException(status_code=502, detail="EgyDead video unavailable") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -425,7 +432,9 @@ async def wecima_search_ep(q: str):
     """Search Wecima for movies and series."""
     try:
         loop = asyncio.get_event_loop()
-        results = await asyncio.wait_for(loop.run_in_executor(None, wecima_search, q), timeout=28)
+        results = await asyncio.wait_for(loop.run_in_executor(
+            None, public_catalogue.search, q, mywecima.search, wecima_search
+        ), timeout=28)
         return {"results": results}
     except asyncio.TimeoutError as e:
         raise HTTPException(status_code=504, detail="Source search timed out") from e
@@ -457,8 +466,11 @@ async def wecima_content_detail(req: LinkRequest):
     """Get movie/episode detail: servers + downloads + metadata."""
     try:
         loop = asyncio.get_event_loop()
-        data = await loop.run_in_executor(None, wecima_detail, req.url)
+        handler = mywecima.watch if mywecima.owns(req.url) else wecima_detail
+        data = await loop.run_in_executor(None, handler, req.url)
         return data
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, "Provider page unavailable") from exc
     except WecimaUnavailable as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
 
@@ -467,8 +479,11 @@ async def wecima_series_detail(req: LinkRequest):
     """Get series metadata and season list."""
     try:
         loop = asyncio.get_event_loop()
-        data = await loop.run_in_executor(None, wecima_series, req.url)
+        handler = mywecima.series if mywecima.owns(req.url) else wecima_series
+        data = await loop.run_in_executor(None, handler, req.url)
         return data
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, "Provider page unavailable") from exc
     except WecimaUnavailable as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
 
@@ -513,7 +528,9 @@ async def sahid4u_search_ep(q: str):
     """Search Sahid4u for movies and series."""
     try:
         loop = asyncio.get_event_loop()
-        results = await asyncio.wait_for(loop.run_in_executor(None, sahid4u_search, q), timeout=28)
+        results = await asyncio.wait_for(loop.run_in_executor(
+            None, public_catalogue.search, q, shahid4u_catalogue.search, sahid4u_search
+        ), timeout=28)
         return {"results": results}
     except asyncio.TimeoutError as e:
         raise HTTPException(status_code=504, detail="Source search timed out") from e
@@ -525,8 +542,11 @@ async def sahid4u_seasons_ep(req: LinkRequest):
     """Get seasons for a Sahid4u series page."""
     try:
         loop = asyncio.get_event_loop()
-        seasons = await loop.run_in_executor(None, sahid4u_seasons, req.url)
+        handler = shahid4u_catalogue.seasons if shahid4u_catalogue.owns(req.url) else sahid4u_seasons
+        seasons = await loop.run_in_executor(None, handler, req.url)
         return {"seasons": seasons}
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, "Provider page unavailable") from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -535,8 +555,11 @@ async def sahid4u_episodes_ep(req: LinkRequest):
     """Get episodes for a Sahid4u season page."""
     try:
         loop = asyncio.get_event_loop()
-        episodes = await loop.run_in_executor(None, sahid4u_episodes, req.url)
+        handler = shahid4u_catalogue.episodes if shahid4u_catalogue.owns(req.url) else sahid4u_episodes
+        episodes = await loop.run_in_executor(None, handler, req.url)
         return {"episodes": episodes}
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, "Provider page unavailable") from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -545,8 +568,11 @@ async def sahid4u_watch_ep(req: LinkRequest):
     """Get servers and download info for a Sahid4u content page."""
     try:
         loop = asyncio.get_event_loop()
-        data = await loop.run_in_executor(None, sahid4u_servers_downloads, req.url)
+        handler = shahid4u_catalogue.watch if shahid4u_catalogue.owns(req.url) else sahid4u_servers_downloads
+        data = await loop.run_in_executor(None, handler, req.url)
         return data
+    except public_catalogue.CatalogueUnavailable as exc:
+        raise HTTPException(502, "Provider page unavailable") from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -795,6 +821,12 @@ async def resolve_embed(req: ResolveEmbedRequest):
         embed_hostname = (_up.urlparse(req.url).hostname or '').lower()
         if not embed_hostname or _up.urlsplit(req.url).scheme not in ('http', 'https'):
             raise HTTPException(400, 'Invalid player URL')
+        if embed_hostname == 'egybestvid.com':
+            try:
+                manifest = await asyncio.to_thread(egydead_ca.public_playlist, req.url)
+            except public_catalogue.CatalogueUnavailable as exc:
+                raise HTTPException(502, 'No public playlist available') from exc
+            result = ResolvedVideo(url=manifest, ext='m3u8', media_referer=req.url)
         if not media_extension(req.url) and (embed_hostname == 'govid.live' or embed_hostname.endswith('.govid.live')):
             # FaselHD's Govid wrapper exposes the real HLS source as hex JS.
             # Its focused extractor is much faster and more reliable than the
@@ -897,6 +929,8 @@ async def download_video(sid: str, filename: str = "video"):
     session = _get_session(sid)
     if not session or not session.get('media_url'):
         raise HTTPException(410, 'Link expired. Select the server again.')
+    if egydead_ca.is_playlist_host(session['media_url']):
+        return await download_media(session['media_url'], filename, {}, [])
     return await download_media(session['media_url'], filename, {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
                       '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -1194,6 +1228,9 @@ async def hls_segment(url: str, request: Request, ref: str = ""):
             'Accept': '*/*',
             'Accept-Encoding': 'identity',
         }
+        if egydead_ca.is_playlist_host(url):
+            # Use the public CDN as a server client. Don't assert a browser origin.
+            upstream_headers = {'Accept-Encoding': 'identity'}
         range_header = request.headers.get('Range')
         if range_header:
             upstream_headers['Range'] = range_header

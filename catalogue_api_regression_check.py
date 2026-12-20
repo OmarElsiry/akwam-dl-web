@@ -1,0 +1,151 @@
+"""Offline public catalogue coverage. Only the upstream HTTP transport is replaced."""
+import asyncio
+import json
+from unittest.mock import Mock
+
+import httpx
+import pytest
+
+from api import egydead_ca as egy, index, mywecima as we, public_catalogue as catalog
+from api import shahid4u_catalogue as sh
+
+
+@pytest.fixture
+def pages(monkeypatch):
+    answers = {}
+
+    def fetch(url, **kwargs):
+        assert kwargs["follow_redirects"] is False
+        answer = answers[url]
+        return answer if isinstance(answer, httpx.Response) else httpx.Response(200, text=answer)
+
+    monkeypatch.setattr(httpx, "get", fetch)
+    return answers
+
+
+def bootstrap(key, **fields):
+    data = {"loaders": {key + "Page": fields}}
+    return f"<script>window.bootstrapData = {json.dumps(data)};</script>"
+
+
+def test_egydead_search_and_watch(pages):
+    movie = {"id": 10, "name": "HD - مترجم Movie 2026 فيلم", "model_type": "title",
+             "poster": "https://image.tmdb.org/t/p/original/test.jpg", "year": 2026}
+    pages[egy.BASE + "/search/A%20%26%20B"] = bootstrap("search", results=[
+        {"model_type": "person", "id": 9}, movie, movie,
+        {**movie, "id": 11, "is_series": True, "type": "movie", "name": "HD - مترجم Series 2026 مسلسل"},
+    ])
+    result = asyncio.run(index.egydead_search("A & B"))["results"]
+    assert [a["type"] for a in result] == ["movie", "series"]
+    assert result[0]["name"] == "Movie" and result[0]["poster"].endswith("/w342/test.jpg")
+    video = {"title_id": 10, "category": "full", "approved": True,
+             "src": "https://egybestvid.com/embed-abcd.html"}
+    pages[result[0]["url"]] = bootstrap("title", title={**movie, "videos": [
+        {**video, "category": "trailer"}, {**video, "approved": False}, {**video, "title_id": 22},
+        {**video, "src": "javascript:void(0)"}, video, video,
+    ]})
+    watch = asyncio.run(index.egydead_watch(index.LinkRequest(url=result[0]["url"])))
+    assert watch["servers"] == [{"name": "egybestvid.com", "url": video["src"]}]
+    pages[video["src"]] = """<script>player.setup({sources: [{file:"https://s1.egybestvid.com/id/master.m3u8?x=2&y=3"}]})</script>"""
+    resolved = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=video["src"])))
+    assert resolved["ext"] == "m3u8" and resolved["url"].endswith("?x=2&y=3")
+    assert resolved["proxy_url"].startswith("/api/hls-seg?")
+    assert "%3Fx%3D2%26y%3D3" in resolved["proxy_url"]
+
+
+def test_egydead_season_and_episode_identity(pages):
+    link = egy.BASE + "/titles/56/series"
+    title = {"name": "Series", "id": 56}
+    pages[link] = bootstrap("title", title=title, seasons={"data": [{"number": 3}, {"number": 1}]})
+    seasons = asyncio.run(index.egydead_seasons(index.LinkRequest(url=link)))["seasons"]
+    assert [s["season_number"] for s in seasons] == [1, 3]
+    season = seasons[0]["url"]
+    ep = {"id": 13, "season_number": 1, "episode_number": 2}
+    pages[season] = bootstrap("season", title=title, season={"number": 1},
+                              episodes={"data": [ep, {**ep, "season_number": 3}]})
+    result = asyncio.run(index.egydead_episodes(index.LinkRequest(url=season)))["episodes"]
+    assert len(result) == 1 and result[0]["url"] == season + "/episode/2"
+    url = result[0]["url"]
+    src = "https://video.example/episode-2"
+    video = {"src": src, "title_id": 56, "episode_id": 13, "approved": True, "category": "full"}
+    pages[url] = bootstrap("episode", title=title, episode={**ep, "videos": [
+        {**video, "src": src + "-wrong", "episode_id": 99}, video]})
+    assert [s["url"] for s in egy.watch(url)["servers"]] == [src]
+    pages[url] = bootstrap("episode", title=title, episode={**ep, "episode_number": 3})
+    with pytest.raises(catalog.CatalogueUnavailable):
+        egy.watch(url)
+
+
+def test_wecima_seasons_and_servers(pages):
+    base, backup = we.ORIGINS
+    pages[base + "/search.php?keywords=A+%26+B"] = httpx.Response(503)
+    pages[backup + "/search.php?keywords=A+%26+B"] = """
+        <h1><mark>A &amp; B</mark></h1><ul id="pm-grid">
+        <li class="pm-video-thumb"><a title="انمي Example الموسم الثاني" href="/watch.php?vid=ab">
+         <img data-src="/poster.jpg"></a></li>
+        <li class="pm-video-thumb"><a title="Wrong" href="https://other.example/watch.php?vid=7"></a></li></ul>"""
+    items = asyncio.run(index.wecima_search_ep("A & B"))["results"]
+    assert len(items) == 1 and items[0]["type"] == "series"
+    assert items[0]["poster"] == backup + "/poster.jpg"
+    url = items[0]["url"]
+    pages[url] = """<button class="tablinks" onclick="openCity(event, 'Season1')">الموسم 2</button>
+        <div class="tabcontent" id="Season1">
+        <a href="/watch.php?vid=two">الحلقة 2</a><a href="/watch.php?vid=one">الحلقة 1</a>
+        <a href="javascript:void()">3</a></div>"""
+    show = asyncio.run(index.wecima_series_detail(index.LinkRequest(url=url)))
+    assert show["seasons"][0]["season_number"] == 2
+    assert [ep["episode"] for ep in show["episodes"]] == [1, 2]
+    pages[backup + "/play.php?vid=one"] = """
+        <meta property="og:title" content="Example 1"><ul class="list_servers">
+        <li data-embed="&lt;iframe src='https://video.example/e/first'&gt;&lt;/iframe&gt;">Video</li>
+        <li data-embed="javascript:void()">Ad</li></ul>
+        <a href="/downloads.php?vid=one">Download</a>"""
+    pages[backup + "/downloads.php?vid=one"] = httpx.Response(503)
+    request = index.LinkRequest(url=show["episodes"][0]["url"])
+    data = asyncio.run(index.wecima_content_detail(request))
+    assert data["servers"] == [{"name": "Video", "url": "https://video.example/e/first"}]
+    assert data["downloads"][0]["url"].endswith("/downloads.php?vid=one")
+
+
+def test_shahid4u_result_quality_and_download_mapping(pages):
+    pages[sh.BASE + "/?s=A+%26+B"] = """<main><div data-archive-grid>
+        <a class="ay-card-media" href="/episode-example-s1-e2/" aria-label="Example الحلقة 2">
+        <img src="/poster.webp"></a></div></main>"""
+    item, = asyncio.run(index.sahid4u_search_ep("A & B"))["results"]
+    assert item["type"] == "episode" and item["poster"] == sh.BASE + "/poster.webp"
+    pages[sh.BASE + "/watch/episode-example-s1-e2/servers/"] = """
+        <main><section class="shahid4u-watch-grid"><iframe src="https://uqload.vc/embed-a.html"></iframe>
+        <div id="ayWatchServers"><button data-server-url="https://uqload.vc/embed-a.html"></button>
+        <button data-server-url="https://uqload.vc/embed-b.html"></button>
+        <button data-server-url="javascript:alert(1)"></button></div></section>
+        <a href="/download/episode-example-s1-e2/">Download</a></main>"""
+    pages[sh.BASE + "/download/episode-example-s1-e2/"] = """
+        <a class="shahid4u-download-server-card" href="https://uqload.vc/d/b.html">
+        <span class="shahid4u-download-server-quality"><b>720</b></span></a>
+        <a class="shahid4u-download-server-card" href="https://uqload.vc/d/a.html">
+        <span class="shahid4u-download-server-quality">1080p</span></a>"""
+    data = asyncio.run(index.sahid4u_watch_ep(index.LinkRequest(url=item["url"])))
+    assert [s["name"] for s in data["servers"]] == ["Uqload · 1080p", "Uqload · 720p"]
+    assert [d["quality"] for d in data["downloads"]] == ["720p", "1080p"]
+
+
+def test_empty_results_are_distinct_from_unavailable(pages):
+    legacy = Mock(return_value=[{"name": "Legacy"}])
+    pages[sh.BASE + "/?s=empty"] = '<main><div class="ay-empty-state"></div></main>'
+    assert catalog.search("empty", sh.search, legacy) == []
+    legacy.assert_not_called()
+    pages[sh.BASE + "/?s=blocked"] = httpx.Response(403)
+    assert catalog.search("blocked", sh.search, legacy) == legacy.return_value
+    legacy.assert_called_once_with("blocked")
+
+
+def test_reject_unknown_redirects_and_non_title_paths(pages):
+    pages[egy.BASE + "/search/Movie"] = httpx.Response(302, headers={"location": "https://other.example/"})
+    with pytest.raises(catalog.CatalogueUnavailable):
+        egy.search("Movie")
+    for fn, url in [(we.watch, we.ORIGINS[0] + "/watch.php?vid=2&other=3"),
+                    (sh.watch, sh.BASE + "/wp-admin/"), (egy.watch, egy.BASE + "/search/abc"),
+                    (egy.public_playlist, "https://egybestvid.com.example/embed-abcd.html")]:
+        with pytest.raises(catalog.CatalogueUnavailable):
+            fn(url)
+    assert not egy.is_playlist_host("https://s1.egybestvid.com.example/foo")

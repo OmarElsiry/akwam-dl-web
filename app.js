@@ -98,6 +98,13 @@ function setSkeletons(show) {
 const sourceLabels = Object.fromEntries([...dom.providerOpts].map(opt => [opt.dataset.value, opt.textContent]));
 const allPicks = Object.values(catalog).flat();
 
+function catalogueHost(item) {
+    const url = remoteMediaUrl(item?.url);
+    if (!url) return '';
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    return ['egydead.ca', 'shfu.cam', 'myweecima.boats', 'wemycimaa.lifestyle'].includes(host) ? host : '';
+}
+
 function titleMeta(item) {
     const raw = String(item.name || 'Untitled').trim();
     const label = raw.replace(/^(?:مشاهدة |تحميل )?(?:فيلم|مسلسل|انمي) +/, '')
@@ -203,9 +210,14 @@ function playableServers(data, pageUrl) {
         ...(data.direct_urls || []).map(url => ({ name: 'Direct', url })),
         ...(data.servers || [])
     ];
+    const wecima = ['myweecima.boats', 'wemycimaa.lifestyle'].includes(catalogueHost({url: pageUrl}));
     const priority = ({url}) => {
         if (isMediaFile(url)) return 0;
         const host = new URL(url).hostname;
+        // Prefer a native, seekable stream with prompt failover over a stalled
+        // cross-origin frame. An OK embed also works without a separate resolver.
+        if (wecima && /(^|\.)vidmoly\./i.test(host)) return 0.5;
+        if (wecima && /(^|\.)ok\.ru$/i.test(host)) return 1.5;
         if (/(^|\.)uqload\./i.test(host)) return 1;
         if (needsHostPage(url)) return 2;
         if (/(^|\.)vidmoly\./i.test(host)) return 3;
@@ -261,10 +273,10 @@ function renderDownloads(data, pageUrl) {
     return `<section class="downloads-section"><h3 class="downloads-label">Provider download links</h3>${list}</section>`;
 }
 
-// Voe refuses sandboxed frames. Keep the sandbox for all embedded players
+// These hosts refuse sandboxed frames. Keep the sandbox for all embedded players
 // and offer the publisher's own page if native playback is unavailable.
 function needsHostPage(url) {
-    return /(^|\.)voe\.sx$/i.test(new URL(url).hostname);
+    return /(^|\.)voe\.sx$/i.test(new URL(url).hostname) || new URL(url).hostname === 'egybestvid.com';
 }
 
 function renderPlayerFrame(id, url, title, referer, serverName = 'Selected server') {
@@ -325,8 +337,9 @@ function renderWatchPanel(source, item, data) {
     const player = servers.length
         ? renderPlayerFrame(frameId, servers[0].url, item.name, pageUrl, servers[0].name)
         : '<p class="player-notice">No player was available for this title.</p>';
+    const site = catalogueHost(item);
     const open = pageUrl ? `<a href="${escapeHtml(pageUrl)}" class="btn-secondary btn-open-page"
-        target="_blank" rel="noopener noreferrer">Open original page ↗</a>` : '';
+        target="_blank" rel="noopener noreferrer">Open ${escapeHtml(site || 'original page')} ↗</a>` : '';
     dom.modalList.innerHTML = `<div class="watch-container">
         ${renderServerPicker(servers)}
         ${player}${downloads}${open}
@@ -389,7 +402,7 @@ function renderWatchPanel(source, item, data) {
 }
 
 function prefersDirect(url) {
-    return isMediaFile(url) || /(^|\.)(voe\.sx|vidmoly\.\w+)$/i.test(new URL(url).hostname);
+    return isMediaFile(url) || needsHostPage(url) || /(^|\.)vidmoly\.\w+$/i.test(new URL(url).hostname);
 }
 
 function teardownPlayerVideo(video) {
@@ -574,12 +587,13 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             recovery.className = 'host-recovery';
             const note = document.createElement('p');
             note.setAttribute('role', 'status');
-            note.textContent = 'Voe couldn’t play this video here.';
+            const host = new URL(embedUrl).hostname === 'egybestvid.com' ? 'EgyBestVid' : 'Voe';
+            note.textContent = host + ' couldn’t play this video here.';
             const open = wrap.querySelector('.player-open-link');
             const link = open.cloneNode(false);
             open.hidden = true;
             link.className = 'btn-primary';
-            link.textContent = 'Open Voe ↗';
+            link.textContent = 'Open ' + host + ' ↗';
             recovery.append(note, link);
             if (wrap._nextServer) {
                 const retry = document.createElement('button');
@@ -609,7 +623,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         if (sub) sub.textContent = 'Try another server or quality.';
         status.textContent = message;
     };
-    const timeout = setTimeout(() => controller.abort(), 35000);
+    const quickFallback = initial && wrap._nextServer && /(^|\.)vidmoly\./i.test(new URL(embedUrl).hostname);
+    const timeout = setTimeout(() => controller.abort(), quickFallback ? 9000 : 35000);
     try {
         const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller);
         if (wrap._resolveController !== controller || button.dataset.src !== embedUrl) return;
@@ -1537,6 +1552,8 @@ function titleCard(item, kind, index = 0) {
     const info = document.createElement('span');
     info.className = 'title-info';
     const source = sourceLabels[item.source] || sourceLabels.akwam;
+    const site = catalogueHost(item);
+    if (site) open.title = `${item.name} · ${site}`;
     const details = kind === 'pick' ? (item.type === 'series' ? 'Season 1' : '') :
         `<span class="type-badge">${escapeHtml(item.type)}</span><span>${escapeHtml(source)}</span>`;
     info.innerHTML = `<strong dir="auto">${escapeHtml(title)}</strong>
@@ -1637,19 +1654,28 @@ function showChoices(group) {
     dom.modalList.append(label);
     const sorted = [...group].sort((a, b) => episodes ? a.episode - b.episode :
         Number(Boolean(a.catalogue_only)) - Number(Boolean(b.catalogue_only)));
+    // An episode opened from grouped search results has the same navigation
+    // and back target as an episode opened from a full season.
+    function openAt(index) {
+        const item = sorted[index];
+        const withPlaylist = episodes && ['sahid4u', 'wecima'].includes(item.source);
+        const choice = withPlaylist ? {
+            ...item, playlist: { episodes: sorted, index, openAt, seriesTitle: title }
+        } : item;
+        handleItemClick(choice, item.type);
+        state.modalHistory.unshift(() => showChoices(group));
+        dom.modalBackBtn.style.display = 'flex';
+    }
     const rows = [];
-    for (const item of sorted) {
+    for (const [index, item] of sorted.entries()) {
         const row = document.createElement('div');
         row.className = 'choice';
         const open = document.createElement('button');
         open.className = 'list-item';
-        const name = episodes ? `Episode ${item.episode}` : sourceLabels[item.source];
+        const name = episodes ? `Episode ${item.episode}` :
+            [sourceLabels[item.source], catalogueHost(item)].filter(Boolean).join(' · ');
         open.innerHTML = `<span>${escapeHtml(name)}</span>${item.catalogue_only ? '<span class="size-tag">Listing only</span>' : icon('next')}`;
-        open.onclick = () => {
-            handleItemClick(item, item.type);
-            state.modalHistory.unshift(() => showChoices(group));
-            dom.modalBackBtn.style.display = 'flex';
-        };
+        open.onclick = () => openAt(index);
         row.append(open, saveButton(item));
         if (episodes) row.dataset.epSearch = (item.episode + ' ' + name + ' ' + item.name).toLowerCase();
         rows.push(row);
@@ -2612,6 +2638,8 @@ async function doSearch(push = true) {
         }
         const count = state.groups.size;
         dom.searchStatus.textContent = `${count} ${count === 1 ? 'match' : 'matches'}`;
+        const site = !all && catalogueHost(fresh[0]);
+        if (site) dom.searchStatus.append(' · ' + site);
         if (failed.length) {
             dom.searchStatus.append(' · Live search unavailable on ');
             failed.forEach((link, index) => {

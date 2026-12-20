@@ -1,0 +1,135 @@
+"""Wecima-branded catalogues with public PHP search, season tabs and player lists."""
+import re
+from urllib.parse import quote_plus, urlsplit
+
+from bs4 import BeautifulSoup
+
+from .provider_links import card_poster, web_link
+from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
+
+ORIGINS = ("https://myweecima.boats", "https://wemycimaa.lifestyle")
+
+
+def owns(url):
+    return on_site(url, ORIGINS)
+
+
+def _watch_link(raw, base):
+    link = web_link(raw, base)
+    parts = urlsplit(link)
+    if (owns(link) and parts.path == "/watch.php" and not parts.fragment
+            and re.fullmatch(r"vid=[a-zA-Z0-9_-]{1,64}", parts.query)):
+        return link
+    return ""
+
+
+def _kind(name):
+    if re.search(r"الحلق[ةه]|\bepisode\b", name, re.I):
+        return "episode"
+    if re.search(r"مسلسل|الموسم|\b(?:season|series)\b", name, re.I):
+        return "series"
+    return "movie"
+
+
+def _results(query, origin):
+    url = f"{origin}/search.php?keywords={quote_plus(query)}"
+    soup = page(url, ORIGINS)
+    grid = soup.select_one("#pm-grid")
+    if not grid or not soup.select_one("h1 mark"):
+        raise CatalogueUnavailable("Invalid Wecima search page")
+    items = {}
+    for card in grid.select(".pm-video-thumb"):
+        link = card.select_one('a[href*="watch.php?vid="][title]')
+        if not link:
+            continue
+        target = _watch_link(link["href"], url)
+        name = link["title"].strip()
+        if name and target:
+            items[target] = {"name": name, "url": target, "poster": card_poster(card, url),
+                             "type": _kind(name), "source": "wecima"}
+    return list(items.values())
+
+
+def search(query):
+    available = False
+    for origin in ORIGINS:
+        try:
+            results = _results(query, origin)
+        except CatalogueUnavailable:
+            continue
+        available = True
+        if results:
+            return results
+    if not available:
+        raise CatalogueUnavailable("Wecima search unavailable")
+    return []
+
+
+def _seasons(soup, url):
+    # The tab id is its position, not the season number (e.g. Season1 can be S2).
+    labels = {}
+    for button in soup.select(".tablinks[onclick]"):
+        tab = re.search(r"Season\d+", button["onclick"])
+        number = re.search(r"\d+", button.get_text(strip=True))
+        if tab and number:
+            labels[tab[0]] = int(number[0])
+    seasons = []
+    for tab in soup.select('.tabcontent[id^="Season"]'):
+        number = labels.get(tab["id"], len(seasons) + 1)
+        episodes = {}
+        for link in tab.select("a[href]"):
+            target = _watch_link(link["href"], url)
+            name = link.get("title") or link.get_text(" ", strip=True)
+            match = re.search(r"\d+", link.get_text(" ", strip=True))
+            if target and match:
+                episodes[target] = {"name": name, "episode": int(match[0]), "url": target, "type": "episode"}
+        if episodes:
+            seasons.append({"name": f"Season {number}", "season_number": number,
+                            "episodes": sorted(episodes.values(), key=lambda e: e["episode"])})
+    return sorted(seasons, key=lambda s: s["season_number"])
+
+
+def series(url):
+    if not _watch_link(url, url):
+        raise CatalogueUnavailable("Invalid Wecima series")
+    seasons = _seasons(page(url, ORIGINS), url)
+    return {"seasons": seasons, "episodes": seasons[0]["episodes"] if len(seasons) == 1 else []}
+
+
+def _downloads(soup, url):
+    anchor = soup.select_one('a[href*="downloads.php?vid="]')
+    if not anchor:
+        return []
+    target = web_link(anchor["href"], url)
+    if target != url.replace("/watch.php?", "/downloads.php?"):
+        return []
+    downloads = {}
+    try:
+        download_page = page(target, ORIGINS)
+        for link in download_page.select(".downloadlist a[href]"):
+            href = player_url(link["href"], target)
+            if href:
+                downloads[href] = {"name": link.get_text(" ", strip=True) or urlsplit(href).hostname,
+                                   "url": href}
+    except CatalogueUnavailable:
+        pass  # A download page failure does not invalidate the player's links.
+    return list(downloads.values()) or [{"name": "Download page", "url": target}]
+
+
+def watch(url):
+    if not _watch_link(url, url):
+        raise CatalogueUnavailable("Invalid Wecima title")
+    soup = page(url.replace("/watch.php?", "/play.php?"), ORIGINS)
+    title = soup.select_one('meta[property="og:title"][content]')
+    if not title:
+        raise CatalogueUnavailable("Invalid Wecima watch page")
+    servers = {}
+    for item in soup.select(".list_servers [data-embed]"):
+        raw = item["data-embed"].strip()
+        if raw.startswith("<"):
+            frame = BeautifulSoup(raw, "html.parser").select_one("iframe[src]")
+            raw = frame["src"] if frame else ""
+        link = player_url(raw, url)
+        if link:
+            servers[link] = {"name": item.get_text(" ", strip=True) or urlsplit(link).hostname, "url": link}
+    return {"title": title["content"], "servers": list(servers.values()), "downloads": _downloads(soup, url)}
