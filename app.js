@@ -3,7 +3,9 @@
 // ============================================================
 const state = {
     results:       [],
-    type:          'movie',   // Akwam type filter
+    groups:        new Map(),
+    view:          'home',
+    query:         '',
     provider:      'all',
     currentUrl:    '',
     currentEpisodes: [],
@@ -33,9 +35,16 @@ const dom = {
     shareModalBtn:   document.getElementById('shareModalBtn'),
     finalUrl:        document.getElementById('finalUrl'),
     favoritesBtn:    document.getElementById('favoritesBtn'),
-    typeWrapper:     document.getElementById('typeWrapper'),
-    searchTypeSwitch:document.getElementById('searchTypeSwitch'),
-    switchOpts:      document.querySelectorAll('.switch-opt'),
+    resultsTitle: document.getElementById('resultsTitle'),
+    results: document.getElementById('results'),
+    discover: document.getElementById('discover'),
+    searchForm: document.getElementById('searchForm'),
+    recent: document.getElementById('recent'),
+    sourceToggle: document.getElementById('sourceToggle'),
+    filterType: document.getElementById('filterType'),
+    filterSort: document.getElementById('filterSort'),
+    searchStatus: document.getElementById('searchStatus'),
+    noMatches: document.getElementById('noMatches'),
     providerSwitch:  document.getElementById('providerSwitch'),
     providerOpts:    document.querySelectorAll('.provider-opt'),
     drawer:          document.getElementById('drawer'),
@@ -59,7 +68,7 @@ const dom = {
 };
 
 const RECENT_KEY = 'vortexRecentSearches';
-const activeFilter = { source: 'all', type: 'all', sort: 'default' };
+
 
 function loadRecentSearches() {
     try {
@@ -75,147 +84,61 @@ function saveRecentSearch(query) {
     try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch {}
 }
 
-function clearRecentSearches() {
-    try { localStorage.removeItem(RECENT_KEY); } catch {}
-    if (!state.results.length && !document.body.classList.contains('has-results')) resetSearch();
-}
-
 function syncClearBtn() {
-    if (dom.clearSearchBtn) dom.clearSearchBtn.hidden = !dom.searchInput.value;
+    dom.clearSearchBtn.hidden = !dom.searchInput.value;
 }
 
 function setSkeletons(show) {
-    if (!dom.skeletonGrid) return;
     if (show && !dom.skeletonGrid.children.length) {
-        for (let i = 0; i < 10; i++) {
-            const card = document.createElement('div');
-            card.className = 'skeleton-card';
-            card.innerHTML = `<div class="skeleton-top">
-                <div class="skeleton-pills"><span class="skeleton-pill"></span><span class="skeleton-pill skeleton-pill-sm"></span></div>
-                <span class="skeleton-heart"></span>
-            </div>
-            <div class="skeleton-lines">
-                <span class="skeleton-line skeleton-line-wide"></span>
-                <span class="skeleton-line skeleton-line-mid"></span>
-            </div>`;
-            dom.skeletonGrid.appendChild(card);
-        }
+        dom.skeletonGrid.innerHTML = '<div class="skeleton"></div>'.repeat(6);
     }
     dom.skeletonGrid.hidden = !show;
 }
 
-function extractCardTitleMeta(rawName) {
-    const clean = String(rawName || 'Untitled').trim();
-    const match = clean.match(/^(.*?)\s*[\(\[]?(19\d{2}|20\d{2})[\)\]]?\s*$/);
-    if (match && match[1].trim().length >= 2) {
-        return { title: match[1].trim(), year: match[2] };
+const sourceLabels = Object.fromEntries([...dom.providerOpts].map(opt => [opt.dataset.value, opt.textContent]));
+const allPicks = Object.values(catalog).flat();
+
+function titleMeta(item) {
+    const raw = String(item.name || 'Untitled').trim();
+    const label = raw.replace(/^(?:مشاهدة |تحميل )?(?:فيلم|مسلسل|انمي) +/, '')
+        .replace(/(?: +(?:مترجم[ةه]?|مدبلج[ةه]?(?: (?:بالمصري|مصري))?|اون لاين|كامل[ةه]?|(?:Full )?HD))+$/i, '').trim() || raw;
+    const match = label.match(/^(.+?)\s+[(\[]?((?:19|20)\d{2})[)\]]?$/);
+    // A year that is part of the title (e.g. Blade Runner 2049) should stay there.
+    if (match && (item.year ? String(item.year) === match[2] : +match[2] <= new Date().getFullYear())) {
+        return { title: match[1], year: match[2] };
     }
-    return { title: clean, year: '' };
+    return { title: label, year: item.year || '' };
 }
 
 function applyResultFilters() {
-    const shells = Array.from(dom.resultsGrid.querySelectorAll('.result-card-shell'));
-    if (activeFilter.sort !== 'default') {
-        shells.sort((a, b) => {
-            if (activeFilter.sort === 'az') {
-                return (a.dataset.title || '').localeCompare(b.dataset.title || '', undefined, { sensitivity: 'base' });
-            }
-            if (activeFilter.sort === 'year') {
-                return (Number(b.dataset.year) || 0) - (Number(a.dataset.year) || 0);
-            }
-            return (Number(a.dataset.order) || 0) - (Number(b.dataset.order) || 0);
-        });
-    } else {
-        shells.sort((a, b) => (Number(a.dataset.order) || 0) - (Number(b.dataset.order) || 0));
-    }
-    shells.forEach(shell => {
-        const matchSource = activeFilter.source === 'all' || shell.dataset.source === activeFilter.source;
-        const matchType = activeFilter.type === 'all' || shell.dataset.type === activeFilter.type;
-        shell.hidden = !(matchSource && matchType);
-        dom.resultsGrid.appendChild(shell);
+    const shells = Array.from(dom.resultsGrid.children);
+    const type = dom.filterType.value;
+    const sort = dom.filterSort.value;
+    shells.sort((a,b) => {
+        if (sort === 'az') return a.dataset.title.localeCompare(b.dataset.title, undefined, {sensitivity:'base'});
+        if (sort === 'year') return (+b.dataset.year || 0) - (+a.dataset.year || 0);
+        return Number(a.dataset.rank) - Number(b.dataset.rank);
     });
+    const focused = dom.resultsGrid.contains(document.activeElement) ? document.activeElement : null;
+    let visible = 0;
+    shells.forEach((shell, index) => {
+        shell.hidden = type !== 'all' && shell.dataset.type !== type;
+        if (!shell.hidden) visible++;
+        if (shell !== dom.resultsGrid.children[index]) dom.resultsGrid.insertBefore(shell, dom.resultsGrid.children[index]);
+    });
+    if (focused && document.activeElement !== focused) focused.focus({preventScroll:true});
+    dom.noMatches.hidden = !shells.length || visible > 0;
+    if (!dom.noMatches.hidden) {
+        dom.noMatches.innerHTML = '<p>No results of this type.</p><button class="btn-secondary">Show all types</button>';
+        dom.noMatches.querySelector('button').onclick = () => {
+            dom.filterType.value = 'all';
+            applyResultFilters();
+            dom.filterType.focus();
+        };
+    }
 }
 
-function renderFilterBar() {
-    const bar = dom.resultsFilterBar;
-    if (!bar) return;
-    const items = state.results;
-    if (items.length < 2) {
-        bar.hidden = true;
-        bar.replaceChildren();
-        return;
-    }
-    const sourceLabels = {
-        akwam: 'Akwam', egydead: 'EgyDead', sahid4u: 'Sahid4u',
-        wecima: 'Wecima', faselhd: 'FaselHD', royaldrama: 'Royal Drama'
-    };
-    const sourceCounts = new Map();
-    const typeCounts = new Map();
-    items.forEach(item => {
-        const s = item.source || 'akwam';
-        const t = item.type || 'movie';
-        sourceCounts.set(s, (sourceCounts.get(s) || 0) + 1);
-        typeCounts.set(t, (typeCounts.get(t) || 0) + 1);
-    });
-    const hasYears = items.some(item => Boolean(extractCardTitleMeta(item.name).year));
-    bar.replaceChildren();
-    const makeChip = (label, count, active, onClick, extraClass = '') => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'filter-chip' + (active ? ' active' : '') + (extraClass ? ` ${extraClass}` : '');
-        btn.setAttribute('aria-pressed', String(active));
-        btn.innerHTML = count == null
-            ? `<span>${escapeHtml(label)}</span>`
-            : `<span>${escapeHtml(label)}</span><span class="filter-chip-count">${count}</span>`;
-        btn.onclick = onClick;
-        return btn;
-    };
-    if (sourceCounts.size >= 2) {
-        bar.append(makeChip('All', items.length, activeFilter.source === 'all', () => {
-            activeFilter.source = 'all';
-            renderFilterBar();
-            applyResultFilters();
-        }));
-        sourceCounts.forEach((count, src) => {
-            bar.append(makeChip(sourceLabels[src] || src, count, activeFilter.source === src, () => {
-                activeFilter.source = src;
-                renderFilterBar();
-                applyResultFilters();
-            }));
-        });
-    }
-    if (sourceCounts.size >= 2 && typeCounts.size >= 2) {
-        const sep = document.createElement('span');
-        sep.className = 'filter-divider';
-        sep.setAttribute('aria-hidden', 'true');
-        bar.append(sep);
-    }
-    if (typeCounts.size >= 2) {
-        typeCounts.forEach((count, t) => {
-            const label = t.charAt(0).toUpperCase() + t.slice(1) + 's';
-            bar.append(makeChip(label, count, activeFilter.type === t, () => {
-                activeFilter.type = activeFilter.type === t ? 'all' : t;
-                renderFilterBar();
-                applyResultFilters();
-            }));
-        });
-    }
-    if (bar.children.length) {
-        const sep = document.createElement('span');
-        sep.className = 'filter-divider';
-        sep.setAttribute('aria-hidden', 'true');
-        bar.append(sep);
-    }
-    const sortCycle = hasYears ? ['default', 'az', 'year'] : ['default', 'az'];
-    const sortLabels = { default: 'Sort: Default', az: 'Sort: A–Z', year: 'Sort: Newest' };
-    bar.append(makeChip(sortLabels[activeFilter.sort] || 'Sort', null, activeFilter.sort !== 'default', () => {
-        const nextIdx = (sortCycle.indexOf(activeFilter.sort) + 1) % sortCycle.length;
-        activeFilter.sort = sortCycle[nextIdx];
-        renderFilterBar();
-        applyResultFilters();
-    }, 'filter-chip-sort'));
-    bar.hidden = false;
-}
+dom.filterType.onchange = dom.filterSort.onchange = applyResultFilters;
 
 function updateFavBadge() {
     const count = state.favorites.length;
@@ -228,20 +151,14 @@ function updateFavBadge() {
     }
 }
 
-function setResultsLayout(active) {
-    document.body.classList.toggle('has-results', Boolean(active));
-}
-
-// ============================================================
-//  Branding
-// ============================================================
 function updateBranding() {
     const host = window.location.hostname;
     let name = 'Vortex';
     if (host.includes('lazyus')) name = 'Lazyus';
     else if (host.includes('zilos')) name = 'Zilos';
     if (dom.brandName) dom.brandName.innerText = name;
-    if (dom.pageTitle) dom.pageTitle.innerText = `${name} Premium`;
+    if (dom.pageTitle) dom.pageTitle.innerText = `${name} · Movies & series`;
+    document.getElementById('donationTitle').textContent = `Support ${name}`;
     state.storageKey = `${name.toLowerCase()}Favorites`;
     try {
         const saved = JSON.parse(localStorage.getItem(state.storageKey));
@@ -286,13 +203,23 @@ function playableServers(data, pageUrl) {
         ...(data.direct_urls || []).map(url => ({ name: 'Direct', url })),
         ...(data.servers || [])
     ];
+    const priority = ({url}) => {
+        if (isMediaFile(url)) return 0;
+        const host = new URL(url).hostname;
+        if (/(^|\.)voe\.sx$/i.test(host)) return 1;
+        if (/(^|\.)uqload\./i.test(host)) return 2;
+        if (/(^|\.)vidmoly\./i.test(host)) return 3;
+        if (/(^|\.)(?:vidara|hgcloud|morencius|bysezoxexe)\./i.test(host)) return 6;
+        if (/(^|\.)ok\.ru$/i.test(host)) return 5;
+        return 4;
+    };
     return entries.flatMap((entry, index) => {
         const raw = typeof entry === 'string' ? entry : entry?.embed_url || entry?.url;
         const url = remoteMediaUrl(raw, pageUrl);
         if (!url || seen.has(url)) return [];
         seen.add(url);
         return [{ name: String(entry?.name || `Server ${index + 1}`), url }];
-    });
+    }).sort((a,b) => priority(a) - priority(b));
 }
 
 function renderDownloads(data, pageUrl) {
@@ -334,8 +261,8 @@ function renderPlayerFrame(id, url, title, referer, serverName = 'Selected serve
     const src = direct ? 'about:blank' : url;
     const frameState = direct ? 'standby' : 'loading';
     const subText = direct
-        ? 'Direct video stream ready — starting in dark-room player.'
-        : 'Connecting to host player… or click Play direct for ad-free playback.';
+        ? 'Preparing video…'
+        : 'Connecting to player…';
     return `<div class="embed-frame-wrap">
         <div class="embed-frame-stage">
             <div class="player-standby" aria-hidden="true">
@@ -389,14 +316,24 @@ function renderWatchPanel(source, item, data, navigation = '') {
         : '<p class="player-notice">No player was available for this title.</p>';
     const open = pageUrl ? `<a href="${escapeHtml(pageUrl)}" class="btn-secondary btn-open-page"
         target="_blank" rel="noopener noreferrer">Open original page ↗</a>` : '';
-    const serverLabel = servers.length > 1 ? `<span class="server-count-label">${servers.length} servers</span>` : '';
+    const serverLabel = servers.length > 1 ? '<span class="server-count-label">Server</span>' : '';
     dom.modalList.innerHTML = `<div class="watch-container">
         ${navigation}
         ${servers.length > 1 ? `<div class="server-row">${serverLabel}${buttons}</div>` : ''}
         ${player}${downloads}${open}
     </div>`;
-    if (!servers.length) return;
+    if (!servers.length) {
+        dom.modalList.querySelector('.player-notice').after(otherSourcesButton(item));
+        return;
+    }
     const wrap = dom.modalList.querySelector('.embed-frame-wrap');
+    const alternatives = document.createElement('div');
+    alternatives.className = 'player-alternatives';
+    const others = otherSourcesButton(state.activeItem || item);
+    others.className = 'btn-secondary btn-sm';
+    if (open) alternatives.append(dom.modalList.querySelector('.btn-open-page'));
+    alternatives.append(others);
+    dom.modalList.querySelector('.watch-container').append(alternatives);
     const frame = document.getElementById(frameId);
     wirePlayerFrameState(frame);
     const play = wrap.querySelector('.player-resolve-btn');
@@ -405,10 +342,24 @@ function renderWatchPanel(source, item, data, navigation = '') {
     wrap._servers.forEach(btn => {
         btn.onclick = () => switchPlayerServer(btn, frameId);
     });
+    if (wrap._servers.length > 1) {
+        const next = document.createElement('button');
+        next.className = 'btn-secondary btn-sm next-server';
+        next.textContent = 'Next server';
+        next.onclick = () => {
+            const current = wrap._servers.findIndex(btn => btn.classList.contains('active'));
+            wrap._servers[(current + 1) % wrap._servers.length].click();
+        };
+        wrap.querySelector('.player-resolve-tools').prepend(next);
+    }
     play.onclick = () => window.vortexResolvePlayerStream(play);
     download.onclick = () => window.vortexResolvePlayerStream(play, true);
     if (data.akwamPage) wrap._akwamPage = data.akwamPage;
-    if (isMediaFile(servers[0].url)) window.vortexResolvePlayerStream(play);
+    if (prefersDirect(servers[0].url)) window.vortexResolvePlayerStream(play, false, true);
+}
+
+function prefersDirect(url) {
+    return isMediaFile(url) || /(^|\.)(voe\.sx|vidmoly\.\w+)$/i.test(new URL(url).hostname);
 }
 
 function teardownPlayerVideo(video) {
@@ -427,6 +378,7 @@ function teardownPlayerVideo(video) {
 
 function teardownPlayerContent(root = dom.mainModal) {
     if (!root) return;
+    root.querySelectorAll('a[download][href^="blob:"]').forEach(link => URL.revokeObjectURL(link.href));
     root.querySelectorAll('.embed-frame-wrap').forEach(wrap => {
         if (wrap._resolveController) wrap._resolveController.abort();
         wrap._resolveController = null;
@@ -460,8 +412,8 @@ function switchPlayerServer(btn, frameId) {
         if (standbyTitle) standbyTitle.textContent = btn.textContent.trim() || 'Selected server';
         if (standbySub) {
             standbySub.textContent = direct
-                ? 'Direct video stream ready — starting in dark-room player.'
-                : 'Connecting to host player… or click Play direct for ad-free playback.';
+                ? 'Preparing video…'
+                : 'Connecting to player…';
         }
         if (wrap?._resolveController) wrap._resolveController.abort();
         if (wrap) {
@@ -477,10 +429,12 @@ function switchPlayerServer(btn, frameId) {
             resolveBtn.dataset.src = src;
             resolveBtn.dataset.referer = safeRemoteUrl(btn.dataset.referer);
             resolveBtn.disabled = false;
+            resolveBtn.hidden = false;
+            resolveBtn.textContent = 'Play direct';
         }
         if (openLink) openLink.href = src;
         if (status) status.textContent = '';
-        if (isMediaFile(src) && resolveBtn) window.vortexResolvePlayerStream(resolveBtn);
+        if (prefersDirect(src) && resolveBtn) window.vortexResolvePlayerStream(resolveBtn);
     }
 }
 
@@ -567,7 +521,7 @@ async function resolvePlayerMedia(wrap, embedUrl, referer, controller) {
     return data;
 }
 
-window.vortexResolvePlayerStream = async function(button, downloadOnly = false) {
+window.vortexResolvePlayerStream = async function(button, downloadOnly = false, initial = false) {
     const embedUrl = safeRemoteUrl(button.dataset.src);
     const referer = safeRemoteUrl(button.dataset.referer);
     const frameId = button.dataset.frameId;
@@ -584,6 +538,29 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false) 
     download.disabled = true;
     status.textContent = downloadOnly ? 'Preparing download…' : 'Resolving host…';
     let cleanupDirect = null;
+    let started = false;
+    const recover = message => {
+        if (wrap._resolveController && wrap._resolveController !== controller) return;
+        if (!wrap.isConnected || button.dataset.src !== embedUrl) return;
+        wrap._cachedMedia = null;
+        // Only the initial automatic selection may change servers. Never interrupt
+        // a stream that has started, a download or a user's explicit selection.
+        if (initial && !started && wrap._servers.length > 1) {
+            wrap._servers[1].click();
+            return;
+        }
+        button.hidden = false;
+        button.textContent = 'Retry direct';
+        if (!isMediaFile(embedUrl)) {
+            frame.style.display = '';
+            if (frame.getAttribute('src') === 'about:blank') frame.src = embedUrl;
+            status.textContent = 'Using the host player. Press play in the video.';
+            return;
+        }
+        const sub = wrap.querySelector('.player-standby-sub');
+        if (sub) sub.textContent = 'Try another server or quality.';
+        status.textContent = message;
+    };
     const timeout = setTimeout(() => controller.abort(), 35000);
     try {
         const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller);
@@ -613,19 +590,33 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false) 
         const isHls = data.ext === 'm3u8' || /(?:m3u8|hls-proxy)/i.test(playbackUrl);
         const fail = message => {
             if (video._tearingDown) return;
-            if (status) status.textContent = `${message} — use Open Host.`;
-            wrap._cachedMedia = null;
-            frame.style.display = '';
-            if (!isMediaFile(embedUrl)) frame.src = embedUrl;
             teardownPlayerVideo(video);
             video.remove();
+            recover(message);
         };
         cleanupDirect = fail;
+        button.hidden = true;
         if (status) status.textContent = 'Starting playback…';
-        video._playbackTimer = setTimeout(() => {
-            fail('Direct playback timed out');
-        }, 25000);
+        // Large MP4 indexes can take several requests to load on a slow connection.
+        // Keep the timeout for a stalled connection, not a steadily arriving file.
+        const start = performance.now();
+        const checkProgress = () => {
+            if (video._tearingDown || video.readyState >= 3) return;
+            clearTimeout(video._playbackTimer);
+            video._playbackTimer = setTimeout(() => fail('Direct playback timed out'), 30000);
+            if (performance.now() - start > 8000) status.textContent = 'Buffering video…';
+        };
+        video.addEventListener('progress', checkProgress);
+        checkProgress();
 
+        video.addEventListener('playing', () => {
+            started = true;
+            clearTimeout(video._playbackTimer);
+            status.textContent = '';
+        });
+        video.addEventListener('waiting', () => {
+            if (started && !video._tearingDown) status.textContent = 'Buffering video…';
+        });
         video.addEventListener('canplay', () => {
             if (video._tearingDown) return;
             clearTimeout(video._playbackTimer);
@@ -636,7 +627,10 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false) 
         }, { once: true });
         video.addEventListener('error', () => fail('Direct playback failed'), { once: true });
 
-        if (isHls && !video.canPlayType('application/vnd.apple.mpegurl')) {
+        // Desktop Chromium reports "maybe" for HLS even on builds that cannot
+        // load these playlists natively. Prefer hls.js when MSE is available.
+        const mse = window.MediaSource?.isTypeSupported('video/mp4; codecs="avc1.42E01E"');
+        if (isHls && (mse || !video.canPlayType('application/vnd.apple.mpegurl'))) {
             const Hls = await loadHlsLibrary();
             if (wrap._resolveController !== controller || button.dataset.src !== embedUrl) {
                 video.remove();
@@ -656,8 +650,9 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false) 
     } catch (error) {
         if (wrap._resolveController !== controller) return;
         const message = error.name === 'AbortError' ? 'Host resolution timed out' : (error.message || 'Direct playback failed');
-        if (cleanupDirect) cleanupDirect(message);
-        else if (status) status.textContent = `${message} — use Open Host.`;
+        if (downloadOnly) status.textContent = 'Download unavailable. Try a provider link below.';
+        else if (cleanupDirect) cleanupDirect(message);
+        else recover(message);
     } finally {
         clearTimeout(timeout);
         if (wrap._resolveController === controller) {
@@ -668,115 +663,260 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false) 
     }
 };
 
-function renderEmptyState(kind = 'ready') {
-    const states = {
-        ready: ['↗', 'Try a title', ''],
-        empty: ['∅', 'Nothing matched that title.', 'Check the spelling or try another source.'],
-        error: ['!', 'This source did not respond.', 'Try the search again or choose another source.']
-    };
-    const [index, title, message] = states[kind] || states.ready;
-    dom.resultsGrid.innerHTML = `<div class="empty-state empty-state-${kind}"><span class="empty-index">${index}</span><div><h3>${title}</h3><p>${message}</p></div></div>`;
-}
+const featured = [
+    ['2h 47m', 'Sci-Fi', 'Adventure', 'Paul Atreides joins Chani and the Fremen to take back Arrakis. To save the people he loves, he must face the future he fears.'],
+    ['2h 57m', 'Crime', 'Thriller', 'A trail of riddles takes Batman deep into Gotham’s criminal underworld and leads him back to his own family.'],
+    ['2h 49m', 'Sci-Fi', 'Drama', 'With Earth running out of food, a former pilot leaves his children behind to search for a home beyond our solar system.'],
+    ['3h 1m', 'Drama', 'History', 'J. Robert Oppenheimer gathers a team in the New Mexico desert to build the atomic bomb. Years later, he must answer for the choices he made there.']
+];
+let featuredIndex = 0;
 
-function renderSavedQuickStrip() {
-    if (!state.favorites.length) return null;
-    const strip = document.createElement('div');
-    strip.className = 'library-quick-strip';
-    const label = document.createElement('span');
-    label.className = 'discovery-label';
-    label.textContent = 'From your Library';
-    const row = document.createElement('div');
-    row.className = 'library-quick-row';
-    state.favorites.slice(0, 4).forEach(item => {
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'library-quick-card';
-        const dot = document.createElement('span');
-        dot.className = 'library-quick-dot';
-        const thumb = safeRemoteUrl(item.poster || item.thumbnail || '');
-        if (thumb) {
-            dot.style.backgroundImage = `url("${thumb.replace(/"/g, '\\"')}")`;
-        } else {
-            dot.textContent = (item.name || 'V').trim().charAt(0).toUpperCase();
-        }
-        const title = document.createElement('span');
-        title.className = 'library-quick-title';
-        title.dir = 'auto';
-        title.textContent = item.name || 'Untitled';
-        chip.append(dot, title);
-        chip.onclick = () => {
-            state.modalHistory = [];
-            handleItemClick(item, item.type || 'movie');
-        };
-        row.append(chip);
-    });
-    strip.append(label, row);
-    return strip;
-}
-
-function resetSearch() {
-    searchVersion++;
-    showLoading(false);
-    setSkeletons(false);
-    setResultsLayout(false);
-    activeFilter.source = 'all';
-    activeFilter.type = 'all';
-    activeFilter.sort = 'default';
-    if (dom.resultsFilterBar) {
-        dom.resultsFilterBar.hidden = true;
-        dom.resultsFilterBar.replaceChildren();
-    }
-    searchStatus.textContent = '';
-    state.results = [];
-    renderEmptyState();
-    const box = dom.resultsGrid.querySelector('.empty-state');
-    const tryRow = document.createElement('div');
-    tryRow.className = 'discovery-row';
-    for (const title of ['Batman', 'Interstellar', 'ولاد رزق', 'Dune', 'Breaking Bad']) {
+function featureBanner() {
+    const hero = document.createElement('section');
+    hero.className = 'feature';
+    hero.setAttribute('aria-label', 'Featured movies');
+    hero.setAttribute('aria-roledescription', 'carousel');
+    hero.innerHTML = `<div class="backdrop"><img alt="" fetchpriority="high"></div>
+        <div class="container feature-inner">
+            <div class="feature-text" aria-live="polite" aria-atomic="true"></div>
+            <div class="feature-controls">
+                <button class="arrow" aria-label="Previous featured movie">${icon('back')}</button>
+                <div class="steps"></div>
+                <button class="arrow" aria-label="Next featured movie">${icon('next')}</button>
+            </div>
+        </div>`;
+    const content = hero.querySelector('.feature-text');
+    const image = hero.querySelector('.backdrop img');
+    const dots = featured.map((_, i) => {
         const button = document.createElement('button');
-        button.className = 'btn-secondary';
-        button.textContent = title;
-        button.onclick = () => {
-            dom.searchInput.value = title;
-            syncClearBtn();
-            doSearch();
-        };
-        tryRow.append(button);
+        button.setAttribute('aria-label', 'Show ' + catalog.movies[i].name);
+        button.onclick = () => show(i);
+        hero.querySelector('.steps').append(button);
+        return button;
+    });
+    function show(index) {
+        const i = featuredIndex = (index + featured.length) % featured.length;
+        const item = catalog.movies[i];
+        const [duration, genre, subgenre, summary] = featured[i];
+        hero.dataset.feature = i;
+        image.src = item.backdrop;
+        content.innerHTML = `<h1><img class="film-logo" src="${item.logo}" alt="${escapeHtml(item.name)}"></h1>
+            <div class="film-meta"><span>${item.year}</span><span>${duration}</span><span>${genre}</span><span>${subgenre}</span></div>
+            <p>${escapeHtml(summary)}</p>
+            <div class="feature-actions"><button class="btn-primary">${icon('play')}Watch now</button></div>`;
+        content.querySelector('.btn-primary').onclick = () => handleItemClick(item, item.type, true);
+        content.querySelector('.feature-actions').append(saveButton(item, true));
+        dots.forEach((button, idx) => button.setAttribute('aria-pressed', String(idx === i)));
     }
-    box.append(tryRow);
+    const [prev, next] = hero.querySelectorAll('.arrow');
+    prev.onclick = () => show(featuredIndex - 1);
+    next.onclick = () => show(featuredIndex + 1);
+    let start;
+    hero.ontouchstart = event => { start = event.touches[0]; };
+    hero.ontouchend = event => {
+        if (!start || event.target.closest('button')) return;
+        const dx = event.changedTouches[0].clientX - start.clientX;
+        const dy = event.changedTouches[0].clientY - start.clientY;
+        if (Math.abs(dx) > Math.max(50, Math.abs(dy) * 1.75)) show(featuredIndex - Math.sign(dx));
+    };
+    show(featuredIndex);
+    return hero;
+}
 
-    const recent = loadRecentSearches();
-    if (recent.length) {
-        const recentRow = document.createElement('div');
-        recentRow.className = 'discovery-row';
-        const label = document.createElement('span');
-        label.className = 'discovery-label';
-        label.textContent = 'Recent';
-        recentRow.append(label);
-        recent.forEach(term => {
-            const chip = document.createElement('button');
-            chip.type = 'button';
-            chip.className = 'recent-chip';
-            chip.textContent = term;
-            chip.onclick = () => {
-                dom.searchInput.value = term;
-                syncClearBtn();
-                doSearch();
-            };
-            recentRow.append(chip);
-        });
-        const clear = document.createElement('button');
-        clear.type = 'button';
-        clear.className = 'discovery-clear';
-        clear.textContent = 'Clear';
-        clear.onclick = clearRecentSearches;
-        recentRow.append(clear);
-        box.append(recentRow);
-    }
-    const savedStrip = renderSavedQuickStrip();
-    if (savedStrip) box.append(savedStrip);
+function rail(heading, items, view) {
+    const section = document.createElement('section');
+    section.className = 'rail-section';
+    section.setAttribute('aria-label', heading);
+    section.innerHTML = `<div class="rail-head"><h2>${heading}</h2>
+        <div class="rail-controls">
+            <a href="/?view=${view}" data-view="${view}">View all</a>
+            <button class="arrow" aria-label="Previous ${heading}">${icon('back')}</button>
+            <button class="arrow" aria-label="More ${heading}">${icon('next')}</button>
+        </div></div><div class="rail"></div>`;
+    const strip = section.querySelector('.rail');
+    items.forEach((item, index) => strip.append(titleCard(item, 'pick', index)));
+    const [prev, next] = section.querySelectorAll('button.arrow');
+    const refresh = () => {
+        prev.disabled = strip.scrollLeft < 2;
+        next.disabled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 2;
+    };
+    prev.onclick = () => strip.scrollBy({left:-strip.clientWidth});
+    next.onclick = () => strip.scrollBy({left:strip.clientWidth});
+    strip.onscroll = refresh;
+    if (window.ResizeObserver) railObserver.observe(strip);
+    requestAnimationFrame(refresh);
+    return section;
+}
+const railObserver = window.ResizeObserver ? new ResizeObserver(entries => entries.forEach(entry => entry.target.onscroll())) : null;
+
+function setView(view) {
+    state.view = view;
+    dom.discover.hidden = view === 'search';
+    dom.results.hidden = !dom.discover.hidden;
+    railObserver?.disconnect();
+    dom.discover.replaceChildren();
+    document.querySelectorAll('#navigation a').forEach(link => {
+        if (link.dataset.view === view) link.setAttribute('aria-current','page');
+        else link.removeAttribute('aria-current');
+    });
+    dom.resultsGrid.replaceChildren();
+    dom.resultsFilterBar.hidden = dom.noMatches.hidden = true;
+    dom.filterSort.value = 'default';
+    dom.filterType.value = 'all';
+    dom.searchStatus.replaceChildren();
+    state.results = [];
+    state.groups.clear();
+    closeMenus();
     syncClearBtn();
 }
+
+function browse(view = 'home', push = true) {
+    searchVersion++;
+    state.query = '';
+    dom.searchInput.value = '';
+    setView(view);
+    showLoading(false);
+    setSkeletons(false);
+    const section = document.createElement('div');
+    section.className = 'container collections';
+    if (view === 'home') {
+        const movies = [2,4,7,1,5,3,8,9,6,10,11,0].map(i => catalog.movies[i]);
+        dom.discover.append(featureBanner());
+        section.append(rail('Movie picks', movies, 'movies'), rail('Series picks', catalog.series, 'series'),
+            rail('Egyptian cinema', catalog.egypt, 'egypt'));
+    } else {
+        const title = {movies:'Movies', series:'Series', egypt:'Egyptian cinema'}[view];
+        const items = view === 'movies' ? [...catalog.movies, ...catalog.egypt] : catalog[view];
+        section.innerHTML = `<h1>${title}</h1><div class="grid"></div>`;
+        const grid = section.querySelector('.grid');
+        items.forEach((item, index) => grid.append(titleCard(item, 'pick', index)));
+    }
+    dom.discover.append(section);
+    if (push) rememberView(view === 'home' ? {} : {view});
+}
+
+function rememberView(params) {
+    const query = new URLSearchParams(params).toString();
+    const url = location.pathname + (query ? '?' + query : '');
+    if (url !== location.pathname + location.search) history.pushState({}, '', url);
+    window.scrollTo(0,0);
+}
+
+function restoreView() {
+    const params = new URLSearchParams(location.search);
+    const query = params.get('q')?.trim().slice(0,140);
+    const view = params.get('view');
+    if (query) {
+        selectSource(params.get('source'));
+        dom.searchInput.value = query;
+        doSearch(false);
+    } else {
+        browse(Object.hasOwn(catalog, view) ? view : 'home', false);
+    }
+}
+
+function closeMenus() {
+    dom.providerSwitch.hidden = dom.recent.hidden = true;
+    dom.sourceToggle.setAttribute('aria-expanded', 'false');
+}
+
+function showRecent() {
+    closeMenus();
+    const terms = loadRecentSearches();
+    if (!terms.length || dom.searchInput.value) return;
+    dom.recent.hidden = false;
+    dom.recent.innerHTML = '<div><strong>Recent searches</strong><button type="button">Clear</button></div>';
+    dom.recent.querySelector('button').onclick = () => {
+        try { localStorage.removeItem(RECENT_KEY); } catch {}
+        closeMenus();
+        dom.searchInput.focus();
+    };
+    for (const term of terms) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.innerHTML = icon('clock') + '<bdi>' + escapeHtml(term) + '</bdi>';
+        button.onclick = () => { dom.searchInput.value = term; doSearch(); };
+        dom.recent.append(button);
+    }
+}
+
+function selectSource(source) {
+    state.provider = Object.hasOwn(sourceLabels, source) ? source : 'all';
+    dom.providerOpts.forEach(option => {
+        const selected = state.provider === option.dataset.value;
+        option.classList.toggle('active', selected);
+        option.setAttribute('aria-pressed', String(selected));
+    });
+    dom.sourceToggle.querySelector('span').textContent = sourceLabels[state.provider];
+    closeMenus();
+}
+
+dom.sourceToggle.onclick = () => {
+    const opening = dom.providerSwitch.hidden;
+    closeMenus();
+    if (opening) {
+        dom.providerSwitch.hidden = false;
+        dom.sourceToggle.setAttribute('aria-expanded','true');
+        dom.providerSwitch.querySelector('.active').focus({preventScroll:true});
+    }
+};
+dom.providerOpts.forEach(opt => {
+    opt.onclick = () => {
+        selectSource(opt.dataset.value);
+        if (dom.searchInput.value.trim()) {
+            dom.sourceToggle.focus();
+            doSearch();
+        } else dom.searchInput.focus();
+    };
+});
+dom.providerSwitch.onkeydown = event => {
+    const direction = {ArrowDown:1,ArrowUp:-1}[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    const i = [...dom.providerOpts].indexOf(document.activeElement);
+    const count = dom.providerOpts.length;
+    dom.providerOpts[(i + direction + count) % count].focus();
+};
+document.addEventListener('click', event => {
+    if (!dom.searchForm.contains(event.target)) closeMenus();
+    const link = event.target.closest('a[data-view], .brand-lockup');
+    if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    browse(link.dataset.view || 'home');
+});
+dom.searchForm.addEventListener('focusout', event => {
+    if (!dom.searchForm.contains(event.relatedTarget)) closeMenus();
+});
+dom.searchForm.onkeydown = event => {
+    if (event.key === 'Escape') {
+        const inSources = !dom.providerSwitch.hidden;
+        if (inSources || !dom.recent.hidden) {
+            event.preventDefault();
+            (inSources ? dom.sourceToggle : dom.searchInput).focus();
+            closeMenus();
+        }
+    }
+};
+dom.searchForm.onsubmit = event => {
+    event.preventDefault();
+    if (!event.isComposing) doSearch();
+};
+dom.searchInput.onfocus = showRecent;
+dom.searchInput.oninput = () => {
+    syncClearBtn();
+    if (dom.searchInput.value) closeMenus();
+    else showRecent();
+};
+dom.clearSearchBtn.onclick = () => {
+    if (state.view === 'search') browse();
+    dom.searchInput.value = '';
+    syncClearBtn();
+    dom.searchInput.focus();
+};
+window.addEventListener('popstate', () => {
+    if (dom.overlay.style.display === 'flex') closeModal();
+    restoreView();
+});
 
 function prepareInteractiveRows(root) {
     root.querySelectorAll('.result-item, .drawer-item, .list-item').forEach(element => {
@@ -806,73 +946,6 @@ const interactiveObserver = new MutationObserver(() => {
     interactiveObserver.observe(root, { childList: true, subtree: true });
 });
 prepareInteractiveRows(document);
-
-// ============================================================
-//  Provider Switch
-// ============================================================
-dom.providerOpts.forEach(opt => {
-    opt.onclick = () => {
-        dom.providerOpts.forEach(o => {
-            o.classList.remove('active');
-            o.setAttribute('aria-pressed', 'false');
-        });
-        opt.classList.add('active');
-        opt.setAttribute('aria-pressed', 'true');
-        state.provider = opt.dataset.value;
-        document.body.dataset.provider = state.provider;
-        resetSearch();
-        const version = searchVersion;
-        // Show/hide type switch – only Akwam needs movie/series filter
-        dom.typeWrapper.style.display = state.provider === 'akwam' ? '' : 'none';
-        if (state.provider === 'egydead') {
-            dom.searchInput.placeholder = 'Search titles or episodes…';
-        } else if (state.provider === 'wecima') {
-            dom.searchInput.placeholder = 'Search titles or anime…';
-        } else if (state.provider === 'faselhd') {
-            dom.searchInput.placeholder = 'Search movies, series…';
-        } else if (state.provider === 'royaldrama') {
-            dom.searchInput.placeholder = 'Search Royal Drama…';
-            dom.resultsGrid.replaceChildren();
-            dom.loading.querySelector('span').textContent = 'Loading Royal Drama…';
-            showLoading(true);
-            dom.searchBtn.disabled = false;
-            dom.searchBtn.textContent = 'Search';
-            royaldramaHome().then(items => {
-                if (version !== searchVersion) return;
-                state.results = items;
-                setResultsLayout(items.length > 0);
-                renderResults(items, 'royaldrama');
-                showLoading(false);
-            }).catch(() => {
-                if (version !== searchVersion) return;
-                showLoading(false);
-                renderEmptyState('error');
-            });
-        } else if (state.provider === 'sahid4u') {
-            dom.searchInput.placeholder = 'Search movies, series…';
-        } else {
-            dom.searchInput.placeholder = 'Enter title to search…';
-        }
-    };
-});
-
-// ============================================================
-//  Content-Type (Movies / Series) Switch  —  Akwam only
-// ============================================================
-dom.switchOpts.forEach(opt => {
-    opt.onclick = () => {
-        dom.switchOpts.forEach(o => {
-            o.classList.remove('active');
-            o.setAttribute('aria-pressed', 'false');
-        });
-        opt.classList.add('active');
-        opt.setAttribute('aria-pressed', 'true');
-        state.type = opt.dataset.value;
-        resetSearch();
-    };
-});
-const activeOpt = Array.from(dom.switchOpts).find(o => o.classList.contains('active'));
-if (activeOpt) state.type = activeOpt.dataset.value;
 
 // ============================================================
 //  Akwam API with browser adapter fallback
@@ -917,7 +990,8 @@ async function apiResolve(url) {
     return { url: await AkwamWorker.resolveDirectUrl(url) };
 }
 
-async function apiBulkResolve(urls) {
+async function apiBulkResolve(episodes) {
+    const urls = episodes.map(({name, url}) => ({name, url}));
     const data = await akwamRequest('bulk-resolve', {urls}, 90000).catch(() => null);
     if (data?.results?.length) return data;
     return { results: await AkwamWorker.bulkResolve(urls) };
@@ -938,8 +1012,9 @@ async function faselhdCategoryItems(slug, page) {
     const res = await fetch('/api/faselhd/category', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({slug, page}) });
     return readResponse(res);
 }
-async function faselhdPostDetail(postId) {
-    const res = await fetch(`/api/faselhd/post/${postId}`);
+async function faselhdPostDetail(postId, slug) {
+    const query = slug ? '?slug=' + encodeURIComponent(slug) : '';
+    const res = await fetch(`/api/faselhd/post/${encodeURIComponent(postId)}${query}`);
     return readResponse(res);
 }
 async function faselhdServers(postId) {
@@ -947,7 +1022,7 @@ async function faselhdServers(postId) {
     return readResponse(res);
 }
 async function faselhdSeries(slug) {
-    const res = await fetch(`/api/faselhd/series/${slug}`);
+    const res = await fetch(`/api/faselhd/series/${encodeURIComponent(slug)}`);
     return readResponse(res);
 }
 async function faselhdTrending() {
@@ -990,7 +1065,7 @@ async function sahid4uSearch(query) {
         });
         if (res.ok) {
             const data = await readResponse(res);
-            if (data.results && data.results.length > 0) return data;
+            if (Array.isArray(data.results)) return data;
         } else serverUnavailable = true;
     } catch (e) {
         serverUnavailable = true;
@@ -1076,12 +1151,11 @@ async function egyDeadGetWatch(url) {
 // ============================================================
 //  Loading helpers
 // ============================================================
-function showLoading(v) {
-    dom.loading.style.display = v ? 'flex' : 'none';
-    dom.resultsGrid.setAttribute('aria-busy', String(v));
-    dom.searchBtn.disabled = v;
-    dom.searchBtn.textContent = v ? 'Searching…' : 'Search';
+function showLoading(loading) {
+    dom.loading.style.display = loading ? 'flex' : 'none';
+    dom.resultsGrid.setAttribute('aria-busy', String(loading));
 }
+
 function showModalLoading(v) { dom.modalLoading.style.display = v ? 'flex' : 'none'; }
 
 // ============================================================
@@ -1106,18 +1180,7 @@ async function loadModal(request) {
         return data;
     } catch {
         if (version !== modalVersion) return null;
-        dom.modalTitle.textContent = state.activeItem?.name || 'Title unavailable';
-        dom.modalList.innerHTML = '<p class="player-notice">Could not load this title. Try again or choose another source.</p>';
-        const url = remoteMediaUrl(state.activeItem?.url);
-        if (url) {
-            const link = document.createElement('a');
-            link.href = url;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.className = 'btn-secondary btn-open-page';
-            link.textContent = 'Open original page ↗';
-            dom.modalList.append(link);
-        }
+        titleUnavailable();
         return null;
     } finally {
         clearTimeout(timer);
@@ -1244,9 +1307,9 @@ window.copyToClipboard = async (text, btn) => {
     try {
         await navigator.clipboard.writeText(text);
         const orig = btn.innerText;
-        btn.innerText = 'COPIED!'; btn.classList.add('btn-success');
+        btn.innerText = 'Copied'; btn.classList.add('btn-success');
         setTimeout(() => { btn.innerText = orig; btn.classList.remove('btn-success'); }, 2000);
-    } catch (err) { console.error('Clipboard error', err); }
+    } catch { showToast('Copy failed. Select the link to copy it manually.'); }
 };
 
 // ============================================================
@@ -1292,211 +1355,314 @@ function toggleFavorite(item, type) {
     if (idx >= 0) state.favorites.splice(idx, 1);
     else           state.favorites.push({ ...item, type });
     saveFavorites();
-    dom.resultsGrid.querySelectorAll('.fav-toggle').forEach(button => {
+    document.querySelectorAll('.fav-toggle').forEach(button => {
         if (button.dataset.url === item.url) updateFavoriteButton(button, idx < 0);
     });
     if (dom.drawer.classList.contains('active')) renderFavorites();
 }
 
+const iconPaths = {
+    save: '<path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1Z"/>',
+    play: '<path fill="currentColor" d="M6 4.5a1 1 0 0 1 1.5-.9l13 7.5a1 1 0 0 1 0 1.8l-13 7.5a1 1 0 0 1-1.5-.9Z"/>',
+    back: '<path d="m15 5-7 7 7 7"/>',
+    next: '<path d="m9 5 7 7-7 7"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'
+};
+function icon(name) {
+    return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${iconPaths[name]}</svg>`;
+}
+
 function updateFavoriteButton(button, saved) {
     button.classList.toggle('active', saved);
-    button.title = saved ? 'Remove from favorites' : 'Add to favorites';
-    button.setAttribute('aria-label', button.title);
+    const action = saved ? 'Remove from library' : 'Save to library';
+    button.title = action;
+    button.setAttribute('aria-label', `${action} · ${button.dataset.name}`);
     button.setAttribute('aria-pressed', String(saved));
-    button.querySelector('svg').setAttribute('fill', saved ? 'currentColor' : 'none');
+    const label = button.querySelector('span');
+    if (label) label.textContent = saved ? 'Saved' : 'Save';
 }
 
-// ============================================================
-//  Results Grid
-// ============================================================
-function renderResults(results, type, append = false) {
-    if (!append) dom.resultsGrid.replaceChildren();
-    if (!results || results.length === 0) {
-        renderEmptyState('empty');
-        return;
-    }
-
-    const seen = new Set();
-    const uniqueResults = results.filter(item => {
-        const key = item.url || `${item.source || type}:${item.name || ''}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-    });
-
-    uniqueResults.forEach(item => {
-        const isFav = state.favorites.some(f => f.url === item.url);
-        const isEgyDead = item.source === 'egydead';
-        const isWecima = item.source === 'wecima';
-        const isFaselhd = item.source === 'faselhd';
-        const isSahid4u = item.source === 'sahid4u';
-        const isRoyal = item.source === 'royaldrama';
-        const badgeText = isEgyDead ? (item.type || 'movie') : isWecima ? (item.type || 'movie') : isFaselhd ? (item.type || 'movie') : isSahid4u ? (item.type || 'movie') : isRoyal ? (item.type || 'movie') : (item.type || type);
-        const badgeClass = isEgyDead ? 'type-badge badge-egydead' : isWecima ? 'type-badge badge-wecima' : isFaselhd ? 'type-badge badge-faselhd' : isSahid4u ? 'type-badge badge-sahid4u' : isRoyal ? 'type-badge badge-royaldrama' : 'type-badge';
-        let sourceTag;
-        if (isEgyDead) {
-            sourceTag = '<span class="source-badge source-egydead">EgyDead</span>';
-        } else if (isWecima) {
-            sourceTag = '<span class="source-badge source-wecima">Wecima</span>';
-        } else if (isFaselhd) {
-            sourceTag = '<span class="source-badge source-faselhd">FaselHD</span>';
-        } else if (isSahid4u) {
-            sourceTag = '<span class="source-badge source-sahid4u">Sahid4u</span>';
-        } else if (isRoyal) {
-            sourceTag = '<span class="source-badge source-royaldrama">Royal Drama</span>';
-        } else {
-            sourceTag = '<span class="source-badge source-akwam">Akwam</span>';
-        }
-
-        // Thumbnail for external source results
-        const posterUrl = safeRemoteUrl(isEgyDead ? item.thumbnail : (item.poster || item.thumbnail || ''));
-        const thumbUrl = posterUrl;
-        const parsedTitle = extractCardTitleMeta(item.name || 'Untitled');
-        const itemName = escapeHtml(parsedTitle.title);
-        const yearHtml = parsedTitle.year ? `<span class="card-year-pill">${escapeHtml(parsedTitle.year)}</span>` : '';
-        const safeBadgeText = escapeHtml(badgeText);
-        const thumbHtml = thumbUrl
-            ? `<div class="result-thumb"><img src="${escapeHtml(thumbUrl)}" alt="Poster for ${escapeHtml(item.name || 'Untitled')}" width="102" height="142" loading="lazy"></div>`
-            : '';
-
-        const shell = document.createElement('div');
-        shell.className = 'result-card-shell';
-        shell.dataset.source = item.source || 'akwam';
-        shell.dataset.type = item.type || type || 'movie';
-        shell.dataset.title = item.name || 'Untitled';
-        shell.dataset.year = parsedTitle.year || '';
-        const cardIndex = dom.resultsGrid.children.length;
-        shell.dataset.order = String(cardIndex);
-        if (cardIndex < 12) shell.style.setProperty('--enter-delay', `${cardIndex * 32}ms`);
-        const div = document.createElement('button');
-        div.type = 'button';
-        div.className = 'result-item' + (thumbHtml ? ' has-thumb' : '');
-        const initialChar = (parsedTitle.title || 'V').trim().charAt(0).toUpperCase();
-        div.setAttribute('data-initial', initialChar);
-        div.setAttribute('aria-label', `Open ${item.name || 'title'}`);
-        div.innerHTML = `
-            ${thumbHtml}
-            <div class="result-info">
-                <div class="result-header">
-                    <div class="card-meta-row">
-                        ${sourceTag}
-                        <span class="${badgeClass}">${safeBadgeText}</span>
-                    </div>
-                </div>
-                <div class="card-title-stack">
-                    <span class="card-play-cue" aria-hidden="true">▶ Open</span>
-                    ${yearHtml}
-                    <h3 dir="auto">${itemName}</h3>
-                </div>
-            </div>
-        `;
-        const fav = document.createElement('button');
-        fav.className = 'fav-toggle';
-        fav.dataset.url = item.url;
-        fav.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="${isFav ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>`;
-        const poster = div.querySelector('.result-thumb img');
-        updateFavoriteButton(fav, isFav);
-        poster?.addEventListener('error', () => {
-            poster.parentElement.remove();
-            div.classList.remove('has-thumb');
-        }, { once: true });
-        fav.onclick = () => {
-            fav.classList.remove('just-toggled');
-            void fav.offsetWidth;
-            fav.classList.add('just-toggled');
-            toggleFavorite(item, badgeText);
-        };
-        div.onclick = () => { state.modalHistory = []; handleItemClick(item, badgeText); };
-        shell.append(div, fav);
-        dom.resultsGrid.appendChild(shell);
-    });
+function saveButton(item, withLabel = false) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = withLabel ? 'fav-toggle hero-save btn-secondary' : 'fav-toggle';
+    button.dataset.url = item.url;
+    button.dataset.name = item.name;
+    button.innerHTML = icon('save') + (withLabel ? '<span></span>' : '');
+    updateFavoriteButton(button, state.favorites.some(saved => saved.url === item.url));
+    button.onclick = () => toggleFavorite(item, item.type);
+    return button;
 }
 
-function renderFavorites() {
-    dom.favoritesList.innerHTML = '';
-    dom.libraryFilter.hidden = state.favorites.length === 0;
-    if (state.favorites.length === 0) {
-        dom.favoritesList.innerHTML = '<div class="drawer-empty">Your favorites list is empty.</div>';
-        return;
+function featuredMatch(item) {
+    const {title, year} = titleMeta(item);
+    return allPicks.find(p => p.url === item.url || (p.type === item.type &&
+        p.name.toLowerCase() === title.toLowerCase() && (!year || String(year) === p.year)));
+}
+
+function poster(item, eager = false) {
+    const wrap = document.createElement('span');
+    wrap.className = 'poster';
+    const {title} = titleMeta(item);
+    const pick = featuredMatch(item);
+    const urls = new Set();
+    if (pick) urls.add(pick.poster);
+    const remote = safeRemoteUrl(item.poster || item.thumbnail || item.image);
+    if (remote) {
+        const url = new URL(remote);
+        if (url.origin !== location.origin) {
+            if (url.protocol === 'https:' || location.protocol !== 'https:') urls.add(remote);
+            urls.add('/api/proxy-image?url=' + encodeURIComponent(remote));
+        } else if (url.pathname.startsWith('/artwork/')) urls.add(url.pathname);
     }
-    const query = dom.libraryFilter.value.trim().toLocaleLowerCase();
-    const matches = state.favorites.filter(item => String(item.name || 'Untitled').toLocaleLowerCase().includes(query));
-    if (matches.length === 0) {
-        dom.favoritesList.innerHTML = '<div class="drawer-empty" role="status">No saved titles match your search.</div>';
-        return;
-    }
-    matches.forEach((item, index) => {
-        const isEgyDead = item.source === 'egydead';
-        const isWecima = item.source === 'wecima';
-        const isFaselhd = item.source === 'faselhd';
-        const isSahid4u = item.source === 'sahid4u';
-        const isRoyal = item.source === 'royaldrama';
-        let sourceTag;
-        if (isEgyDead) {
-            sourceTag = '<span class="source-badge source-egydead">EgyDead</span>';
-        } else if (isWecima) {
-            sourceTag = '<span class="source-badge source-wecima">Wecima</span>';
-        } else if (isFaselhd) {
-            sourceTag = '<span class="source-badge source-faselhd">FaselHD</span>';
-        } else if (isSahid4u) {
-            sourceTag = '<span class="source-badge source-sahid4u">Sahid4u</span>';
-        } else if (isRoyal) {
-            sourceTag = '<span class="source-badge source-royaldrama">Royal Drama</span>';
-        } else {
-            sourceTag = '<span class="source-badge source-akwam">Akwam</span>';
+    const candidates = urls.values();
+    const img = document.createElement('img');
+    img.alt = '';
+    img.loading = eager ? 'eager' : 'lazy';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    wrap.append(img);
+    function tryNext() {
+        const next = candidates.next().value;
+        if (next) img.src = next;
+        else {
+            wrap.classList.add('missing-art');
+            wrap.dir = 'auto';
+            wrap.textContent = title;
         }
-        const shell = document.createElement('div');
-        shell.className = 'drawer-item-shell';
-        const div = document.createElement('button');
-        div.type = 'button';
-        div.className = 'drawer-item';
-        div.setAttribute('aria-label', `Open ${item.name || 'title'}`);
-        div.innerHTML = `
-            <div class="drawer-item-body">
-                <div class="card-meta-row">${sourceTag}<span class="type-badge">${escapeHtml(item.type)}</span></div>
-                <h4 dir="auto">${escapeHtml(item.name || 'Untitled')}</h4>
-            </div>
-        `;
-        const fav = document.createElement('button');
-        fav.className = 'fav-toggle active';
-        fav.setAttribute('aria-label', 'Remove from favorites');
-        fav.setAttribute('aria-pressed', 'true');
-        fav.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>';
-        fav.onclick = () => {
+    }
+    img.onerror = tryNext;
+    tryNext();
+    return wrap;
+}
+
+function titleCard(item, kind, index = 0) {
+    const {title, year} = titleMeta(item);
+    const shell = document.createElement('article');
+    shell.className = kind + '-shell';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = kind;
+    open.setAttribute('aria-label', 'Open ' + item.name);
+    open.title = item.name;
+    const info = document.createElement('span');
+    info.className = 'title-info';
+    const source = sourceLabels[item.source] || sourceLabels.akwam;
+    const details = kind === 'pick' ? (item.type === 'series' ? 'Season 1' : '') :
+        `<span class="type-badge">${escapeHtml(item.type)}</span><span>${escapeHtml(source)}</span>`;
+    info.innerHTML = `<strong dir="auto">${escapeHtml(title)}</strong>
+        <span class="metadata">${year ? '<span>'+escapeHtml(year)+'</span>' : ''}${details}</span>`;
+    if (item.catalogue_only) {
+        const notice = document.createElement('span');
+        notice.className = 'catalogue-only';
+        notice.textContent = 'Listing only';
+        info.append(notice);
+    }
+    open.append(poster(item, kind !== 'pick' && index < 8), info);
+    open.onclick = () => {
+        if (kind === 'drawer-item') closeDrawer();
+        handleItemClick(item, item.type);
+    };
+    const save = saveButton(item);
+    if (kind === 'drawer-item') {
+        save.onclick = () => {
             toggleFavorite(item, item.type);
             const remaining = dom.favoritesList.querySelectorAll('.fav-toggle');
             const next = remaining[Math.min(index, remaining.length - 1)] ||
                 (dom.libraryFilter.hidden ? dom.closeDrawer : dom.libraryFilter);
             next.focus();
         };
-        div.onclick = () => { closeDrawer(); state.modalHistory = []; handleItemClick(item, item.type); };
-        shell.append(div, fav);
-        dom.favoritesList.appendChild(shell);
-    });
+    }
+    shell.append(open, save);
+    if (kind === 'result-item') {
+        const q = state.query.toLowerCase();
+        const name = title.toLowerCase();
+        const rank = name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : 3;
+        const episodePenalty = item.type === 'episode' && !/(الحلق|episode)/i.test(q) ? 0.85 : 0;
+        Object.assign(shell.dataset, { title, year, type:item.type, rank:rank + episodePenalty + (item.catalogue_only ? 4 : 0) });
+    }
+    return shell;
 }
 
-// ============================================================
-//  Unified click dispatcher
-// ============================================================
-function handleItemClick(item, type) {
-    const posterUrl = safeRemoteUrl(item.poster || item.thumbnail || '');
-    const modalHeader = dom.mainModal.querySelector('.modal-header');
-    if (modalHeader) {
-        if (posterUrl) modalHeader.style.setProperty('--modal-backdrop', `url("${posterUrl.replace(/"/g, '\\"')}")`);
-        else modalHeader.style.removeProperty('--modal-backdrop');
+// Merge only exact movie editions with a known year. Different cuts and seasons
+// keep their own cards. Episodes of a season stay selectable in a single list.
+function groupKey(item) {
+    const {title, year} = titleMeta(item);
+    const name = title.toLowerCase().replace(/\s+/g, ' ');
+    if (item.type === 'movie' && /^(?:19|20)\d{2}$/.test(year)) {
+        const edition = /مدبلج/.test(item.name) ? 'dubbed' : 'original';
+        return JSON.stringify(['movie', name, String(year), edition]);
     }
-    const pending = openItem(item, type);
+    if (item.type === 'episode') {
+        const match = title.match(/^(.+?)\s+(?:الحلق[ةه]|حلقة|Episode)\s*(\d+)(?:\s|$)/i);
+        if (match) {
+            item.episode = Number(match[2]);
+            item.collection = match[1].trim();
+            return JSON.stringify(['episodes', item.source, item.collection.toLowerCase(), year]);
+        }
+    }
+    return item.url;
+}
+
+function showChoices(group) {
+    const episodes = group[0].type === 'episode';
+    const title = group[0].collection || titleMeta(group[0]).title;
+    state.activeItem = null;
+    state.modalHistory = [];
+    openModal(title);
+    const label = document.createElement('h3');
+    label.className = 'panel-label';
+    label.textContent = episodes ? `${group.length} episodes · ${sourceLabels[group[0].source]}` : 'Choose a source';
+    dom.modalList.append(label);
+    const sorted = [...group].sort((a, b) => episodes ? a.episode - b.episode :
+        Number(Boolean(a.catalogue_only)) - Number(Boolean(b.catalogue_only)));
+    for (const item of sorted) {
+        const row = document.createElement('div');
+        row.className = 'choice';
+        const open = document.createElement('button');
+        open.className = 'list-item';
+        const name = episodes ? `Episode ${item.episode}` : sourceLabels[item.source];
+        open.innerHTML = `<span>${escapeHtml(name)}</span>${item.catalogue_only ? '<span class="size-tag">Listing only</span>' : icon('next')}`;
+        open.onclick = () => {
+            handleItemClick(item, item.type);
+            state.modalHistory.unshift(() => showChoices(group));
+            dom.modalBackBtn.style.display = 'flex';
+        };
+        row.append(open, saveButton(item));
+        dom.modalList.append(row);
+    }
+}
+
+function updateGroup(entry) {
+    const {shell, group} = entry;
+    const open = shell.querySelector('.result-item');
+    const first = group[0];
+    const info = shell.querySelector('.title-info');
+    const title = first.collection || titleMeta(first).title;
+    const episodes = first.type === 'episode';
+    const label = `${group.length} ${episodes ? 'episodes' : 'sources'}`;
+    open.title = title;
+    open.setAttribute('aria-label', `Open ${title} · ${label}`);
+    open.onclick = () => showChoices(group);
+    info.querySelector('strong').textContent = title;
+    info.querySelector('.catalogue-only')?.remove();
+    info.querySelector('.metadata').innerHTML = episodes ?
+        `<span>${label}</span><span>${escapeHtml(sourceLabels[first.source])}</span>` :
+        `<span>${escapeHtml(titleMeta(first).year)}</span><span class="type-badge">movie</span><span>${label}</span>`;
+    // Saving a choice must preserve its actual provider, season and URL.
+    shell.querySelector('.fav-toggle')?.remove();
+    if (group.some(item => !item.catalogue_only) && +shell.dataset.rank >= 4) shell.dataset.rank -= 4;
+    if (shell.querySelector('.missing-art')) {
+        const art = group.find(it => it.poster || it.thumbnail);
+        if (art) open.querySelector('.poster').replaceWith(poster(art));
+    }
+}
+
+function renderResults(items) {
+    const fragment = document.createDocumentFragment();
+    const changed = new Set();
+    items.forEach((item, i) => {
+        const key = groupKey(item);
+        let entry = state.groups.get(key);
+        if (entry) {
+            entry.group.push(item);
+            changed.add(entry);
+            return;
+        }
+        const shell = titleCard(item, 'result-item', i);
+        state.groups.set(key, {shell, group:[item]});
+        fragment.append(shell);
+    });
+    changed.forEach(updateGroup);
+    dom.resultsGrid.append(fragment);
+    dom.resultsFilterBar.hidden = false;
+    const available = new Set(state.results.map(item => item.type));
+    for (const option of dom.filterType.options) {
+        option.hidden = option.value !== 'all' && !available.has(option.value);
+    }
+    applyResultFilters();
+}
+
+function renderFavorites() {
+    dom.favoritesList.replaceChildren();
+    dom.libraryFilter.hidden = dom.shareFavoritesBtn.hidden = !state.favorites.length;
+    if (!state.favorites.length) {
+        dom.favoritesList.innerHTML = `<div class="drawer-empty">${icon('save')}<h3>Your library is empty</h3><p>Use the bookmark on a title to save it here.</p></div>`;
+        return;
+    }
+    const query = dom.libraryFilter.value.trim().toLocaleLowerCase();
+    const matches = state.favorites.filter(item => item.name.toLocaleLowerCase().includes(query));
+    if (!matches.length) {
+        dom.favoritesList.innerHTML = '<div class="drawer-empty" role="status">No saved titles match your search.</div>';
+        return;
+    }
+    matches.forEach((item, index) => dom.favoritesList.append(titleCard(item, 'drawer-item', index)));
+}
+
+function handleItemClick(item, type, playNow = false) {
+    state.modalHistory = [];
+    const pending = openItem(item, type, playNow);
     const active = state.activeItem;
     pending.catch(() => {
         if (active !== state.activeItem) return;
         showModalLoading(false);
-        dom.modalTitle.textContent = item.name;
-        dom.modalList.textContent = 'Could not load this title. Try again or choose another source.';
+        titleUnavailable();
     });
 }
 
-async function openItem(item, type) {
+function titleUnavailable(message = 'Could not load this title.') {
+    const item = state.activeItem;
+    dom.modalTitle.textContent = item?.name || 'Title unavailable';
+    dom.modalList.innerHTML = `<div class="unavailable"><p>${escapeHtml(message)}</p><div class="recovery"></div></div>`;
+    if (!item) return;
+    const actions = dom.modalList.querySelector('.recovery');
+    const match = item.source !== 'akwam' && featuredMatch(item);
+    if (match && ((item.slug && item.slug === match.wecima) || titleMeta(item).year === match.year)) {
+        const open = document.createElement('button');
+        open.className = 'btn-primary';
+        open.textContent = match.type === 'series' ? 'View episodes on Akwam' : 'Watch on Akwam';
+        open.onclick = () => handleItemClick(match, match.type, true);
+        actions.append(open);
+    }
+    const addLink = (url, label) => {
+        const link = document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.className = 'btn-secondary';
+        link.textContent = label + ' ↗';
+        actions.append(link);
+    };
+    const url = remoteMediaUrl(item.url);
+    if (url) addLink(url, 'Open ' + (sourceLabels[item.source] || 'original'));
+    if (item.source === 'egydead' && /^https:\/\/t\.me\/egydead2\/\d+$/.test(item.announcement_url)) {
+        addLink(item.announcement_url, 'View announcement');
+    }
+    const search = otherSourcesButton(item);
+    if (actions.querySelector('.btn-primary')) search.className = 'btn-secondary';
+    actions.append(search);
+}
+
+function otherSourcesButton(item) {
+    const button = document.createElement('button');
+    button.className = 'btn-primary';
+    button.textContent = 'Find other sources';
+    button.onclick = () => {
+        closeModal();
+        selectSource('all');
+        dom.searchInput.value = titleMeta(item).title.replace(/\s+(?:الحلقة|الموسم|الحلقه|season|episode)\s+.*/i,'');
+        doSearch();
+    };
+    return button;
+}
+
+async function openItem(item, type, playNow) {
     state.activeItem = { ...item, type };
+    if (item.catalogue_only) {
+        openModal(item.name);
+        titleUnavailable('This listing opens on ' + sourceLabels[item.source] + '. You may need to verify your browser there.');
+        return;
+    }
     if (item.source === 'egydead') {
         return handleEgyDeadClick(item);
     } else if (item.source === 'wecima') {
@@ -1508,16 +1674,16 @@ async function openItem(item, type) {
     } else if (item.source === 'royaldrama') {
         return handleRoyaldramaClick(item);
     } else {
-        return handleAkwamClick(item, type);
+        return handleAkwamClick(item, type, playNow);
     }
 }
 
 // ============================================================
-//  AKWAM flow  (unchanged logic, just renamed for clarity)
+//  AKWAM flow
 // ============================================================
-async function handleAkwamClick(item, type, isBackAction = false) {
+async function handleAkwamClick(item, type, playNow = false) {
     if (type === 'series') {
-        openModal('Select Episode', state.modalHistory.length > 0);
+        openModal(item.name, state.modalHistory.length > 0);
         showModalLoading(true);
         const data = await loadModal(apiGetEpisodes(item.url));
         if (!data) return;
@@ -1525,7 +1691,7 @@ async function handleAkwamClick(item, type, isBackAction = false) {
         showModalLoading(false);
 
         if (!state.currentEpisodes.length) {
-            dom.modalList.textContent = 'No episodes available for this series.';
+            titleUnavailable('No episodes available for this series.');
             return;
         }
         const currentViewRenderer = () => {
@@ -1533,18 +1699,21 @@ async function handleAkwamClick(item, type, isBackAction = false) {
             return handleAkwamClick(item, type, true);
         };
 
-        const bulkDiv = document.createElement('div');
-        bulkDiv.className = 'bulk-resolve-card';
+        const bulkDiv = document.createElement('details');
+        bulkDiv.className = 'bulk-options';
         bulkDiv.innerHTML = `
+            <summary>Get download links</summary>
+            <div class="bulk-resolve-card">
             <div class="bulk-resolve-inputs">
-                <label class="bulk-resolve-field">From Ep
+                <label class="bulk-resolve-field">From
                     <input type="number" id="bulkStart" class="bulk-resolve-num" value="1" min="1" max="${state.currentEpisodes.length}">
                 </label>
-                <label class="bulk-resolve-field">To Ep
+                <label class="bulk-resolve-field">To
                     <input type="number" id="bulkEnd" class="bulk-resolve-num" value="${state.currentEpisodes.length}" min="1" max="${state.currentEpisodes.length}">
                 </label>
             </div>
-            <button class="btn-primary" id="btnBulkResolve">Resolve range</button>
+            <button class="btn-primary" id="btnBulkResolve">Get links</button>
+            </div>
         `;
         dom.modalList.appendChild(bulkDiv);
 
@@ -1557,34 +1726,41 @@ async function handleAkwamClick(item, type, isBackAction = false) {
             handleBulkResolve(selected);
         };
 
-        renderEpisodeList(dom.modalList, state.currentEpisodes, ep => {
-            state.activeItem = { name: ep.name, url: ep.url, source: 'akwam', type: 'movie' };
+        renderEpisodeList(dom.modalList, state.currentEpisodes, (ep, index) => {
+            const name = item.name + ' · Episode ' + (ep.episode || index + 1);
+            state.activeItem = { name, url: ep.url, source: 'akwam', type: 'episode' };
             dom.shareModalBtn.style.display = 'flex';
             state.modalHistory.push(currentViewRenderer);
             handleQualitySelect(ep.url);
         }, { grid: true });
     } else {
-        return handleQualitySelect(item.url);
+        return handleQualitySelect(item.url, playNow);
     }
 }
 
-async function handleQualitySelect(url) {
-    openModal('Select Quality', state.modalHistory.length > 0);
-    showModalLoading(true);
-    const data = await loadModal(apiGetQualities(url));
+async function handleQualitySelect(url, autoPlay = false, cached = null) {
+    openModal(state.activeItem?.name || 'Select quality', state.modalHistory.length > 0);
+    showModalLoading(!cached);
+    const data = cached || await loadModal(apiGetQualities(url));
     if (!data) return;
-    showModalLoading(false);
-    const currentViewRenderer = () => handleQualitySelect(url);
-
     if (!data.qualities?.length) {
-        dom.modalList.textContent = 'No qualities available for this title.';
+        titleUnavailable('No video qualities are available from this source.');
         return;
     }
+    const select = q => {
+        state.modalHistory.push(() => handleQualitySelect(url, false, data));
+        return resolveFinalUrl(q);
+    };
+    if (autoPlay) return select(data.qualities.find(q => q.quality === '720p') || data.qualities[0]);
+    const heading = document.createElement('h3');
+    heading.className = 'panel-label';
+    heading.textContent = 'Select quality · Akwam';
+    dom.modalList.append(heading);
     data.qualities.forEach(q => {
-        const row = document.createElement('div');
+        const row = document.createElement('button');
         row.className = 'list-item';
-        row.innerHTML = `<span class="quality-tag">${escapeHtml(q.quality)}</span><span class="size-tag">${escapeHtml(q.size)}</span>`;
-        row.onclick = () => { state.modalHistory.push(currentViewRenderer); resolveFinalUrl(q); };
+        row.innerHTML = `<span class="quality-tag">${icon('play')}${escapeHtml(q.quality)}</span><span class="size-tag">${escapeHtml(q.size)}</span>`;
+        row.onclick = () => select(q);
         dom.modalList.appendChild(row);
     });
 }
@@ -1604,7 +1780,7 @@ async function resolveFinalUrl(choice) {
         url: choice.download_url, name: 'Download page', quality: choice.quality, size: choice.size
     }] : [];
     const item = { ...active, name: [active?.name, choice.quality].filter(Boolean).join(' · ') };
-    const isDownet = media && /(^|\.)downet\.net$/i.test(new URL(media).hostname);
+    const isDownet = media && /(^|\.)(?:downet\.net|dl365s\.com)$/i.test(new URL(media).hostname);
     renderWatchPanel('akwam', item, {
         direct_urls: media ? [media] : [],
         akwamPage: isDownet ? link : null,
@@ -1624,11 +1800,14 @@ function renderEpisodeList(container, episodes, onSelect, options = {}) {
     const listWrap = document.createElement('div');
     if (options.grid) listWrap.className = 'episodes-grid';
     const rows = episodes.map((ep, idx) => {
-        const label = String(ep.title || ep.name || `Episode ${idx + 1}`);
-        const row = document.createElement('div');
+        const number = ep.episode || ep.number || idx + 1;
+        const label = String(ep.title || ep.name || `Episode ${number}`).replace(/\s+(?:وال)?[اأ]ل[اأ]خير[ةه]$/, '');
+        const row = document.createElement('button');
+        row.type = 'button';
         row.className = 'list-item episode-item';
-        row.dataset.epSearch = `${idx + 1} ${label}`.toLowerCase();
-        row.innerHTML = `<span class="ep-row-main"><span class="ep-num-badge">${String(idx + 1).padStart(2, '0')}</span><span class="ep-row-title" dir="auto">${escapeHtml(label)}</span></span><span class="size-tag" aria-hidden="true">▶</span>`;
+        row.dataset.epSearch = `${number} ${label}`.toLowerCase();
+        row.innerHTML = `<span class="ep-row-main"><span class="ep-num-badge">${escapeHtml(String(number).padStart(2, '0'))}</span><span class="ep-row-title" dir="auto">${escapeHtml(label)}</span></span><span class="size-tag" aria-hidden="true">▶</span>`;
+        if (ep.poster) row.querySelector('.ep-row-main').prepend(poster(ep));
         row.onclick = () => onSelect(ep, idx);
         listWrap.appendChild(row);
         return row;
@@ -1662,8 +1841,8 @@ function renderEpisodeList(container, episodes, onSelect, options = {}) {
 
 async function handleBulkResolve(episodesToResolve) {
     if (!episodesToResolve || episodesToResolve.length === 0) return;
-    openModal('Bulk Resolving…', state.modalHistory.length > 0);
-    dom.modalList.innerHTML = `<div class="modal-status-panel"><p>Processing ${episodesToResolve.length} items in parallel…</p><div class="spinner"></div></div>`;
+    openModal('Episode links', state.modalHistory.length > 0);
+    dom.modalList.innerHTML = `<div class="modal-status-panel"><p>Getting download links…</p><div class="spinner"></div></div>`;
     try {
         const data = await loadModal(apiBulkResolve(episodesToResolve));
         if (!data) return;
@@ -1672,21 +1851,15 @@ async function handleBulkResolve(episodesToResolve) {
             const blob = new Blob([linksText], { type: 'text/plain' });
             const downloadUrl = URL.createObjectURL(blob);
             dom.modalList.innerHTML = `
-                <p class="result-label">Successfully resolved ${data.results.length} links.</p>
+                <p class="result-label">Links ready for ${data.results.length} of ${episodesToResolve.length} episodes.</p>
                 <textarea class="links-box" readonly>${escapeHtml(linksText)}</textarea>
                 <div class="bulk-resolve-actions">
                     <button class="btn-primary" id="btnCopyBulk">Copy all</button>
                     <a href="${downloadUrl}" download="links.txt" class="btn-secondary">Download TXT</a>
                 </div>`;
-            document.getElementById('btnCopyBulk').onclick = e => {
-                dom.modalList.querySelector('.links-box').select();
-                document.execCommand('copy');
-                const btn = e.target;
-                const orig = btn.innerText; btn.innerText = 'COPIED!';
-                setTimeout(() => btn.innerText = orig, 2000);
-            };
+            document.getElementById('btnCopyBulk').onclick = e => copyLinkToClipboard(linksText, e.currentTarget);
         } else {
-            dom.modalList.innerHTML = '<p class="modal-error-note">Failed to resolve links.</p>';
+            dom.modalList.innerHTML = '<p class="modal-error-note">No download links were available for these episodes.</p>';
         }
     } catch (e) {
         dom.modalList.innerHTML = '<p class="modal-error-note">An error occurred.</p>';
@@ -1697,9 +1870,9 @@ async function copyLinkToClipboard(text, btn) {
     try {
         await navigator.clipboard.writeText(text);
         const orig = btn.innerText;
-        btn.innerText = 'COPIED!'; btn.classList.add('btn-success');
+        btn.innerText = 'Copied'; btn.classList.add('btn-success');
         setTimeout(() => { btn.innerText = orig; btn.classList.remove('btn-success'); }, 2000);
-    } catch (err) { console.error('Clipboard error', err); }
+    } catch { showToast('Copy failed. Select the link to copy it manually.'); }
 }
 
 // ============================================================
@@ -1845,7 +2018,7 @@ async function faselhdShowEpisodes(seriesItem, season) {
     const currentView = () => faselhdShowEpisodes(seriesItem, season);
 
     renderEpisodeList(dom.modalList, episodes, ep => {
-        state.activeItem = { name: ep.title || ep.name, url: ep.url || '', source: 'faselhd', type: 'movie', post_id: ep.post_id || ep.id };
+        state.activeItem = { name: ep.title || ep.name, url: ep.url || '', source: 'faselhd', type: 'episode', slug: ep.slug, post_id: ep.post_id || ep.id };
         dom.shareModalBtn.style.display = 'flex';
         state.modalHistory.push(currentView);
         faselhdShowDetail(state.activeItem);
@@ -1858,20 +2031,18 @@ async function faselhdShowDetail(item) {
 
     let detail;
     const postId = item.post_id || item.id;
-    if (postId) {
-        detail = await loadModal(faselhdPostDetail(postId));
-        if (!detail) return;
+    const current = remoteMediaUrl(item.url) && new URL(item.url).hostname === 'faselhd.online';
+    const slug = current ? item.slug || new URL(item.url).pathname.split('/').filter(Boolean).pop() : '';
+    if (postId || slug) {
+        detail = await loadModal(faselhdPostDetail(postId || 0, slug));
     } else {
-        // Try to get post_id from search
         const searchRes = await loadModal(faselhdSearch(item.name));
         if (!searchRes) return;
         const found = (searchRes.results || []).find(r => r.url === item.url || r.name === item.name);
-        const foundId = found && (found.post_id || found.id);
-        if (foundId) {
-            detail = await loadModal(faselhdPostDetail(foundId));
-            if (!detail) return;
-        }
+        if (!found) return titleUnavailable();
+        detail = await loadModal(faselhdPostDetail(found.post_id || found.id || 0, found.slug));
     }
+    if (!detail) return;
     showModalLoading(false);
 
     renderWatchPanel('faselhd', { ...item, url: detail?.url || item.url }, detail || {});
@@ -1920,7 +2091,7 @@ async function wecimaShowSeries(item) {
         row.innerHTML = `<span>${escapeHtml(s.name)}</span><span class="size-tag">▶</span>`;
         row.onclick = () => {
             state.modalHistory.push(currentView);
-            wecimaShowEpisodes(item, s, null, postId);
+            wecimaShowEpisodes(item, s, s.episodes, postId);
         };
         dom.modalList.appendChild(row);
     });
@@ -2172,7 +2343,7 @@ async function readResponse(response) {
 }
 
 let searchVersion = 0;
-const searchStatus = document.getElementById('searchStatus');
+
 const searches = {
     akwam: apiSearch,
     egydead: egyDeadSearch,
@@ -2186,11 +2357,11 @@ function sourceSearchUrl(source, query, type) {
     const q = encodeURIComponent(query);
     return {
         akwam: `https://akwam.ss/search?q=${q}&section=${type}`,
-        egydead: `https://egydead.skin/?s=${q}`,
-        sahid4u: `https://shahidfuryu.day/search?s=${q}`,
-        wecima: `https://wecima.cx/?s=${q}`,
-        faselhd: `https://faselhd.rip/?s=${q}`,
-        royaldrama: `https://e.royal-drama.com/search.php?keywords=${q}`
+        egydead: `https://tv11.egydead.live/?s=${q}`,
+        sahid4u: `https://shahied4u.info/search?s=${q}`,
+        wecima: 'https://wecima.tips/',
+        faselhd: `https://faselhd.online/search?q=${q}`,
+        royaldrama: 'https://w13.royal-drama.com/home16'
     }[source];
 }
 
@@ -2200,47 +2371,73 @@ async function searchSource(provider, query, type) {
         const data = await Promise.race([
             searches[provider](query, type),
             new Promise((_, reject) => {
-                timer = setTimeout(() => reject(new Error('Search timed out')), 35000);
+                timer = setTimeout(() => reject(new Error('Search timed out')), 20000);
             })
         ]);
         const items = Array.isArray(data) ? data : data.results;
         if (!Array.isArray(items)) throw new Error('Invalid search response');
-        return items.filter(item => item?.name && safeRemoteUrl(item.url)).map(item => ({
+        return items.filter(item => typeof item?.name === 'string' && item.name && remoteMediaUrl(item.url)).map(item => ({
             ...item, source: provider, type: provider === 'akwam' ? type : item.type || 'movie',
             post_id: item.post_id ?? item.id
         }));
     } finally { clearTimeout(timer); }
 }
 
-async function doSearch() {
+// If live search fails, keep the original publisher links for curated titles.
+function catalogMatches(source, query, type) {
+    if (source !== 'akwam' && source !== 'wecima') return [];
+    const normalize = value => value.toLowerCase().replace(/[ً-ْ]/g, '').replace(/[أإآ]/g, 'ا')
+        .replace(/[^a-z0-9\u0621-\u064a]+/g, ' ').trim();
+    const words = normalize(query).split(' ').filter(Boolean);
+    if (!words.length) return [];
+    const picks = allPicks.filter(pick => {
+        if (source === 'akwam' ? pick.type !== type : !pick.wecima) return false;
+        const name = normalize(pick.name + ' ' + pick.year);
+        return words.every(word => name.includes(word));
+    });
+    if (source === 'akwam') return picks;
+    return picks.map(pick => ({
+        name: pick.name, type: pick.type, year: pick.year, poster: pick.poster, source,
+        slug: pick.wecima, catalogue_only: true,
+        url: 'https://wecima.tips/' + (pick.type === 'series' ? 'series/' : 'watch/') + pick.wecima
+    }));
+}
+
+function showEmptyResults(all, failed) {
+    const text = failed ? 'Couldn’t reach the selected sources.' : 'No matching titles found.';
+    dom.noMatches.hidden = false;
+    dom.noMatches.innerHTML = `<h2>${text}</h2><p>${all ? 'Try another title or a shorter spelling.' : 'Try searching across all six sources.'}</p>
+        <button class="btn-primary">${all ? 'Edit search' : 'Search all sources'}</button>`;
+    dom.noMatches.querySelector('button').onclick = () => {
+        if (all) {
+            dom.searchInput.focus();
+            dom.searchInput.select();
+        } else {
+            selectSource('all');
+            doSearch();
+        }
+    };
+}
+
+async function doSearch(push = true) {
     const query = dom.searchInput.value.trim();
     if (!query) {
-        showToast('Enter a title to start searching.', 'warning');
         dom.searchInput.focus();
         return;
     }
     const version = ++searchVersion;
     saveRecentSearch(query);
-    syncClearBtn();
-    activeFilter.source = 'all';
-    activeFilter.type = 'all';
-    activeFilter.sort = 'default';
-    if (dom.resultsFilterBar) {
-        dom.resultsFilterBar.hidden = true;
-        dom.resultsFilterBar.replaceChildren();
-    }
+    state.query = query;
     const all = state.provider === 'all';
-    const jobs = all ? Object.keys(searches).map(source => [source, 'movie']) : [[state.provider, state.type]];
-    if (all) jobs.push(['akwam', 'series']);
+    setView('search');
+    if (push) rememberView(all ? {q:query} : {q:query, source:state.provider});
+    dom.resultsTitle.textContent = `Results for “${query}”`;
+    const providers = all ? Object.keys(searches) : [state.provider];
+    const jobs = providers.flatMap(p => p === 'akwam' ? [[p, 'movie'], [p, 'series']] : [[p, 'movie']]);
     const failed = [];
     let remaining = jobs.length;
     showLoading(true);
     setSkeletons(true);
-    setResultsLayout(true);
-    dom.loading.querySelector('span').textContent = all ? 'Searching six sources…' : 'Searching selected source…';
-    searchStatus.textContent = '';
-    dom.resultsGrid.replaceChildren();
-    state.results = [];
     const seen = new Set();
     await Promise.all(jobs.map(async ([source, type]) => {
         let items;
@@ -2248,14 +2445,13 @@ async function doSearch() {
             items = await searchSource(source, query, type);
         } catch {
             if (version !== searchVersion) return;
-            const label = dom.providerSwitch.querySelector(`[data-value="${source}"]`).textContent.trim();
             const link = document.createElement('a');
-            link.textContent = source === 'akwam' ? label + ' ' + type : label;
+            link.textContent = source === 'akwam' ? sourceLabels[source] + ' ' + type : sourceLabels[source];
             link.href = sourceSearchUrl(source, query, type);
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
             failed.push(link);
-            items = [];
+            items = catalogMatches(source, query, type);
         }
         if (version !== searchVersion) return;
         remaining--;
@@ -2267,39 +2463,27 @@ async function doSearch() {
         if (fresh.length) {
             setSkeletons(false);
             state.results.push(...fresh);
-            renderResults(fresh, type, true);
-            renderFilterBar();
-            applyResultFilters();
+            renderResults(fresh);
         }
-        const count = state.results.length;
-        searchStatus.textContent = `${count} ${count === 1 ? 'match' : 'matches'} for “${query}”`;
+        const count = state.groups.size;
+        dom.searchStatus.textContent = `${count} ${count === 1 ? 'match' : 'matches'}`;
         if (failed.length) {
-            searchStatus.append(' · Unavailable here. Try directly: ');
+            dom.searchStatus.append(' · Live search unavailable on ');
             failed.forEach((link, index) => {
-                if (index) searchStatus.append(', ');
-                searchStatus.append(link);
+                if (index) dom.searchStatus.append(', ');
+                dom.searchStatus.append(link);
             });
         }
         if (!remaining) {
             showLoading(false);
             setSkeletons(false);
-            if (!count) renderEmptyState(failed.length === jobs.length ? 'error' : 'empty');
+            if (!count) showEmptyResults(all, failed.length === jobs.length);
         }
     }));
 }
 
-resetSearch();
-dom.searchBtn.onclick = doSearch;
-dom.searchInput.onkeydown = e => { if (e.key === 'Enter') doSearch(); };
-dom.searchInput.addEventListener('input', syncClearBtn);
-if (dom.clearSearchBtn) {
-    dom.clearSearchBtn.onclick = () => {
-        dom.searchInput.value = '';
-        syncClearBtn();
-        resetSearch();
-        dom.searchInput.focus();
-    };
-}
+restoreView();
+
 document.addEventListener('keydown', e => {
     if (dom.overlay.style.display === 'flex' || dom.drawer.classList.contains('active') ||
         dom.donationOverlay.classList.contains('active')) return;
@@ -2319,18 +2503,6 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     dom.searchInput.focus();
 });
-
-const brandLink = document.querySelector('.brand-lockup');
-if (brandLink) {
-    brandLink.addEventListener('click', e => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-        e.preventDefault();
-        dom.searchInput.value = '';
-        syncClearBtn();
-        resetSearch();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
-}
 
 if (dom.scrollTopBtn) {
     const toggleScrollTop = () => {
@@ -2417,7 +2589,7 @@ function shareFavoritesList() {
         t: f.type,
         n: f.name,
         u: f.url,
-        id: f.post_id, slug: f.slug, th: f.thumbnail
+        id: f.post_id, slug: f.slug, th: f.poster || f.thumbnail
     }));
     const code = encodeShareData(data);
     const shareUrl = `${window.location.origin}${window.location.pathname}?favs=${code}`;

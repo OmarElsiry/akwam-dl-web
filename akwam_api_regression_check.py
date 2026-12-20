@@ -12,6 +12,32 @@ from api.akwam_api import (
 
 
 class AkwamMediaTests(unittest.TestCase):
+    def test_episode_order_uses_published_numbers(self):
+        for order in ((1, 2, 10), (10, 2, 1)):
+            html = ''.join(f'''<div class="bg-primary2 p-4">
+              <h2><a href="/episode/{n}/series">حلقة {n} : مسلسل</a></h2>
+              <a href="/episode/{n}/series"><img alt="{n} : Title {n}" src="/{n}.jpg"></a>
+            </div>''' for n in order)
+            response = Mock(url='https://akwam.ss/series/1/title', content=html.encode())
+            with patch('api.akwam_api.safe_get', return_value=response):
+                episodes = AkwamAPI().get_episodes(response.url)
+            self.assertEqual([item['episode'] for item in episodes], [1, 2, 10])
+            self.assertEqual(episodes[0]['name'], 'Title 1')
+            self.assertEqual(episodes[0]['poster'], 'https://akwam.ss/1.jpg')
+
+    def test_poster_and_display_title_survive_duplicate_card_links(self):
+        response = Mock(url='https://akwam.ss/search', content=b'''
+          <div class="entry-box">
+            <a href="/movie/248/interstellar-2"><img src="/placeholder.png"
+                data-src="//images.example/art.jpg" alt="Interstellar"></a>
+            <h3 class="entry-title"><a href="/movie/248/interstellar-2">Interstellar</a></h3>
+            <span class="badge-secondary">2014</span>
+          </div>''')
+        self.assertEqual(AkwamAPI._links(response, 'movie'), [{
+            'name': 'Interstellar', 'url': 'https://akwam.ss/movie/248/interstellar-2',
+            'poster': 'https://images.example/art.jpg', 'year': '2014',
+        }])
+
     def test_search_uses_redirect_origin_and_encodes_query(self):
         response = Mock(
             url='https://catalog.example/search?q=rock',
@@ -27,6 +53,14 @@ class AkwamMediaTests(unittest.TestCase):
                 {'name': 'Rock Roll', 'url': 'https://catalog.example/movie/23/rock-roll'}
             ])
             self.assertIn('q=rock+%26+roll&section=movie', fetch.call_args.args[0])
+
+    def test_partial_word_matches_do_not_fill_an_unrelated_section(self):
+        partial = [{'name': f'Bad Day {i}'} for i in range(22)]
+        with patch('api.akwam_api.safe_get'), patch.object(AkwamAPI, '_links', side_effect=[partial, []]):
+            self.assertEqual(AkwamAPI().search('Breaking Bad', 'movie'), [])
+        exact = {'name': 'Breaking Bad Season 1'}
+        with patch('api.akwam_api.safe_get'), patch.object(AkwamAPI, '_links', side_effect=[partial, [exact]]):
+            self.assertEqual(AkwamAPI().search('Breaking Bad', 'series'), [exact])
 
     def test_quality_resolution_prefers_quality_specific_download_page(self):
         page = '''

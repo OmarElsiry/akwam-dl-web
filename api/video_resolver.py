@@ -110,7 +110,7 @@ class VideoResolver:
         'vipserver.liiivideo.com', 'lulustream.com', 'shaaheid4u.rpmvip.com',
         'doodstream.com', 'mixdrop.ps', 'mixdrop.top', 'vidtube.pro',
         # Watch pages are rendered client-side.
-        'shahie4u.co', 'shhahhid4u.com', 'sahid4u.com', 'shahid4u.', 'shahidfuryu.',
+        'shahie4u.co', 'shhahhid4u.com', 'sahid4u.com', 'shahid4u.', 'shahied4u.', 'shahidfuryu.',
     ]
 
     def _is_js_only(self, url: str) -> bool:

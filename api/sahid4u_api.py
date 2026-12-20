@@ -9,10 +9,11 @@ we use multiple strategies:
 
 import re, json, os
 from urllib.parse import quote_plus, urlsplit, urlunsplit
-from .provider_links import download_links, web_link
+from bs4 import BeautifulSoup
+from .provider_links import card_poster, download_links, web_link
 from html import unescape
 
-FALLBACK_DOMAIN = "https://shahidfuryu.day"
+FALLBACK_DOMAIN = "https://shahied4u.info"
 
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -114,121 +115,53 @@ def _extract_name(inner, href):
     return href.split('/').pop().replace('-', ' ').replace('_', ' ').title()
 
 
+def _search_cards(html, page_url, query):
+    """Keep title, poster and canonical link together, including lazy images."""
+    soup = BeautifulSoup(html, 'html.parser')
+    cards = soup.select('a.show-card[href]')
+    results = {}
+    for link in cards or soup.select('a[href]'):
+        url = web_link(link['href'], page_url)
+        kind = _detect_type(url)
+        if not kind or url in results:
+            continue
+        heading = link.select_one('.title, h2, h3')
+        image = link.find('img')
+        name = heading.get_text(' ', strip=True) if heading else ''
+        if not name and image:
+            name = image.get('alt', '').strip()
+        name = name or link.get('title') or link.get_text(' ', strip=True)
+        if not name or (not cards and query.casefold() not in name.casefold()):
+            continue
+        item = {'name': name, 'url': url, 'type': kind, 'source': 'sahid4u'}
+        poster = card_poster(link, page_url)
+        if poster:
+            item['poster'] = poster
+        results[url] = item
+    return list(results.values())
+
+
 def search(query):
-    """Search sahid4u for content.
-
-    The /search endpoint is behind Cloudflare + LiteSpeed WAF, so we use:
-    1. Firecrawl API (same as EgyDead)
-    2. curl_cffi with Chrome impersonation (handles some Cloudflare setups)
-    3. Direct URL-based discovery methods
-    """
-    ql = query.lower()
-    seen = set()
-    results = []
-    source_reached = False
-    q_encoded = quote_plus(query)
-
-    # Strategy 1: Firecrawl API (handles Cloudflare)
+    query = query.strip()
+    if not query:
+        return []
+    url = f'{FALLBACK_DOMAIN}/search?s={quote_plus(query)}'
     try:
+        from curl_cffi import requests as client
+        response = client.get(url, headers=HEADERS, timeout=9)
+        if response.status_code == 200 and not _is_challenge_page(response.text):
+            return _search_cards(response.text, getattr(response, 'url', None) or url, query)
+    except (ImportError, OSError):
+        pass
+    # An optional, configured HTML source can also supply server-rendered cards.
+    if os.environ.get('FIRECRAWL_API_KEY'):
         from firecrawl import Firecrawl
-        api_key = os.environ.get('FIRECRAWL_API_KEY')
-        if not api_key:
-            raise RuntimeError('FIRECRAWL_API_KEY is not configured')
-        fc = Firecrawl(api_key=api_key)
-        for url in [
-            f'{FALLBACK_DOMAIN}/search?s={q_encoded}',
-            f'{FALLBACK_DOMAIN}/category-search-api-v2?q={q_encoded}',
-        ]:
-            try:
-                result = fc.scrape(url, formats=['html'])
-                html = result.get('html', '') if isinstance(result, dict) else getattr(result, 'html', '') or ''
-                if html and not _is_challenge_page(html):
-                    source_reached = True
-                    links = _extract_links(html)
-                    for link in links:
-                        href = link['href']
-                        name = link['name']
-                        if href in seen or ql not in name.lower():
-                            continue
-                        ctype = _detect_type(href)
-                        if not ctype:
-                            continue
-                        seen.add(href)
-                        results.append({'name': name, 'url': href, 'type': ctype, 'source': 'sahid4u'})
-                    if results:
-                        return results
-            except Exception:
-                continue
-    except Exception:
-        pass
-
-    # Strategy 2: curl_cffi with Chrome impersonation (handles some Cloudflare)
-    try:
-        from curl_cffi import requests as curl_req
-        r = curl_req.get(
-            f'{FALLBACK_DOMAIN}/search?s={q_encoded}',
-            impersonate='chrome120',
-            headers=HEADERS,
-            timeout=15
-        )
-        if r.status_code == 200 and not _is_challenge_page(r.text):
-            source_reached = True
-            html = r.text
-            links = _extract_links(html)
-            for link in links:
-                href = link['href']
-                name = link['name']
-                if href in seen or ql not in name.lower():
-                    continue
-                ctype = _detect_type(href)
-                if not ctype:
-                    continue
-                seen.add(href)
-                results.append({'name': name, 'url': href, 'type': ctype, 'source': 'sahid4u'})
-            if results:
-                return results
-    except Exception:
-        pass
-
-    # Strategy 3: Playwright headless browser (slow but handles JS sites)
-    if not results:
-        try:
-            from playwright.sync_api import sync_playwright
-            with sync_playwright() as pw:
-                browser = pw.chromium.launch(headless=True)
-                context = browser.new_context(
-                    user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36',
-                    viewport={"width": 1280, "height": 720},
-                )
-                page = context.new_page()
-                try:
-                    response = page.goto(f'{FALLBACK_DOMAIN}/search?s={q_encoded}', wait_until='domcontentloaded', timeout=20000)
-                    page.wait_for_timeout(3000)
-                    html = page.content()
-                    if response and response.ok and not _is_challenge_page(html):
-                        source_reached = True
-                except Exception:
-                    html = ''
-                browser.close()
-
-                if html:
-                    links = _extract_links(html)
-                    for link in links:
-                        href = link['href']
-                        name = link['name']
-                        if href in seen or ql not in name.lower():
-                            continue
-                        ctype = _detect_type(href)
-                        if not ctype:
-                            continue
-                        seen.add(href)
-                        results.append({'name': name, 'url': href, 'type': ctype, 'source': 'sahid4u'})
-        except Exception:
-            pass
-
-    if not source_reached:
-        raise RuntimeError('Sahid4u is currently blocking automated access')
-    return results
+        result = Firecrawl(api_key=os.environ['FIRECRAWL_API_KEY']).scrape(
+            url, formats=['html'], timeout=10000)
+        html = result.get('html') if isinstance(result, dict) else getattr(result, 'html', '')
+        if html and not _is_challenge_page(html):
+            return _search_cards(html, url, query)
+    raise RuntimeError('Sahid4u search is unavailable')
 
 
 def _detect_type(href):

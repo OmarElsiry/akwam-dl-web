@@ -20,6 +20,18 @@ def web_link(raw, page_url):
     return ''
 
 
+def card_poster(card, page_url):
+    """Prefer the lazy-loaded artwork over the missing-image placeholder."""
+    image = card.find('img')
+    if not image:
+        return ''
+    for attribute in ('data-src', 'data-lazy-src', 'data-original', 'src'):
+        url = web_link(image.get(attribute), page_url)
+        if url and not re.search(r'/(?:placeholder|blank|spacer)\.', urlsplit(url).path, re.I):
+            return url
+    return ''
+
+
 def download_links(markup, page_url):
     """Keep explicit download anchors, including host pages and quality choices."""
     links = {}

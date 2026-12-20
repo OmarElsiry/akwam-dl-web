@@ -1,157 +1,86 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#050608">
-    <meta name="description" content="Vortex — cinema command center to search, watch, and download movies and series across six sources.">
-    <title id="pageTitle">Vortex</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
-    <link rel="stylesheet" href="style.css?v=20261219-7">
-    <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="apple-touch-icon" href="favicon.svg">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0c0d0f">
+    <meta name="description" content="Find films and series in English and Arabic, choose a source and save titles to your library.">
+    <title id="pageTitle">Vortex · Movies &amp; series</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="preload" as="image" href="/artwork/tt15239678-background.jpg" fetchpriority="high">
+    <link rel="stylesheet" href="/style.css?v=20261220-2">
 </head>
-
-<body data-provider="all">
-    <!-- Atmospheric ambient light field -->
-    <div class="ambient-field" aria-hidden="true">
-        <div class="ambient-orb ambient-orb-primary"></div>
-        <div class="ambient-orb ambient-orb-secondary"></div>
-        <div class="ambient-grain"></div>
-    </div>
-
-    <div class="app-shell">
-        <!-- Minimal floating top bar -->
-        <header class="floating-topbar">
-            <a href="./" class="brand-lockup" aria-label="Vortex home">
-                <div id="brandIcon" class="brand-icon" aria-hidden="true">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
-                        <path d="M2 17l10 5 10-5"></path>
-                        <path d="M2 12l10 5 10-5"></path>
-                    </svg>
-                </div>
-                <h1 id="brandName">Vortex</h1>
+<body>
+    <a href="#main" class="skip">Skip to content</a>
+    <header class="site-header">
+        <div class="container masthead">
+            <a href="/" class="brand-lockup">
+                <img src="/favicon.svg" width="34" height="34" alt="">
+                <span id="brandName">Vortex</span>
             </a>
-
-            <div class="header-actions">
-                <button id="favoritesBtn" class="dock-btn" title="Favorites" aria-label="Open favorites" aria-expanded="false" aria-controls="drawer">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
-                    </svg>
-                    <span class="dock-btn-label">Library</span>
-                    <span id="favCountBadge" class="fav-count-badge" hidden>0</span>
+            <nav id="navigation" aria-label="Browse">
+                <a href="/" data-view="home" aria-current="page">Home</a>
+                <a href="/?view=movies" data-view="movies">Movies</a>
+                <a href="/?view=series" data-view="series">Series</a>
+            </nav>
+            <form role="search" id="searchForm" autocomplete="off">
+                <button type="submit" id="searchBtn" aria-label="Search" title="Search">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="7.5"/><path d="m16 16 5 5"/></svg>
                 </button>
-
-                <button id="donateBtn" class="dock-btn dock-btn-icon" title="Support the project" aria-label="Support the project">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
-                    </svg>
+                <input type="search" id="searchInput" aria-label="Search movies and series" aria-controls="resultsGrid"
+                    placeholder="Search titles" enterkeyhint="search" dir="auto" maxlength="140">
+                <button type="button" id="clearSearchBtn" aria-label="Clear search" hidden>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                </button>
+                <button type="button" id="sourceToggle" aria-controls="providerSwitch" aria-expanded="false">
+                    <span>All sources</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div id="providerSwitch" class="popover" role="group" aria-label="Search source" hidden>
+                    <button type="button" class="provider-opt active" data-value="all" id="providerAll" aria-pressed="true">All sources</button>
+                    <button type="button" class="provider-opt" data-value="akwam" id="providerAkwam" aria-pressed="false">Akwam</button>
+                    <button type="button" class="provider-opt" data-value="egydead" id="providerEgydead" aria-pressed="false">EgyDead</button>
+                    <button type="button" class="provider-opt" data-value="sahid4u" id="providerSahid4u" aria-pressed="false">Sahid4u</button>
+                    <button type="button" class="provider-opt" data-value="wecima" id="providerWecima" aria-pressed="false">Wecima</button>
+                    <button type="button" class="provider-opt" data-value="faselhd" id="providerFaselhd" aria-pressed="false">FaselHD</button>
+                    <button type="button" class="provider-opt" data-value="royaldrama" id="providerRoyaldrama" aria-pressed="false">Royal Drama</button>
+                </div>
+                <div id="recent" class="popover" hidden></div>
+            </form>
+            <div class="user-actions">
+                <button id="favoritesBtn" aria-controls="drawer" aria-expanded="false" aria-label="Library">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1Z"/></svg>
+                    <span class="library-label">Library</span><span id="favCountBadge" hidden></span>
+                </button>
+                <button id="donateBtn" aria-label="Support this project" title="Support this project">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h14v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5Zm14 1h2a3 3 0 0 1 0 6h-2M6 3v2m4-2v2m4-2v2"/></svg>
                 </button>
             </div>
-        </header>
-
-        <main class="stage">
-            <!-- Spotlight command stage: centered when idle, condenses into floating glass dock when browsing -->
-            <section class="command-stage" aria-label="Search cinema catalog">
-                <div class="hero-copy">
-                    <h2 class="headline">Watch anything.</h2>
-                    <p class="hero-subtitle">Search six Arabic and global catalogs in one dark-room player.</p>
-                </div>
-
-                <div class="command-dock">
-                    <div class="omni-bar">
-                        <svg class="omni-icon" width="19" height="19" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <circle cx="11" cy="11" r="8"></circle>
-                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                        </svg>
-
-                        <input type="text" id="searchInput" dir="auto" enterkeyhint="search"
-                            aria-label="Search for a title"
-                            placeholder="Search a movie, series, or Arabic title…" autocomplete="off">
-
-                        <button type="button" id="clearSearchBtn" class="clear-search-btn" title="Clear search" aria-label="Clear search" hidden>
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <line x1="18" y1="6" x2="6" y2="18"></line>
-                                <line x1="6" y1="6" x2="18" y2="18"></line>
-                            </svg>
-                        </button>
-
-                        <div class="select-wrapper" id="typeWrapper" style="display:none">
-                            <div class="search-type-container">
-                                <div class="search-switch" id="searchTypeSwitch" role="group" aria-label="Content type">
-                                    <button type="button" class="switch-opt active" data-value="movie" aria-pressed="true">Movies</button>
-                                    <button type="button" class="switch-opt" data-value="series" aria-pressed="false">Series</button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <kbd class="shortcut-hint" aria-hidden="true">/</kbd>
-                        <button id="searchBtn" class="btn-primary" type="button">Search</button>
-                    </div>
-
-                    <div class="source-rail-wrap">
-                        <div class="provider-switch" id="providerSwitch" role="group" aria-label="Content source">
-                            <button type="button" class="provider-opt active" data-value="all" aria-pressed="true" title="All sources (Alt+0)">
-                                <span class="provider-dot" aria-hidden="true"></span>
-                                All sources
-                            </button>
-                            <button type="button" class="provider-opt" data-value="akwam" id="providerAkwam" aria-pressed="false" title="Akwam (Alt+1)">
-                                <span class="provider-dot" aria-hidden="true"></span>
-                                Akwam
-                            </button>
-                            <button type="button" class="provider-opt" data-value="egydead" id="providerEgydead" aria-pressed="false" title="EgyDead (Alt+2)">
-                                <span class="provider-dot" aria-hidden="true"></span>
-                                EgyDead
-                            </button>
-                            <button type="button" class="provider-opt" data-value="sahid4u" id="providerSahid4u" aria-pressed="false" title="Sahid4u (Alt+3)">
-                                <span class="provider-dot" aria-hidden="true"></span>
-                                Sahid4u
-                            </button>
-                            <button type="button" class="provider-opt" data-value="wecima" id="providerWecima" aria-pressed="false" title="Wecima (Alt+4)">
-                                <span class="provider-dot" aria-hidden="true"></span>
-                                Wecima
-                            </button>
-                            <button type="button" class="provider-opt" data-value="faselhd" id="providerFaselhd" aria-pressed="false" title="FaselHD (Alt+5)">
-                                <span class="provider-dot" aria-hidden="true"></span>
-                                FaselHD
-                            </button>
-                            <button type="button" class="provider-opt" data-value="royaldrama" id="providerRoyaldrama" aria-pressed="false" title="Royal Drama (Alt+6)">
-                                <span class="provider-dot" aria-hidden="true"></span>
-                                Royal Drama
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Live search telemetry & instant filter bar -->
-            <div class="results-meta">
-                <div id="loading" class="loading" role="status" aria-live="polite" aria-label="Searching">
-                    <div class="spinner"></div>
-                    <span>Searching selected source…</span>
-                </div>
-                <div class="results-meta-row">
-                    <p id="searchStatus" role="status"></p>
-                    <div id="resultsFilterBar" class="results-filter-bar" role="toolbar" aria-label="Filter loaded results" hidden></div>
+        </div>
+    </header>
+    <main id="main" tabindex="-1">
+        <div id="discover"></div>
+        <section id="results" class="container" hidden aria-labelledby="resultsTitle">
+            <div class="results-head">
+                <h1 id="resultsTitle" dir="auto"></h1>
+                <div id="resultsFilterBar" hidden>
+                    <select id="filterType" aria-label="Content type">
+                        <option value="all">All types</option><option value="movie">Movies</option>
+                        <option value="series">Series</option><option value="season">Seasons</option><option value="episode">Episodes</option>
+                    </select>
+                    <select id="filterSort" aria-label="Sort by">
+                        <option value="default">Best match</option><option value="year">Newest first</option><option value="az">Title A–Z</option>
+                    </select>
                 </div>
             </div>
-
-            <!-- Skeleton poster shimmer shown during initial search -->
-            <div id="skeletonGrid" class="skeleton-grid" aria-hidden="true" hidden></div>
-
-            <!-- Full-bleed poster wall -->
-            <div id="resultsGrid" class="results-grid" aria-live="polite" aria-busy="false"></div>
-        </main>
-    </div>
+            <div class="search-feedback">
+                <div id="searchStatus" role="status"></div>
+                <div id="loading" class="loading" role="status"><div class="spinner"></div><span>Searching…</span></div>
+            </div>
+            <div id="skeletonGrid" class="grid" aria-hidden="true" hidden></div>
+            <div id="resultsGrid" class="grid" aria-label="Search results"></div>
+            <div id="noMatches" class="empty-state" hidden></div>
+        </section>
+    </main>
 
     <!-- Theater Watch Modal / Mobile Bottom Sheet -->
     <div id="overlay" class="overlay" aria-hidden="true">
@@ -226,21 +155,21 @@
 
                 <div class="donation-card">
                     <div class="donation-type">Binance ID: <span class="mono-num">425075013</span></div>
-                    <img src="/static/binance id  425075013.jpg" alt="Binance QR Code" class="donation-qr">
+                    <img loading="lazy" src="/static/binance id  425075013.jpg" alt="Binance QR Code" class="donation-qr">
                     <button class="btn-secondary btn-sm" onclick="copyToClipboard('425075013', this)">Copy ID</button>
                 </div>
 
                 <div class="donation-card">
                     <div class="donation-type">USDT (BNB Chain)</div>
                     <div class="donation-addr">0xe21e3f2149caae5330702ca0e6cf6e66f668433f</div>
-                    <img src="/static/0xe21e3f2149caae5330702ca0e6cf6e66f668433f.jpg" alt="USDT QR Code" class="donation-qr">
+                    <img loading="lazy" src="/static/0xe21e3f2149caae5330702ca0e6cf6e66f668433f.jpg" alt="USDT QR Code" class="donation-qr">
                     <button class="btn-secondary btn-sm" onclick="copyToClipboard('0xe21e3f2149caae5330702ca0e6cf6e66f668433f', this)">Copy address</button>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- Frosted Library / Favorites Drawer -->
+    <!-- Saved titles -->
     <div id="drawerOverlay" class="drawer-overlay" aria-hidden="true"></div>
     <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true" inert>
         <div class="drawer-header">
@@ -281,10 +210,11 @@
 
     <div id="toastContainer" class="toast-container" role="status" aria-live="polite"></div>
 
-    <script src="akwam-worker.js?v=20261219-3"></script>
+    <script src="akwam-worker.js?v=20261220-2"></script>
     <script src="faselhd-worker.js?v=20260726"></script>
-    <script src="sahid4u-worker.js?v=20260727-4"></script>
-    <script src="app.js?v=20261219-7"></script>
+    <script src="sahid4u-worker.js?v=20261220-2"></script>
+    <script src="/catalog.js?v=20261220-2"></script>
+    <script src="/app.js?v=20261220-2"></script>
 </body>
 
 </html>

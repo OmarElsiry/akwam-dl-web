@@ -1,16 +1,121 @@
-"""Focused regression checks for FaselHD's govid player resolver."""
+"""Regression checks for FaselHD's public catalog and player adapters."""
 
 import asyncio
 from unittest.mock import patch
+from urllib.parse import quote
 
-from api.faselhd_api import FaselhdAPI
+import requests
+
+from api.faselhd_api import CATALOG_URL, FaselhdAPI
 import api.index as api_index
 
 
-class FakeResponse:
-    def __init__(self, text, ok=True):
-        self.text = text
-        self.ok = ok
+def response(text, url, status=200):
+    result = requests.Response()
+    result.status_code = status
+    result.url = url
+    result._content = text.encode()
+    result.encoding = 'utf-8'
+    return result
+
+
+def check_catalog(api):
+    movie_slug = quote('فيلم-example-2026-41-مترجم')
+    series_slug = quote('مسلسل-example-42')
+    episode_path = 'مسلسل-example-42-الموسم-1-الحلقة-1-مترجمة'
+    episode_slug = quote(episode_path)
+    episode_url = f'{CATALOG_URL}/{episode_slug}/'
+    poster_url = f'{CATALOG_URL}/public/upload/cover/example.webp'
+    movie_card = f'''
+        <div class="list-movie">
+            <div class="media-cover" data-src="{poster_url}"></div>
+            <a class="list-title" href="/{movie_slug}/">فيلم Example</a>
+            <a class="list-category">أفلام أجنبية</a>
+        </div>
+    '''
+    season = f'''
+        <div class="season-list">
+            <div class="seasons"><a aria-controls="season-1">الموسم 1</a></div>
+            <div id="season-1">
+                <a href="{episode_url}"><div class="episode">الحلقة 1</div></a>
+            </div>
+        </div>
+    '''
+    player = '''
+        <meta name="csrf-token" content="fixture-token">
+        <section data-watch-player data-player-locked="false">
+            <button class="cinema-server" data-embed="100">
+                <span class="cinema-server-copy">Example Host</span>
+            </button>
+            <button class="cinema-server" data-embed="101">Offline</button>
+            <button class="cinema-server" data-embed="102" disabled>Disabled</button>
+        </section>
+    '''
+
+    def detail(slug, title, shortlink):
+        return f'''
+            <meta property="og:url" content="{CATALOG_URL}/{slug}/">
+            <meta property="og:image" content="{poster_url}">
+            <h1>{title}</h1>
+            <input data-shortlink-input value="{CATALOG_URL}/{shortlink}">
+        '''
+
+    def get(url, **kwargs):
+        if 'q=Example' in url:
+            return response(movie_card, url)
+        if 'q=Missing' in url:
+            return response('<div class="app-section"><p role="status">لم نعثر على نتائج مطابقة</p></div>', url)
+        if 'q=Blocked' in url:
+            return response('Access denied', url, status=403)
+        if url.endswith('/?p=41'):
+            return response(detail(movie_slug, 'فيلم Example', '?p=41') + player,
+                            f'https://catalog.fasel4hdx.space/{movie_slug}/')
+        if url.endswith(f'/{series_slug}/'):
+            return response(detail(series_slug, 'مسلسل Example', '?p=42') + season, url)
+        if url == episode_url or url.endswith('/?e=43'):
+            return response(detail(episode_slug, 'الحلقة 1', '?e=43'), url)
+        raise AssertionError(f'unexpected URL: {url}')
+
+    def post(url, data, **kwargs):
+        assert url == 'https://catalog.fasel4hdx.space/ajax/embed'
+        assert kwargs['headers']['X-CSRF-Token'] == 'fixture-token'
+        assert kwargs['allow_redirects'] is False
+        if data == {'id': '100'}:
+            return response('<iframe src="//player.example/embed/1"></iframe>', url)
+        assert data == {'id': '101'}
+        return response('Forbidden', url, status=403)
+
+    with patch('api.faselhd_api.safe_get', side_effect=get), patch('api.faselhd_api.safe_post', side_effect=post) as publish:
+        result, = api.search('Example')
+        assert result['thumbnail'] == poster_url
+        assert result['type'] == 'movie'
+        assert result['id'] == 1_000_000_041
+        assert api.search('Missing') == []
+        try:
+            api.search('Blocked')
+        except requests.HTTPError as error:
+            assert error.response.status_code == 403
+        else:
+            raise AssertionError('a blocked page must surface as a provider failure')
+
+        title = api.get_post_detail(result['id'])
+        server, = title['servers']
+        assert server['name'] == 'Example Host'
+        assert server['embed_url'] == 'https://player.example/embed/1'
+        assert title['server_status'] == 'partial'
+        assert publish.call_count == 2
+        series = api.get_series_structure(series_slug)
+        season, = series['seasons']
+        assert season['season_number'] == season['number'] == 1
+        episode, = season['episodes']
+        assert episode['slug'] == episode_slug
+        episode_title = api.get_post_detail(0, episode['slug'])
+        assert api.get_post_detail(0, episode_path) == episode_title
+        assert episode_title['id'] == 2_000_000_043
+        assert episode_title['type'] == 'episode'
+        assert episode_title['server_status'] == 'none'
+        assert api.get_post_detail(episode_title['id']) == episode_title
+        assert api.get_post_detail(0, 'https://unrelated.example/path') is None
 
 
 def run():
@@ -19,17 +124,19 @@ def run():
 
     def fake_get(url, **_kwargs):
         if "/play/" in url:
-            return FakeResponse('<iframe src="https://govid.live/e/218062/"></iframe>')
+            return response('<iframe src="https://govid.live/e/218062/"></iframe>', url)
         if "/e/218062/" in url:
-            return FakeResponse(f'<script>const RenamedToken = "{encoded}";</script>')
+            return response(f'<script>const RenamedToken = "{encoded}";</script>', url)
         if "/d/218062/" in url:
-            return FakeResponse("<html>download</html>")
+            return response("<html>download</html>", url)
         raise AssertionError(f"unexpected URL: {url}")
 
     api = FaselhdAPI()
+    check_catalog(api)
     with patch("api.faselhd_api.safe_get", side_effect=fake_get):
         play = api.resolve_govid_embed("https://govid.live/play/opaque/", None)
         download = api.resolve_govid_embed("https://govid.live/d/218062/", None)
+        assert api.resolve_govid_embed("https://player.example/embed/1", None) is None
 
     assert play == {"url": media_url, "type": "hls"}, play
     assert download == {"url": media_url, "type": "hls"}, download
@@ -46,7 +153,7 @@ def run():
         assert response == {"servers": expected}, response
 
     asyncio.run(check_servers_endpoint_uses_post_page_lookup())
-    print("FaselHD govid resolver regression checks passed")
+    print("FaselHD catalog and player regression checks passed")
 
 
 if __name__ == "__main__":

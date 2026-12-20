@@ -1,5 +1,5 @@
 const Sahid4uWorker = (() => {
-    const BASE_URL = 'https://shhahhid4u.com';
+    const BASE_URL = 'https://shahied4u.info';
 
     const CORS_PROXIES = [
         (url) => `/api/cors-proxy?url=${encodeURIComponent(url)}`,
@@ -83,7 +83,15 @@ const Sahid4uWorker = (() => {
             const allText = inner.replace(/<[^>]+>/g, '').trim();
             if (href.startsWith('/')) href = BASE_URL + href;
             if (!href.startsWith('http')) continue;
-            links.push({ href, name, text: allText });
+            const template = document.createElement('template');
+            template.innerHTML = inner;
+            const img = template.content.querySelector('img');
+            const src = img?.dataset.src || img?.dataset.lazySrc || img?.dataset.original || img?.getAttribute('src');
+            let poster = '';
+            try {
+                if (src) poster = new URL(src, href).href;
+            } catch { /* Ignore malformed artwork URLs. */ }
+            links.push({ href, name, text: allText, poster });
         }
         return links;
     }
@@ -142,7 +150,7 @@ const Sahid4uWorker = (() => {
                     .trim();
             }
 
-            results.push({ name, url: link.href, type, source: 'sahid4u' });
+            results.push({ name, url: link.href, type, poster: link.poster, source: 'sahid4u' });
         }
         return results;
     }

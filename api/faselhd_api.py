@@ -1,46 +1,34 @@
-import re, requests, html as html_mod, time
-from urllib.parse import unquote, urlparse, quote_plus
+import html as html_mod
+import re
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qs, quote, quote_plus, unquote, urlsplit
+
+import requests
+from bs4 import BeautifulSoup
+
 from .provider_links import download_links, web_link
 
 WP_API = 'https://faselhd.rip/wp-json/wp/v2'
 AJAX_URL = 'https://faselhd.rip/wp-content/themes/timemovies/ajax.php'
 SITE_URL = 'https://faselhd.rip'
+CATALOG_URL = 'https://faselhd.online'
+CATALOG_POST_ID = 1_000_000_000
+CATALOG_EPISODE_ID = 2_000_000_000
 
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     'Referer': SITE_URL,
 }
 
-CLIENT = None  # Lazy-init cloudscraper
-
-def _get_client():
-    global CLIENT
-    if CLIENT is None:
-        try:
-            import cloudscraper
-            CLIENT = cloudscraper.create_scraper(
-                browser={'browser': 'chrome', 'platform': 'windows', 'mobile': False},
-                delay=2,
-            )
-        except ImportError:
-            CLIENT = requests
-    return CLIENT
-
-def safe_get(url, **kwargs):
+def safe_get(url, *, session=None, **kwargs):
     kwargs.setdefault('headers', HEADERS)
     kwargs.setdefault('timeout', 15)
-    client = _get_client()
-    try:
-        return client.get(url, **kwargs)
-    except Exception:
-        if client is not requests:
-            return requests.get(url, **kwargs)
-        raise
+    return (session or requests).get(url, **kwargs)
 
-def safe_post(url, data, **kwargs):
+def safe_post(url, data, *, session=None, **kwargs):
     kwargs.setdefault('headers', HEADERS)
     kwargs.setdefault('timeout', 15)
-    return requests.post(url, data=data, **kwargs)
+    return (session or requests).post(url, data=data, **kwargs)
 
 def decode_title(slug):
     try:
@@ -74,7 +62,7 @@ def detect_type(title, slug, categories):
         return 'series'
     return 'movie'
 
-class FaselhdAPI:
+class _LegacyFaselhdAPI:
     def search(self, query, page=1):
         url = f'{WP_API}/posts?search={quote_plus(query)}&page={page}&per_page=20&_embed=1'
         r = safe_get(url, timeout=10)
@@ -167,11 +155,13 @@ class FaselhdAPI:
 
     def get_post_detail(self, post_id):
         url = f'{WP_API}/posts/{post_id}?_embed=1'
-        try:
-            r = safe_get(url)
-            p = r.json()
-        except:
+        r = safe_get(url, timeout=8)
+        if r.status_code == 404:
             return None
+        r.raise_for_status()
+        p = r.json()
+        if not isinstance(p, dict) or not p.get('id'):
+            raise ValueError('Unexpected FaselHD legacy title response')
 
         title = p.get('title', {}).get('rendered', '')
         slug = p.get('slug', '')
@@ -244,7 +234,6 @@ class FaselhdAPI:
         # Ponytail: parallelize (worst-case ~15 s wall vs 225 s sequential).
         # Keep index==0 miss non-fatal (site still probes higher indices on
         # rare pages), but otherwise fail fast on the first hard error.
-        from concurrent.futures import ThreadPoolExecutor
         def _ajax(idx):
             try:
                 r = safe_post(AJAX_URL, {'post_id': real_post_id, 'server': str(idx)}, timeout=6)
@@ -340,6 +329,9 @@ class FaselhdAPI:
         ``.m3u8`` text leaves every FaselHD watch server unresolved.
         """
         try:
+            host = urlsplit(embed_url).hostname or ''
+            if host != 'govid.live' and not host.endswith('.govid.live'):
+                return None
             pages = []
             media_id = str(post_id) if post_id else None
 
@@ -613,3 +605,283 @@ class FaselhdAPI:
                 })
 
         return results[:20]
+
+
+def _catalog_url(raw, page_url=CATALOG_URL):
+    url = web_link(raw, page_url)
+    parts = urlsplit(url)
+    if parts.scheme == 'https' and parts.netloc == urlsplit(CATALOG_URL).netloc:
+        return url
+    return ''
+
+
+def _single_slug(raw):
+    slug = unquote(raw).strip()
+    if (not slug or slug in ('.', '..') or any(c in slug for c in '/\\?#%')
+            or any(ord(c) < 32 or ord(c) == 127 for c in slug)):
+        return ''
+    return slug
+
+
+def _catalog_post_id(slug):
+    match = re.search(r'-(\d+)(?:-مترجم(?:ة)?|-مدبلج(?:ة)?)?$', unquote(slug))
+    return CATALOG_POST_ID + int(match.group(1)) if match else None
+
+
+def _meta(soup, property_name):
+    tag = soup.find('meta', property=property_name)
+    return tag.get('content', '').strip() if tag else ''
+
+
+def _load_catalog(url, *, session=None, allow_missing=False):
+    response = safe_get(url, session=session, timeout=8, headers={
+        'Referer': CATALOG_URL + '/',
+    })
+    if allow_missing and response.status_code == 404:
+        return response, None
+    response.raise_for_status()
+    return response, BeautifulSoup(response.text, 'html.parser')
+
+
+def _catalog_cards(soup):
+    results = {}
+    for title in soup.select('.list-movie .list-title[href], .item a.poster[href] .title'):
+        link = title if title.name == 'a' else title.find_parent('a')
+        url = _catalog_url(link['href'])
+        slug = urlsplit(url).path.strip('/')
+        if not url or not _single_slug(slug):
+            continue
+        card = title.find_parent(class_='list-movie') or link
+        image = card.select_one('.media-cover[data-src], img[data-src], img[src]')
+        category = card.select_one('.list-category')
+        categories = [{'name': category.get_text(' ', strip=True)}] if category else []
+        name = title.get_text(' ', strip=True)
+        if not name:
+            continue
+        results[url] = {
+            'id': _catalog_post_id(slug),
+            'name': name,
+            'url': url,
+            'slug': slug,
+            'type': detect_type(name, unquote(slug), categories),
+            'thumbnail': (web_link(image.get('data-src') or image.get('src'), url) or None) if image else None,
+            'excerpt': '',
+            'categories': categories,
+            'source': 'faselhd',
+        }
+    return list(results.values())
+
+
+class FaselhdAPI(_LegacyFaselhdAPI):
+    def search(self, query, page=1):
+        url = f'{CATALOG_URL}/search?q={quote_plus(query)}&page={page or 1}'
+        try:
+            _, soup = _load_catalog(url)
+            results = _catalog_cards(soup)
+            if results:
+                return results
+            if soup.select_one('.app-section p[role="status"]') and 'لم نعثر على نتائج' in soup.get_text():
+                return []
+            raise ValueError('Unexpected FaselHD search page')
+        except (requests.ConnectionError, requests.Timeout, ValueError):
+            return super().search(query, page)
+
+    def get_categories(self):
+        _, soup = _load_catalog(f'{CATALOG_URL}/categories/')
+        categories = []
+        for link in soup.select('a.list-category-box[href]'):
+            path = urlsplit(_catalog_url(link['href'])).path
+            prefix = '/category/'
+            if not path.startswith(prefix):
+                continue
+            slug = path[len(prefix):].strip('/')
+            if _single_slug(slug):
+                categories.append({
+                    'id': slug,
+                    'name': link.get_text(' ', strip=True),
+                    'slug': slug,
+                    'count': None,
+                    'parent': 0,
+                })
+        if not categories:
+            raise ValueError('Unexpected FaselHD categories page')
+        return categories
+
+    def get_category_posts(self, cat_id, page=1):
+        if str(cat_id).isdecimal():
+            return super().get_category_posts(cat_id, page)
+        slug = _single_slug(cat_id)
+        if not slug:
+            return []
+        url = f'{CATALOG_URL}/category/{quote(slug)}/?page={page or 1}'
+        _, soup = _load_catalog(url)
+        return _catalog_cards(soup)
+
+    def get_trending(self):
+        _, soup = _load_catalog(f'{CATALOG_URL}/trends')
+        return _catalog_cards(soup)[:20]
+
+    def get_post_detail(self, post_id, slug=None):
+        if slug is not None:
+            path = _single_slug(slug)
+            if not path:
+                return None
+            url = f'{CATALOG_URL}/{quote(path)}/'
+        elif post_id >= CATALOG_EPISODE_ID:
+            url = f'{CATALOG_URL}/?e={post_id - CATALOG_EPISODE_ID}'
+        elif post_id >= CATALOG_POST_ID:
+            url = f'{CATALOG_URL}/?p={post_id - CATALOG_POST_ID}'
+        else:
+            return super().get_post_detail(post_id)
+
+        with requests.Session() as session:
+            response, soup = _load_catalog(url, session=session, allow_missing=True)
+            if soup is None:
+                return None
+            canonical = _catalog_url(_meta(soup, 'og:url'))
+            heading = soup.select_one('.app-detail h1, h1')
+            if not canonical or heading is None:
+                raise ValueError('Unexpected FaselHD title page')
+
+            slug = urlsplit(canonical).path.strip('/')
+            title = heading.get_text(' ', strip=True)
+            category = soup.select_one('.app-detail .category')
+            categories = [{'name': category.get_text(' ', strip=True)}] if category else []
+            shortlink = soup.select_one('input[data-shortlink-input]')
+            if shortlink:
+                query = parse_qs(urlsplit(_catalog_url(shortlink.get('value'))).query)
+                for key, offset in (('e', CATALOG_EPISODE_ID), ('p', CATALOG_POST_ID)):
+                    value = query.get(key, [''])[0]
+                    if value.isdecimal():
+                        post_id = offset + int(value)
+                        break
+
+            servers, server_status = self._catalog_servers(response.url, soup, session, post_id)
+            return {
+                'id': post_id,
+                'title': title,
+                'slug': slug,
+                'content': _meta(soup, 'og:description'),
+                'thumbnail': web_link(_meta(soup, 'og:image'), canonical) or None,
+                'type': detect_type(title, unquote(slug), categories),
+                'categories': categories,
+                'servers': servers,
+                'server_status': server_status,
+                'downloads': download_links(response.text, canonical),
+                'url': canonical,
+            }
+
+    def _catalog_servers(self, page_url, soup, session, post_id):
+        player = soup.select_one('[data-watch-player]')
+        if player is None:
+            return [], 'none'
+        if player.get('data-player-locked') == 'true':
+            return [], 'locked'
+        buttons = [
+            button for button in player.select('.cinema-server[data-embed]')
+            if not button.has_attr('disabled') and button['data-embed'].isdecimal()
+        ]
+        if not buttons:
+            return [], 'none'
+        parts = urlsplit(page_url)
+        if (parts.scheme != 'https' or parts.hostname != parts.netloc
+                or not (parts.hostname == urlsplit(CATALOG_URL).hostname
+                        or parts.hostname.endswith('.fasel4hdx.space'))):
+            return [], 'unavailable'
+
+        origin = f'{parts.scheme}://{parts.netloc}'
+        headers = {
+            'Referer': page_url,
+            'Origin': origin,
+            'X-Requested-With': 'XMLHttpRequest',
+        }
+        csrf = soup.select_one('meta[name="csrf-token"][content]')
+        if csrf:
+            headers['X-CSRF-Token'] = csrf['content']
+
+        def load_server(entry):
+            index, button = entry
+            try:
+                response = safe_post(f'{origin}/ajax/embed', {'id': button['data-embed']},
+                                     headers=headers, cookies=session.cookies.copy(),
+                                     allow_redirects=False, timeout=6)
+            except requests.RequestException:
+                return None
+            if response.status_code != 200:
+                return None
+
+            fragment = BeautifulSoup(response.text, 'html.parser')
+            if fragment.find(['html', 'body']):
+                return None
+            media = fragment.select_one('iframe[src], video[src], video source[src]')
+            url = web_link(media['src'], page_url) if media else ''
+            if not url:
+                return None
+            label = button.select_one('.cinema-server-copy')
+            return {
+                'index': index,
+                'name': label.get_text(' ', strip=True) if label else f'Server {index + 1}',
+                'embed_url': url,
+                'post_id': post_id,
+            }
+
+        with ThreadPoolExecutor(max_workers=min(8, len(buttons))) as executor:
+            servers = list(executor.map(load_server, enumerate(buttons)))
+        unique = {}
+        for server in servers:
+            if server:
+                unique.setdefault(server['embed_url'], server)
+        if not unique:
+            return [], 'unavailable'
+        return list(unique.values()), 'available' if all(servers) else 'partial'
+
+    def get_series_structure(self, series_slug):
+        slug = _single_slug(series_slug)
+        if not slug:
+            return None
+        if not _catalog_post_id(slug):
+            return super().get_series_structure(series_slug)
+
+        url = f'{CATALOG_URL}/{quote(slug)}/'
+        _, soup = _load_catalog(url, allow_missing=True)
+        if soup is None:
+            return super().get_series_structure(series_slug)
+        heading = soup.select_one('.app-detail h1, h1')
+        if heading is None or not _catalog_url(_meta(soup, 'og:url')):
+            raise ValueError('Unexpected FaselHD series page')
+
+        seasons = []
+        for tab in soup.select('.season-list .seasons a[aria-controls]'):
+            panel_id = tab['aria-controls']
+            number = re.fullmatch(r'season-(\d+)', panel_id)
+            panel = soup.find(id=panel_id)
+            if not number or panel is None:
+                continue
+            season_number = int(number.group(1))
+            episodes = []
+            for anchor in panel.select('a[href]'):
+                episode_url = _catalog_url(anchor['href'])
+                episode_slug = urlsplit(episode_url).path.strip('/')
+                label = anchor.select_one('.episode')
+                if not episode_url or not _single_slug(episode_slug) or label is None:
+                    continue
+                title = label.get_text(' ', strip=True)
+                episode = re.search(r'\d+', title)
+                episodes.append({
+                    'id': None,
+                    'episode': int(episode.group()) if episode else None,
+                    'title': title,
+                    'url': episode_url,
+                    'slug': episode_slug,
+                })
+            seasons.append({
+                'season_number': season_number,
+                'number': season_number,
+                'name': tab.get_text(' ', strip=True),
+                'episodes': episodes,
+            })
+        return {
+            'title': heading.get_text(' ', strip=True),
+            'thumbnail': web_link(_meta(soup, 'og:image'), CATALOG_URL) or None,
+            'seasons': seasons,
+        }

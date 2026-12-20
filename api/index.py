@@ -1,12 +1,14 @@
 import asyncio
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
-from .egydead_api import EgyDeadAPI
+from .egydead_api import EgyDeadAPI, EgyDeadUnavailable
 from .faselhd_api import FaselhdAPI
 from .wecima_api import (
+    WecimaUnavailable,
     search as wecima_search,
     get_categories as wecima_categories,
     get_category_items as wecima_category_items,
@@ -39,7 +41,6 @@ from .video_resolver import VideoResolver, ResolvedVideo, media_extension
 from .media_files import attachment, check_public_request, download_media, file_type
 from fastapi.middleware.cors import CORSMiddleware
 
-from fastapi.responses import HTMLResponse, FileResponse, Response
 import os
 import httpx
 import uuid
@@ -48,6 +49,7 @@ import time
 
 app = FastAPI(title="Vortex Media API")
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+app.mount("/artwork", StaticFiles(directory=os.path.join(PROJECT_ROOT, "artwork")), name="artwork")
 PUBLIC_ASSETS = {
     "hls-1.6.13.min.js": "vendor/hls-1.6.13.min.js",
     "binance id  425075013.jpg": "binance id  425075013.jpg",
@@ -60,11 +62,15 @@ async def read_root():
 
 @app.get("/style.css")
 async def get_css():
-    return FileResponse(os.path.join(os.path.dirname(__file__), "..", "style.css"))
+    return FileResponse(os.path.join(PROJECT_ROOT, "style.css"), headers={"Cache-Control": "no-cache"})
 
 @app.get("/app.js")
 async def get_js():
-    return FileResponse(os.path.join(os.path.dirname(__file__), "..", "app.js"))
+    return FileResponse(os.path.join(PROJECT_ROOT, "app.js"), headers={"Cache-Control": "no-cache"})
+
+@app.get("/catalog.js")
+async def get_catalog():
+    return FileResponse(os.path.join(PROJECT_ROOT, "catalog.js"))
 
 @app.get("/akwam-worker.js")
 async def get_worker_js():
@@ -356,6 +362,8 @@ async def egydead_seasons(req: LinkRequest):
         loop = asyncio.get_event_loop()
         seasons = await loop.run_in_executor(None, egydead.get_seasons, req.url)
         return {"seasons": seasons}
+    except EgyDeadUnavailable as e:
+        raise HTTPException(status_code=502, detail="EgyDead seasons unavailable") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -366,6 +374,8 @@ async def egydead_episodes(req: LinkRequest):
         loop = asyncio.get_event_loop()
         episodes = await loop.run_in_executor(None, egydead.get_episodes, req.url)
         return {"episodes": episodes}
+    except EgyDeadUnavailable as e:
+        raise HTTPException(status_code=502, detail="EgyDead episodes unavailable") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -376,6 +386,8 @@ async def egydead_watch(req: LinkRequest):
         loop = asyncio.get_event_loop()
         watch_data = await loop.run_in_executor(None, egydead.get_watch_url, req.url)
         return watch_data
+    except EgyDeadUnavailable as e:
+        raise HTTPException(status_code=502, detail="EgyDead video unavailable") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -420,8 +432,8 @@ async def wecima_category(req: WecimaSlugRequest):
             None, wecima_category_items, req.slug, req.page
         )
         return {"items": items}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except WecimaUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
 
 @app.post("/api/wecima/detail")
 async def wecima_content_detail(req: LinkRequest):
@@ -430,8 +442,8 @@ async def wecima_content_detail(req: LinkRequest):
         loop = asyncio.get_event_loop()
         data = await loop.run_in_executor(None, wecima_detail, req.url)
         return data
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except WecimaUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
 
 @app.post("/api/wecima/series")
 async def wecima_series_detail(req: LinkRequest):
@@ -440,8 +452,8 @@ async def wecima_series_detail(req: LinkRequest):
         loop = asyncio.get_event_loop()
         data = await loop.run_in_executor(None, wecima_series, req.url)
         return data
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except WecimaUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
 
 @app.post("/api/wecima/episodes")
 async def wecima_season_episodes(req: WecimaSeasonRequest):
@@ -452,8 +464,8 @@ async def wecima_season_episodes(req: WecimaSeasonRequest):
             None, wecima_episodes, req.post_id, req.season
         )
         return {"episodes": episodes}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except WecimaUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
 
 @app.get("/api/wecima/homepage")
 async def wecima_homepage_ep(tab: str = "new"):
@@ -462,8 +474,8 @@ async def wecima_homepage_ep(tab: str = "new"):
         loop = asyncio.get_event_loop()
         items = await loop.run_in_executor(None, wecima_homepage, tab)
         return {"items": items}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except WecimaUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
 
 @app.get("/api/wecima/trends")
 async def wecima_trends_ep():
@@ -472,8 +484,8 @@ async def wecima_trends_ep():
         loop = asyncio.get_event_loop()
         items = await loop.run_in_executor(None, wecima_trends)
         return {"items": items}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except WecimaUnavailable as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
 
 # ------------------------------------------------------------------ #
 #  Sahid4u endpoints (server-side fallback)
@@ -572,16 +584,17 @@ async def faselhd_category_posts(req: FaselhdCategorySlugRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/faselhd/post/{post_id}")
-async def faselhd_post_detail(post_id: int):
-    """Get details for a FaselHD post by ID."""
+async def faselhd_post_detail(post_id: int, slug: str | None = None):
+    """New episode cards identify the player by slug before a post ID exists."""
     try:
-        loop = asyncio.get_event_loop()
-        detail = await loop.run_in_executor(None, faselhd.get_post_detail, post_id)
+        detail = await asyncio.to_thread(faselhd.get_post_detail, post_id, slug)
         if detail is None:
             raise HTTPException(status_code=404, detail="Post not found")
         return detail
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=502, detail="FaselHD title unavailable") from e
 
 @app.get("/api/faselhd/servers/{post_id}")
 async def faselhd_get_servers(post_id: int):
@@ -1381,40 +1394,51 @@ def _rewrite_hls(text: str, manifest_url: str, embed_referer: str) -> str:
 #  Image Proxy (for CORS-blocked thumbnails)
 # ------------------------------------------------------------------ #
 
+def _poster_type(data):
+    if data.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if data.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if data.startswith(b'RIFF') and data[8:12] == b'WEBP':
+        return 'image/webp'
+    if data.startswith((b'GIF87a', b'GIF89a')):
+        return 'image/gif'
+    if data[4:12] in (b'ftypavif', b'ftypavis'):
+        return 'image/avif'
+    return None
+
+
 @app.get("/api/proxy-image")
 async def proxy_image(url: str):
-    """Proxy an image through the server to bypass CORS restrictions."""
-    if not url:
-        raise HTTPException(status_code=400, detail="Missing 'url' parameter")
-
-    from urllib.parse import urlparse
-    parsed = urlparse(url)
-    if parsed.scheme not in ('http', 'https'):
-        raise HTTPException(status_code=400, detail="Invalid URL scheme")
-    if not parsed.hostname:
-        raise HTTPException(status_code=400, detail="Invalid URL")
-    hostname = parsed.hostname.lower()
-    blocked = ['localhost', '127.0.0.1', '0.0.0.0', '::1', '169.254']
-    if any(hostname.startswith(b) for b in blocked) or hostname.endswith('.local'):
-        raise HTTPException(status_code=403, detail="Access denied")
-
+    """Retry a poster that failed to load in the browser. Cache only real images."""
     try:
-        async with httpx.AsyncClient(follow_redirects=True, timeout=10.0) as client:
-            resp = await client.get(url, headers={
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Referer': url,
-            })
-            content_type = resp.headers.get('content-type', 'image/jpeg')
-            return StreamingResponse(
-                iter([resp.content]),
-                media_type=content_type,
-                headers={
-                    'Cache-Control': 'public, max-age=86400',
-                    'Access-Control-Allow-Origin': '*',
-                }
-            )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        source = httpx.URL(url)
+        if source.scheme not in ('http', 'https') or not source.host or source.userinfo:
+            raise HTTPException(400, 'Invalid image URL')
+        headers = {
+            'Accept': 'image/avif,image/webp,image/*',
+            'Referer': str(source.copy_with(path='/', query=None, fragment=None)),
+        }
+        async with httpx.AsyncClient(follow_redirects=True, max_redirects=4, timeout=8,
+                                     event_hooks={'request': [check_public_request]}) as client:
+            async with client.stream('GET', source, headers=headers) as response:
+                response.raise_for_status()
+                data = bytearray()
+                async for chunk in response.aiter_bytes(65536):
+                    data.extend(chunk)
+                    if len(data) > 4 * 1024 * 1024:
+                        raise HTTPException(413, 'Image is too large')
+        mime = _poster_type(data)
+        if not mime:
+            raise HTTPException(502, 'Poster unavailable')
+        return Response(bytes(data), media_type=mime, headers={
+            'Cache-Control': 'public, max-age=86400, s-maxage=86400',
+            'X-Content-Type-Options': 'nosniff',
+        })
+    except httpx.InvalidURL as exc:
+        raise HTTPException(400, 'Invalid image URL') from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, 'Poster unavailable') from exc
 
 # ------------------------------------------------------------------ #
 #  CORS Proxy (dumb pipe for client-side AkwamWorker fallback)

@@ -3,7 +3,7 @@ import re
 import warnings
 
 from bs4 import BeautifulSoup
-from .provider_links import web_link
+from .provider_links import card_poster, web_link
 from urllib.parse import urljoin, urlparse, quote_plus, unquote
 
 from requests import get
@@ -71,25 +71,69 @@ class AkwamAPI:
         if b'Just a moment...' in response.content or b'page-akwam' in response.content:
             raise RuntimeError('Akwam returned a landing page')
         results = {}
-        for href in re.findall(r"""href\s*=\s*["']([^"']+)["']""", response.content.decode(errors='replace'), re.I):
-            url = urljoin(response.url, html_lib.unescape(href)).split('#')[0]
+        soup = BeautifulSoup(response.content.decode(errors='replace'), 'html.parser')
+        for link in soup.select('a[href]'):
+            url = web_link(link['href'], response.url).split('#')[0]
             parsed = urlparse(url)
             if parsed.hostname != urlparse(response.url).hostname or parsed.scheme not in ('http', 'https'):
                 continue
             if not re.match(rf'^/{re.escape(section)}/[0-9]+(?:/|$)', parsed.path):
                 continue
-            name = unquote(parsed.path.rstrip('/').split('/')[-1]).replace('-', ' ').title()
-            results[url] = {'name': name, 'url': url}
+            if url in results:
+                continue
+            card = link.find_parent(class_='entry-box') or link
+            if section == 'episode':
+                card = link.find_parent(class_='bg-primary2') or card
+            title = card.select_one('h2, .entry-title' if section == 'episode' else '.entry-title')
+            image = card.find('img')
+            name = title.get_text(' ', strip=True) if title else ''
+            if not name and image:
+                name = image.get('alt', '').strip()
+            if not name:
+                name = unquote(parsed.path.rstrip('/').split('/')[-1]).replace('-', ' ').title()
+            item = {'name': name, 'url': url}
+            if section == 'episode':
+                label = image.get('alt', '') if image else ''
+                match = re.search(r'(?:الحلقة|حلقة|Episode)\s*(\d+)', name, re.I)
+                match = match or re.match(r'\s*(\d+)\s*:', label)
+                if match:
+                    item['episode'] = int(match[1])
+                    subtitle = re.sub(r'^\s*\d+\s*:\s*', '', label).strip()
+                    if subtitle:
+                        item['name'] = subtitle
+            poster = card_poster(card, response.url)
+            if poster:
+                item['poster'] = poster
+            year = card.select_one('.badge-secondary')
+            if year and re.fullmatch(r'(19|20)\d{2}', year.get_text(strip=True)):
+                item['year'] = year.get_text(strip=True)
+            results[url] = item
         return list(results.values())
 
     def search(self, query, type='movie', page=1):
         if type not in ('movie', 'series'):
             raise ValueError('Unknown content type')
         url = f'{self.base_url}/search?q={quote_plus(query)}&section={type}&page={page}'
-        return self._links(safe_get(url, timeout=12), type)
+        results = self._links(safe_get(url, timeout=12), type)
+        # Some searches match individual words, pushing complete matches off page one.
+        words = re.findall(r'\w+', query.casefold())
+        if len(words) > 1 and page == 1 and len(results) >= 20:
+            def relevant(items):
+                return [item for item in items if all(w in item['name'].casefold() for w in words)]
+            matches = relevant(results)
+            if not matches:
+                try:
+                    return relevant(self.search(max(words, key=len), type))
+                except Exception:
+                    return results  # Keep the original page if the extra request failed.
+            return matches
+        return results
 
     def get_episodes(self, series_url):
-        return self._links(safe_get(series_url), 'episode')[::-1]
+        episodes = self._links(safe_get(series_url), 'episode')
+        if all('episode' in item for item in episodes):
+            return sorted(episodes, key=lambda item: item['episode'])
+        return episodes[::-1]
 
     def get_qualities(self, content_url):
         """Parse quality tabs from an Akwam movie/series page.

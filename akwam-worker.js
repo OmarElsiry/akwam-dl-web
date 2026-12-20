@@ -1,9 +1,4 @@
-// ============================================================
-//  AkwamWorker — Client-Side Akwam Engine
-//  All Akwam fetching & parsing runs in the USER's browser.
-//  The server is never involved — Akwam sees each user's own IP.
-// ============================================================
-
+// Akwam browser fallback when the server adapter is unavailable.
 const AkwamWorker = (() => {
     // ── Config ────────────────────────────────────────────────
     const ENTRY_URL = 'https://akwam.ss/';
@@ -77,43 +72,55 @@ const AkwamWorker = (() => {
         return BASE_URL;
     }
 
-    // ── Search ────────────────────────────────────────────────
-    async function search(query, type = 'movie') {
-        const base = await resolveBaseUrl();
-        const q = encodeURIComponent(query);
-        const url = `${base}/search?q=${q}&section=${type}&page=1`;
-        const html = await corsFetch(url);
-        const pattern = new RegExp(`(${escapeRegex(base)}/${type}/\\d+/[^"\\s]+)`, 'g');
-        const matches = [...html.matchAll(pattern)];
-        const results = [];
-        const seen = new Set();
-        for (const m of matches) {
-            const matchUrl = m[1];
-            if (seen.has(matchUrl)) continue;
-            seen.add(matchUrl);
-            const name = matchUrl.split('/').pop().replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-            results.push({ name, url: matchUrl, source: 'akwam' });
+    // The same title often appears as a photo link and again as a heading.
+    function cards(html, base, type) {
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        const links = new Map();
+        for (const anchor of template.content.querySelectorAll('a[href]')) {
+            let url;
+            try { url = new URL(anchor.getAttribute('href'), base); } catch { continue; }
+            url.hash = '';
+            const [, section, id] = url.pathname.split('/');
+            if (url.origin !== new URL(base).origin || section !== type || !/^\d+$/.test(id)) continue;
+            if (links.has(url.href)) continue;
+            const element = anchor.closest(type === 'episode' ? '.bg-primary2' : '.entry-box') || anchor;
+            const heading = element.querySelector(type === 'episode' ? 'h2' : '.entry-title');
+            const img = element.querySelector('img');
+            const name = heading?.textContent.trim() || img?.alt || anchor.textContent.trim() ||
+                url.pathname.split('/').filter(Boolean).pop().replace(/-/g, ' ');
+            const entry = {name, url:url.href, source:'akwam', type};
+            const year = element.querySelector('.badge-secondary')?.textContent.trim();
+            if (/^(19|20)\d{2}$/.test(year)) entry.year = year;
+            const src = img?.dataset.src || img?.dataset.lazySrc || img?.dataset.original || img?.getAttribute('src');
+            if (src) {
+                try {
+                    const poster = new URL(src, base);
+                    if (['https:','http:'].includes(poster.protocol)) entry.poster = poster.href;
+                } catch { /* Keep the title even without artwork. */ }
+            }
+            if (type === 'episode') {
+                const number = name.match(/(?:الحلقة|حلقة|Episode)\s*(\d+)/i) || img?.alt.match(/^\s*(\d+)\s*:/);
+                if (number) entry.episode = Number(number[1]);
+                const subtitle = img?.alt.replace(/^\s*\d+\s*:\s*/, '').trim();
+                if (subtitle) entry.name = subtitle;
+            }
+            links.set(url.href, entry);
         }
-        return results;
+        return Array.from(links.values());
     }
 
-    // ── Episodes ──────────────────────────────────────────────
-    async function getEpisodes(seriesUrl) {
+    async function search(query, type = 'movie') {
         const base = await resolveBaseUrl();
-        const html = await corsFetch(seriesUrl);
-        const pattern = new RegExp(`(${escapeRegex(base)}/episode/\\d+[^"\\s]*)`, 'g');
-        const matches = [...html.matchAll(pattern)];
-        const episodes = [];
-        const seen = new Set();
-        for (const m of matches) {
-            const epUrl = m[1];
-            if (seen.has(epUrl)) continue;
-            seen.add(epUrl);
-            const name = epUrl.split('/').pop().replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-            episodes.push({ name, url: epUrl });
-        }
-        return episodes.reverse();
+        const url = `${base}/search?q=${encodeURIComponent(query)}&section=${type}&page=1`;
+        return cards(await corsFetch(url), base, type);
     }
+
+    async function getEpisodes(seriesUrl) {
+        const episodes = cards(await corsFetch(seriesUrl), seriesUrl, 'episode');
+        return episodes.every(ep => ep.episode) ? episodes.sort((a,b) => a.episode - b.episode) : episodes.reverse();
+    }
+
 
     // ── Qualities ─────────────────────────────────────────────
     async function getQualities(contentUrl) {

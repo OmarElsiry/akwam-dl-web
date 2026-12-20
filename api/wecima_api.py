@@ -1,10 +1,15 @@
-import re, json, base64
-import requests as _req
-from urllib.parse import quote_plus
-from bs4 import BeautifulSoup
-from .provider_links import web_link, download_links
+import base64
+import json
+import re
+from urllib.parse import quote_plus, urlsplit
 
-BASE = "https://wecima.cx"
+import requests as _req
+from bs4 import BeautifulSoup
+
+from .provider_links import download_links, web_link
+
+BASE = "https://wecima.tips"
+LEGACY_HOSTS = {"wecima.cx", "wecima.click"}
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -17,12 +22,16 @@ HEADERS = {
 }
 
 
-def _decode_url(data: str) -> str | None:
+class WecimaUnavailable(RuntimeError):
+    """The provider did not return the requested content."""
+
+
+def _decode_url(data: str, page_url: str = BASE) -> str | None:
     """Decode Wecima's base64-encoded URL."""
     if not data:
         return None
     if data.startswith(('https://', 'http://', '//', '/')):
-        return web_link(data, BASE) or None
+        return web_link(data, page_url) or None
     # Some pages omit the base64 prefix. A successful UTF-8 decode is
     # insufficient by itself, since a wrong prefix can also leave valid text.
     for encoded in (data, 'aHR0c' + data, 'aHR0c' + data.replace('+', ''),
@@ -30,42 +39,43 @@ def _decode_url(data: str) -> str | None:
         try:
             raw = base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)).decode()
             if raw.startswith(('https://', 'http://', '//')):
-                return web_link(raw, BASE) or None
+                return web_link(raw, page_url) or None
         except (ValueError, UnicodeError):
             continue
     return None
 
 
+def _response_text(response: _req.Response) -> str | None:
+    response.raise_for_status()
+    if response.headers.get("cf-mitigated") == "challenge" or response.is_redirect:
+        return None
+    markup = response.content.decode("utf-8", errors="replace")
+    return None if re.search(r'<title>\s*Just a moment\.\.\.\s*</title>', markup, re.I) else markup
+
+
 def _fetch(url: str, **kw) -> str | None:
     kw.setdefault("headers", HEADERS)
-    kw.setdefault("timeout", 30)
+    kw.setdefault("timeout", 12)
     try:
-        r = _req.get(url, **kw)
-        r.raise_for_status()
-        return r.content.decode("utf-8", errors="replace")
-    except Exception:
+        return _response_text(_req.get(url, **kw))
+    except _req.RequestException:
         return None
 
 
-def _post_json(url: str, data: dict) -> dict | None:
-    h = {**HEADERS, "Content-Type": "application/json",
-         "X-Requested-With": "XMLHttpRequest"}
-    try:
-        r = _req.post(url, json=data, headers=h, timeout=30)
-        r.raise_for_status()
-        return r.json()
-    except Exception:
-        return None
+def _page(url: str, operation: str) -> str:
+    html = _fetch(url)
+    if not html:
+        raise WecimaUnavailable(f"Wecima {operation} is unavailable")
+    return html
 
 
 def _post_form(url: str, form: dict) -> str | None:
     h = {**HEADERS, "Content-Type": "application/x-www-form-urlencoded",
          "X-Requested-With": "XMLHttpRequest"}
     try:
-        r = _req.post(url, data=form, headers=h, timeout=12)
-        r.raise_for_status()
-        return r.content.decode("utf-8", errors="replace")
-    except Exception:
+        r = _req.post(url, data=form, headers=h, timeout=12, allow_redirects=False)
+        return _response_text(r)
+    except _req.RequestException:
         return None
 
 
@@ -87,28 +97,39 @@ def search(query: str) -> list[dict]:
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         return _search_fallback(query)
     for item in payload["results"]:
-        istv = str(item.get("istv", 0)).lower() in ("1", "true")
-        slug = item.get("slug", "")
-        if not slug or not item.get("title"):
+        if not isinstance(item, dict):
             continue
+        slug = item.get("slug")
+        title = item.get("title")
+        if not isinstance(slug, str) or not slug or not isinstance(title, str) or not title.strip():
+            continue
+        kind = {"1": "series", "true": "series", "2": "episode"}.get(
+            str(item.get("istv", 0)).lower(), "movie")
         results.append({
-            "name": item.get("title", ""),
-            "url": f"{BASE}/{'watch' if istv == 0 else 'series'}/{slug}",
+            "name": title.strip(),
+            "url": f"{BASE}/{'series' if kind == 'series' else 'watch'}/{slug}",
             "slug": slug,
-            "year": str(item.get("year", "")).strip("()"),
-            "poster": web_link(item.get("image") or item.get("poster"), BASE),
-            "type": "movie" if istv == 0 else "series",
+            "year": str(item.get("year") or "").strip("()"),
+            "poster": _poster_url(item.get("image"), BASE) or _poster_url(item.get("poster"), BASE),
+            "type": kind,
             "source": "wecima",
         })
+    if payload["results"] and not results:
+        return _search_fallback(query)
     return results
 
 
 def _search_fallback(query: str) -> list[dict]:
-    """Fallback: scrape ?s= page."""
-    html = _fetch(f"{BASE}/?s={quote_plus(query)}", timeout=12)
-    if not html or 'Just a moment...' in html:
-        raise RuntimeError('Wecima search is unavailable')
-    return _parse_grid_items(html)
+    url = f"{BASE}/?s={quote_plus(query)}"
+    html = _page(url, "search")
+    items = _parse_grid_items(html, url)
+    if "Wecima-Card" in html:
+        # The current homepage may ignore the legacy ?s= parameter.
+        terms = query.casefold().split()
+        items = [item for item in items if all(t in item["name"].casefold() for t in terms)]
+        if not items:
+            raise WecimaUnavailable("Wecima returned its homepage instead of search results")
+    return items
 
 
 # ──────────────────────────────────────────────
@@ -147,97 +168,88 @@ def get_category_items(slug: str, page: int = 1) -> list[dict]:
         url = f"{BASE}/category/{slug}/"
     else:
         url = f"{BASE}/category/{slug}/page/{page}/"
-    html = _fetch(url)
-    if not html:
-        return []
-    return _parse_grid_items(html)
+    return _parse_grid_items(_page(url, "category"), url)
 
 
 def get_homepage_tab(tab: str = "new") -> list[dict]:
     """Homepage tabs: 'new' (default), 'movies', 'series', 'episodes'."""
-    urls = {
-        "new":      BASE + "/",
-        "movies":   BASE + "/movies",
-        "series":   BASE + "/seriestv",
-        "episodes": BASE + "/seriestv/episodes",
-    }
-    html = _fetch(urls.get(tab, BASE + "/"))
-    if not html:
-        return []
-    return _parse_grid_items(html)
+    paths = {"movies": "/movies", "series": "/seriestv", "episodes": "/seriestv/episodes"}
+    url = BASE + paths.get(tab, "/")
+    return _parse_grid_items(_page(url, "homepage"), url)
 
 
-def _parse_grid_items(html: str) -> list[dict]:
-    """Parse <div class='GridItem'> cards."""
+def _canonical_url(raw: str, page_url: str = BASE) -> str:
+    url = web_link(raw, page_url)
+    parts = urlsplit(url)
+    if parts.hostname in LEGACY_HOSTS:
+        return BASE + parts._replace(scheme="", netloc="").geturl()
+    return url
+
+
+def _poster_url(value, page_url: str) -> str:
+    if isinstance(value, list):
+        for candidate in value:
+            url = _poster_url(candidate, page_url)
+            if url:
+                return url
+        return ""
+    if isinstance(value, dict):
+        value = value.get("url") or value.get("contentUrl")
+    return _canonical_url(value, page_url) if isinstance(value, str) else ""
+
+
+def _parse_grid_items(html: str, page_url: str = BASE) -> list[dict]:
+    """Parse Wecima listing cards and their lazy-loaded images."""
     items = []
-    # Each GridItem is a nested div structure; find them by matching the opening
-    # <div class="GridItem"…> through to its closing </div> (depth tracking).
-    pos = 0
-    while True:
-        start = html.find('<div class="GridItem"', pos)
-        if start < 0:
-            break
-        depth = 1
-        p = start + 22
-        while depth > 0 and p < len(html):
-            if html[p:p+4] == "<div" and html[p+1:p+2] != "/":
-                depth += 1
-                p += 4
-            elif html[p:p+6] == "</div>":
-                depth -= 1
-                p += 6
-            else:
-                p += 1
-        block = html[start:p]
-        pos = p
-
-        # Link
-        link_m = re.search(r'<a[^>]*href="([^"]+)"', block)
-        if not link_m:
+    seen = set()
+    soup = BeautifulSoup(html, "html.parser")
+    for card in soup.select(".GridItem, .Wecima-Card"):
+        title = card.select_one("h2, .Wecima-Card__title")
+        link = card.select_one("a[href]")
+        if title is None or link is None:
             continue
-        href = web_link(link_m.group(1), BASE)
-        if not href:
+        href = _canonical_url(link["href"], page_url)
+        if not href or href in seen:
             continue
 
-        # Title from h2
-        title_m = re.search(r'<h2[^>]*>(.*?)</h2>', block, re.DOTALL)
-        name = ""
-        if title_m:
-            raw = title_m.group(1)
-            # Remove <span class="year"> tags entirely (including content)
-            raw = re.sub(r'<span[^>]*class="year"[^>]*>.*?</span>', "", raw)
-            name = re.sub(r'<[^>]+>', "", raw).strip()
+        year_element = title.select_one(".year")
+        year = ""
+        if year_element:
+            match = re.search(r"\b\d{4}\b", year_element.get_text())
+            year = match.group() if match else ""
+            year_element.decompose()
+        name = title.get_text(" ", strip=True)
+        if not name:
+            continue
 
-        # Poster (lazy-loaded via data-src)
         poster = ""
-        poster_m = re.search(r'data-src="([^"]+)"', block)
-        if poster_m:
-            poster = poster_m.group(1)
+        for selector, attr in (
+            ("[data-src]", "data-src"),
+            ("[data-lazy-src]", "data-lazy-src"),
+            ('[itemprop="thumbnailUrl"][content]', "content"),
+            ("img[src]", "src"),
+        ):
+            for element in card.select(selector):
+                poster = _poster_url(element[attr], page_url)
+                if poster:
+                    break
+            if poster:
+                break
         if not poster:
-            poster_m = re.search(r'data-lazy-src="([^"]+)"', block)
-            if poster_m:
-                poster = poster_m.group(1)
-        if not poster:
-            poster_m = re.search(r'<meta[^>]*itemprop="thumbnailUrl"[^>]*content="([^"]+)"', block)
-            if poster_m:
-                poster = poster_m.group(1)
+            lazy = card.select_one("[data-lazy-style]")
+            match = re.search(r"""url\(\s*['"]?([^'")]+)""", lazy["data-lazy-style"]) if lazy else None
+            if match:
+                poster = _poster_url(match[1].strip(), page_url)
 
-        # Year
-        year_m = re.search(r'<span class="year">\(?(\d{4})\)?</span>', block)
-        year = year_m.group(1) if year_m else ""
-
-        # Type
-        ctype = "series" if "/series/" in href else "movie"
-
-        if name:
-            items.append({
-                "name": name,
-                "url": href,
-                "poster": poster,
-                "year": year,
-                "type": ctype,
-                "source": "wecima",
-            })
+        seen.add(href)
+        items.append({
+            "name": name,
+            "url": href,
+            "poster": poster,
+            "year": year,
+            "type": "series" if urlsplit(href).path.startswith("/series/") else "movie",
+            "source": "wecima",
+        })
     return items
 
 
@@ -247,18 +259,17 @@ def _parse_grid_items(html: str) -> list[dict]:
 
 def get_content_detail(url: str) -> dict:
     """Scrape a /watch/… page for servers + downloads + metadata."""
-    html = _fetch(url)
-    if not html:
-        return {"metadata": {}, "servers": [], "downloads": []}
+    url = _canonical_url(url)
+    html = _page(url, "title page")
 
-    metadata = _extract_metadata(html)
-    servers = _extract_servers(html)
-    downloads = _extract_downloads(html)
+    metadata = _extract_metadata(html, url)
+    servers = _extract_servers(html, url)
+    downloads = _extract_downloads(html, url)
 
     return {"metadata": metadata, "servers": servers, "downloads": downloads}
 
 
-def _extract_metadata(html: str) -> dict:
+def _extract_metadata(html: str, page_url: str = BASE) -> dict:
     meta = {}
 
     # JSON-LD
@@ -292,7 +303,7 @@ def _extract_metadata(html: str) -> dict:
             if isinstance(rating, dict):
                 meta["rating"] = rating.get("ratingValue", "")
                 meta["ratingCount"] = rating.get("ratingCount", "")
-            meta["image"] = ld.get("thumbnailUrl", "") or ld.get("image", "")
+            meta["image"] = _poster_url(ld.get("thumbnailUrl"), page_url) or _poster_url(ld.get("image"), page_url)
         elif isinstance(ld, list):
             for entry in ld:
                 if isinstance(entry, dict) and entry.get("name"):
@@ -303,9 +314,15 @@ def _extract_metadata(html: str) -> dict:
 
     # <h1> fallback
     if not meta.get("name"):
-        h1_m = re.search(r'<h1[^>]*>(.*?)</h1>', html)
-        if h1_m:
-            meta["name"] = h1_m.group(1).strip()
+        heading = BeautifulSoup(html, "html.parser").select_one("h1.Hero__title, h1")
+        if heading:
+            meta["name"] = heading.get_text(" ", strip=True)
+
+    if not meta.get("image"):
+        soup = BeautifulSoup(html, "html.parser")
+        image = soup.select_one('meta[property="og:image"][content]')
+        if image:
+            meta["image"] = _poster_url(image["content"], page_url)
 
     return meta
 
@@ -323,16 +340,16 @@ def _reorder_servers(servers: list[dict]) -> list[dict]:
     return [s for _, s in sorted(enumerate(servers), key=lambda t: rank(t[1], t[0]))]
 
 
-def _extract_servers(html: str) -> list[dict]:
+def _extract_servers(html: str, page_url: str = BASE) -> list[dict]:
     """Extract streaming servers using multiple fallback patterns."""
     servers = []
 
     soup = BeautifulSoup(html, 'html.parser')
     seen = set()
     for element in soup.select('[data-url]'):
-        if element.has_attr('data-href') or 'download-item' in element.get('class', []):
+        if element.has_attr('data-href') or element.has_attr('download') or 'download-item' in element.get('class', []):
             continue
-        url = _decode_url(element.get('data-url'))
+        url = _decode_url(element.get('data-url'), page_url)
         if not url or url in seen:
             continue
         label = element.find('strong')
@@ -344,31 +361,22 @@ def _extract_servers(html: str) -> list[dict]:
             'url': url, 'xpage': element.get('data-xpage', ''),
         })
 
-    # ── Pattern 4: Any element with data-url attribute that base64 decodes ──
     if not servers:
-        for m in re.finditer(
-            r'data-url=["\']([a-zA-Z0-9+/=]+)["\']',
-            html
-        ):
-            url = _decode_url(m.group(1))
-            if url and url.startswith('http') and 'wecima' not in url:
-                servers.append({
-                    "name": f"Server {len(servers) + 1}",
-                    "url": url,
-                })
-
-    # ── Pattern 5: data-href attribute ──
-    if not servers:
-        for m in re.finditer(
-            r'data-href=["\']([a-zA-Z0-9+/=]+)["\']',
-            html
-        ):
-            url = _decode_url(m.group(1))
-            if url and url.startswith('http') and 'wecima' not in url:
-                servers.append({
-                    "name": f"Server {len(servers) + 1}",
-                    "url": url,
-                })
+        for attr in ("data-url", "data-href"):
+            for element in soup.select(f"[{attr}]"):
+                if element.has_attr("download"):
+                    continue
+                if {"download-item", "openLinkDown"}.intersection(element.get("class", [])):
+                    continue
+                raw = element[attr]
+                if not re.fullmatch(r"[A-Za-z0-9+/_=-]+", raw):
+                    continue
+                url = _decode_url(raw, page_url)
+                if url and url not in seen and "wecima" not in url:
+                    seen.add(url)
+                    servers.append({"name": f"Server {len(servers) + 1}", "url": url})
+            if servers:
+                break
 
     # ── Pattern 6: iframe src ──
     if not servers:
@@ -400,12 +408,12 @@ def _extract_servers(html: str) -> list[dict]:
     return _reorder_servers(servers)
 
 
-def _extract_downloads(html: str) -> list[dict]:
+def _extract_downloads(html: str, page_url: str = BASE) -> list[dict]:
     """Extract download links."""
     downloads = {}
     soup = BeautifulSoup(html, 'html.parser')
     for row in soup.select('.download-item[data-href], .openLinkDown[data-href]'):
-        url = _decode_url(row['data-href'])
+        url = _decode_url(row['data-href'], page_url)
         if not url:
             continue
         info = {}
@@ -416,7 +424,7 @@ def _extract_downloads(html: str) -> list[dict]:
             **info, 'url': url, 'name': info['resolution'] or 'Download',
             'xpage': row.get('data-xpage', ''),
         }
-    for item in download_links(html, BASE):
+    for item in download_links(html, page_url):
         downloads.setdefault(item['url'], item)
     return list(downloads.values())
 
@@ -427,16 +435,26 @@ def _extract_downloads(html: str) -> list[dict]:
 
 def get_series_detail(url: str) -> dict:
     """Scrape series page for metadata + season info."""
-    html = _fetch(url)
-    if not html:
-        return {"metadata": {}, "seasons": [], "episodes": []}
+    url = _canonical_url(url)
+    html = _page(url, "series page")
 
-    metadata = _extract_metadata(html)
+    metadata = _extract_metadata(html, url)
     post_id = _extract_series_post_id(html)
     seasons = _extract_seasons(html)
 
     # Parse episodes directly from the page
-    episodes = _extract_episodes_from_html(html)
+    episodes = _extract_episodes_from_html(html, url)
+
+    # Current series pages include their season lists in the initial HTML.
+    by_season = {}
+    for episode in episodes:
+        if "season" in episode:
+            by_season.setdefault(episode["season"], []).append(episode)
+    if by_season and all("season" in episode for episode in episodes):
+        seasons = [
+            {"season_number": n, "name": f"Season {n}", "episodes": by_season[n]}
+            for n in sorted(by_season)
+        ]
 
     if not seasons:
         num_seasons = metadata.get("numberOfSeasons") or 1
@@ -480,30 +498,27 @@ def _extract_seasons(html: str) -> list[dict]:
     return found
 
 
-def _extract_episodes_from_html(html: str) -> list[dict]:
+def _extract_episodes_from_html(html: str, page_url: str = BASE) -> list[dict]:
     """Parse episode links from the series page HTML."""
     episodes = []
     seen = set()
-    for ep_m in re.finditer(r'<episodetitle>(.*?)</episodetitle>', html):
-        pos = ep_m.start()
-        before = html[:pos]
-        a_pos = before.rfind("<a ")
-        if a_pos < 0:
+    soup = BeautifulSoup(html, "html.parser")
+    for title in soup.select('a[href] episodetitle, .Seasons--Episodes a[href*="/watch/"]'):
+        link = title if title.name == "a" else title.find_parent("a", href=True)
+        href = _canonical_url(link["href"], page_url)
+        if not href or href in seen:
             continue
-        tag = before[a_pos:]
-        href_m = re.search(r'href="([^"]+)"', tag)
-        if not href_m:
-            continue
-        href = href_m.group(1)
-        if not href.startswith("http"):
-            href = BASE + href
-        name = ep_m.group(1).strip()
-        if href not in seen:
-            seen.add(href)
-            episodes.append({
-                "name": name,
-                "url": href,
-            })
+        seen.add(href)
+        name = title.get_text(" ", strip=True) or link.get("title", "")
+        item = {"name": name, "url": href}
+        numbers = re.search(r'(?:^|-)s(\d+)-?e(\d+)(?:[-/]|$)', urlsplit(href).path, re.I)
+        if numbers:
+            item.update(season=int(numbers[1]), episode=int(numbers[2]))
+            if not item["name"]:
+                item["name"] = f"Episode {item['episode']}"
+        episodes.append(item)
+    if episodes and all("episode" in ep for ep in episodes):
+        return sorted(episodes, key=lambda ep: (ep["season"], ep["episode"]))
     return episodes[::-1]  # newest first → oldest first
 
 
@@ -514,22 +529,18 @@ def get_season_episodes(post_id: str, season: int = 1) -> list[dict]:
         "post_id": post_id,
     })
     if not html:
-        return []
+        raise WecimaUnavailable("Wecima episodes are unavailable")
 
     episodes = []
-    for m in re.finditer(
-        r'<a[^>]*href="((?:https?://[^"/]+)?/watch/[^"]+)"[^>]*>(.*?)</a>',
-        html,
-        re.DOTALL,
-    ):
-        href = m.group(1)
-        if not href.startswith("http"):
-            href = BASE + href
-        name = re.sub(r'<[^>]+>', "", m.group(2)).strip()
-        episodes.append({
-            "name": name or f"Episode {len(episodes) + 1}",
-            "url": href,
-        })
+    seen = set()
+    soup = BeautifulSoup(html, "html.parser")
+    for link in soup.select("a[href]"):
+        href = _canonical_url(link["href"])
+        if not urlsplit(href).path.startswith("/watch/") or href in seen:
+            continue
+        seen.add(href)
+        name = link.get_text(" ", strip=True)
+        episodes.append({"name": name or f"Episode {len(episodes) + 1}", "url": href})
     return episodes
 
 
@@ -538,7 +549,5 @@ def get_season_episodes(post_id: str, season: int = 1) -> list[dict]:
 # ──────────────────────────────────────────────
 
 def get_trends() -> list[dict]:
-    html = _fetch(BASE + "/trends")
-    if not html:
-        return []
-    return _parse_grid_items(html)
+    url = BASE + "/trends"
+    return _parse_grid_items(_page(url, "trends"), url)

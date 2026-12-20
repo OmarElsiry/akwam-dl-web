@@ -16,12 +16,15 @@ def run():
 
     class Response:
         status_code = 200
-        text = '<a href="https://sahid4u.com/film/rock-roll"><h3>Rock & Roll</h3></a>'
+        text = '''<a href="https://sahid4u.com/film/rock-roll">
+            <img src="/photos/rock.jpg"><h3>Rock & Roll</h3></a>'''
+        url = 'https://sahid4u.com/search?s=rock+%26+roll'
 
     with patch('curl_cffi.requests.get', return_value=Response()) as request:
         results = sahid4u_api.search('rock & roll')
     assert request.call_args.args[0].endswith('/search?s=rock+%26+roll')
     assert results[0]['url'] == 'https://sahid4u.com/film/rock-roll'
+    assert results[0]['poster'] == 'https://sahid4u.com/photos/rock.jpg'
 
     content_url = 'https://sahid4u.com/episode/example-episode'
     requested = []

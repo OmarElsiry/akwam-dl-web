@@ -1,11 +1,13 @@
 import html as html_lib
-import re, os, time
-from urllib.parse import unquote, urljoin, urlparse, quote_plus
+import os
+import re
+import time
+from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlsplit
+
 import requests
 from bs4 import BeautifulSoup
-from .provider_links import web_link
 
-FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY")
+from .provider_links import card_poster, web_link
 
 VIDEO_HOSTS = [
     'uqload', 'dood', 'streamtape', 'upstream', 'vidoza', 'voe.sx',
@@ -19,546 +21,297 @@ VIDEO_HOSTS = [
 
 TRAILER_HOSTS = ('youtube.com', 'youtu.be', 'vimeo.com')
 
-SKIP_URL_PARTS = ['/type/', '?s=', '/page/', '/dmca', '#', '/wp-', '/feed']
-
-HEADERS = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'Accept-Language': 'en-US,en;q=0.5',
+BASE = "https://tv11.egydead.live"
+ANNOUNCEMENTS_URL = "https://t.me/s/egydead2"
+ARCHIVE_HOSTS = {
+    "egydead.com", "egydead.live", "egydead.skin", "egydead.life", "egydead.org",
+    "egydead.video", "egydead.fyi", "egydead.watch", "a.egydead.watch",
+    "egydead.media", "a1.egydead.media",
 }
+TITLE_PREFIXES = {"/episode/": "episode", "/season/": "season", "/serie/": "series",
+                  "/series/": "series", "/assembly/": "collection"}
+NON_TITLE_ROOTS = {
+    "category", "departments", "dmca", "episod", "feed", "h2", "movies",
+    "page", "search", "tag", "type", "wp-admin", "year",
+}
+TIMEOUT = 7
+
+
+class EgyDeadUnavailable(RuntimeError):
+    """The provider did not make the requested content available."""
 
 
 class EgyDeadAPI:
-    """Scrapes egydead.skin for Arabic-dubbed/subbed movies and series.
-
-    Uses Firecrawl as primary scraper (bypasses Cloudflare),
-    with cloudscraper and curl_cffi fallbacks.
-    """
+    """Read EgyDead's public titles, watch form, and official announcements."""
 
     def __init__(self):
-        self._fc = None
-        self.search_base = "https://egydead.skin"
+        self.search_base = BASE
         self._cache = {}
         self._watch_cache = {}
-        self._cs = None
-        self._curl = None
+        self._fc = None
+
+    @staticmethod
+    def _provider_host(host):
+        return host in ARCHIVE_HOSTS or re.fullmatch(r"tv\d*\.egydead\.live", host or "") is not None
+
+    def _title_link(self, raw, page_url):
+        url = web_link(raw, page_url)
+        parts = urlsplit(url)
+        segments = parts.path.strip("/").split("/")
+        if not self._provider_host(parts.hostname) or not segments[0]:
+            return ""
+        if segments[0] in NON_TITLE_ROOTS or segments[0].startswith("wp-") or parts.query or parts.fragment:
+            return ""
+        if any(part in parts.path for part in ("/page/", "/feed/")):
+            return ""
+        type_prefix = f"/{segments[0]}/"
+        if type_prefix in TITLE_PREFIXES:
+            if len(segments) != 2:
+                return ""
+        elif len(segments) != 1:
+            return ""
+        return parts._replace(scheme="https", path=parts.path.rstrip("/") + "/").geturl()
+
+    @staticmethod
+    def _response_page(response):
+        if not response.ok or response.headers.get("cf-mitigated") == "challenge":
+            return "", ""
+        markup = response.content.decode("utf-8", errors="replace")
+        if re.search(r"<title>\s*Just a moment\.\.\.", markup, re.I):
+            return "", ""
+        return response.url, markup
 
     def _get_firecrawl(self):
-        if not FIRECRAWL_API_KEY:
+        key = os.environ.get("FIRECRAWL_API_KEY")
+        if not key:
             return None
         if self._fc is None:
             try:
                 from firecrawl import Firecrawl
-                self._fc = Firecrawl(api_key=FIRECRAWL_API_KEY)
-            except Exception:
-                self._fc = False
-        return self._fc if self._fc else None
+                self._fc = Firecrawl(api_key=key, timeout=TIMEOUT, max_retries=0)
+            except (ImportError, ValueError):
+                return None
+        return self._fc
 
-    def _get_cloudscraper(self):
-        if self._cs is None:
-            try:
-                import cloudscraper
-                self._cs = cloudscraper.create_scraper()
-            except Exception:
-                self._cs = False
-        return self._cs if self._cs else None
-
-    def _get_curl(self):
-        if self._curl is None:
-            try:
-                from curl_cffi import requests as curl_req
-                self._curl = curl_req
-            except Exception:
-                self._curl = False
-        return self._curl if self._curl else None
-
-    # ------------------------------------------------------------------ #
-    #  Multi-strategy fetch (Firecrawl -> Playwright -> curl -> cloudscraper)
-    # ------------------------------------------------------------------ #
-
-    def _fc_scrape(self, url, formats, timeout=45000, wait_for=6000):
-        """Scrape via Firecrawl with retry/backoff (handles intermittent
-        Cloudflare 'document_antibot' errors)."""
-        fc = self._get_firecrawl()
-        if not fc:
-            return None
-        last_err = None
-        for attempt in range(3):
-            try:
-                result = fc.scrape(
-                    url, formats=formats, timeout=timeout, wait_for=wait_for
-                )
-                return result
-            except Exception as e:
-                last_err = e
-                # Back off before retrying — Cloudflare throttles bursts.
-                time.sleep(2 * (attempt + 1))
-        if last_err:
-            print(f"[EgyDead] Firecrawl failed for {url[:70]}: {last_err}")
-        return None
-
-    def _fc_result_text(self, result):
-        """Return (markdown, html) from a Firecrawl result object."""
-        if not result:
-            return '', ''
-        md = getattr(result, 'markdown', '') or ''
-        if isinstance(result, dict):
-            html = result.get('html', '') or ''
-        else:
-            html = getattr(result, 'html', '') or ''
-        return md, html
-
-    def _fetch_playwright(self, url, timeout_ms=25000):
-        """Fetch a page with a real headless Chromium browser. This executes
-        JavaScript, so it can clear Cloudflare's 'Just a moment...' JS challenge
-        on environments whose IP isn't hard-blocked (e.g. a normal user machine,
-        unlike a flagged datacenter IP). Returns rendered HTML or ''.
-        """
+    def _fetch_with_firecrawl(self, url):
+        client = self._get_firecrawl()
+        if client is None:
+            return "", ""
         try:
-            from playwright.sync_api import sync_playwright
+            document = client.scrape(url, formats=["html"], timeout=TIMEOUT * 1000, proxy="basic")
+            metadata = document.metadata
+            page_url = metadata.url or metadata.source_url or url
+            html = document.html or ""
         except Exception:
-            return ''
+            return "", ""
+        if (metadata.status_code not in (None, 200) or not self._provider_host(urlsplit(page_url).hostname)
+                or re.search(r"<title>\s*Just a moment\.\.\.", html, re.I)):
+            return "", ""
+        return page_url, html
+
+    def _fetch(self, url, timeout=TIMEOUT):
+        if not self._provider_host(urlsplit(url).hostname):
+            return "", ""
         try:
-            with sync_playwright() as p:
-                browser = p.chromium.launch(headless=True)
-                context = browser.new_context(
-                    user_agent=(
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/120.0.0.0 Safari/537.36"
-                    ),
-                    viewport={"width": 1280, "height": 720},
-                )
-                page = context.new_page()
-
-                # Block heavy/ad/tracker requests to speed up the challenge.
-                def _route(route):
-                    u = route.request.url
-                    if any(d in u for d in (
-                        'doubleclick.net', 'googlesyndication.com',
-                        'google-analytics.com', 'googletagmanager.com',
-                        'facebook.net', 'exoclick.com', 'popads.net',
-                    )):
-                        route.abort()
-                        return
-                    route.continue_()
-
-                page.route("**/*", _route)
-
-                try:
-                    page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-                except Exception:
-                    pass
-
-                # Poll for real content (Cloudflare challenge resolves to it).
-                deadline = time.time() + max(8, min(18, timeout_ms / 1500))
-                while time.time() < deadline:
-                    html = page.content()
-                    if 'movieItem' in html or 'Just a moment' not in html and len(html) > 5000:
-                        browser.close()
-                        return html
-                    page.wait_for_timeout(1000)
-
-                html = page.content()
-                browser.close()
-                # Return only if it looks like real content, not the challenge.
-                if 'Just a moment' in html or len(html) < 2000:
-                    return ''
-                return html
-        except Exception as e:
-            print(f"[EgyDead] Playwright fetch failed for {url[:70]}: {e}")
-            return ''
-
-    @staticmethod
-    def _html_to_md(html: str) -> str:
-        """Turn anchor tags into markdown-style links so the existing markdown
-        parsers can consume HTML fetched by the browser fallback."""
-        if not html:
-            return ''
-        out = []
-        for url, inner in re.findall(
-            r'<a[^>]+href=["\'](https?://[^"\']+)["\'][^>]*>(.*?)</a>',
-            html, re.DOTALL | re.IGNORECASE,
-        ):
-            text = re.sub(r'<[^>]+>', ' ', inner)
-            text = re.sub(r'\s+', ' ', text).strip()
-            if text:
-                out.append(f'[{text}]({url} "{text}")')
-        return '\n'.join(out)
-
-    def _fetch(self, url, timeout=20):
-        """Try multiple strategies to fetch a page."""
-        # Most search pages already contain complete HTML cards.
-        try:
-            response = requests.get(url, timeout=min(timeout, 8))
-            if response.ok and 'movieItem' in response.text:
-                return self._html_to_md(response.text), response.text
+            response = requests.get(url, timeout=timeout)
+        except requests.Timeout:
+            return self._fetch_with_firecrawl(url)
         except requests.RequestException:
-            pass
+            return "", ""
 
-        # Strategy 1: Firecrawl (handles Cloudflare via API), with retry.
-        result = self._fc_scrape(url, ['markdown', 'html'])
-        md, html = self._fc_result_text(result)
-        if 'movieItem' in html or len(md) > 500:
-            return md, html
+        page_url, html = self._response_page(response)
+        if self._provider_host(urlsplit(page_url).hostname):
+            return page_url, html
+        if response.status_code in (502, 504) and self._provider_host(urlsplit(response.url).hostname):
+            if response.headers.get("cf-mitigated") != "challenge":
+                return self._fetch_with_firecrawl(response.url)
+        return "", ""
 
-        # Strategy 2: Playwright real browser (bypasses JS Cloudflare challenge).
-        ph = self._fetch_playwright(url, timeout_ms=timeout * 1000)
-        if ph:
-            return self._html_to_md(ph), ph
-
-        # Strategy 3: curl_cffi with Chrome impersonation
-        curl = self._get_curl()
-        if curl:
-            try:
-                r = curl.get(url, impersonate='chrome120', headers=HEADERS, timeout=timeout)
-                if r.status_code == 200:
-                    html = r.text
-                    if 'movieItem' in html or len(html) > 2000:
-                        return self._html_to_md(html), html
-            except Exception:
-                pass
-
-        # Strategy 4: cloudscraper (handles basic Cloudflare)
-        cs = self._get_cloudscraper()
-        if cs:
-            try:
-                r = cs.get(url, headers=HEADERS, timeout=timeout)
-                if r.status_code == 200:
-                    html = r.text
-                    if 'movieItem' in html or len(html) > 2000:
-                        return self._html_to_md(html), html
-            except Exception:
-                pass
-
-        return '', ''
-
-    def _fetch_watch_page(self, url: str, timeout=20) -> str:
-        """Submit the site's watch form so real servers are rendered."""
-        curl = self._get_curl()
-        if curl:
-            try:
-                r = curl.post(
-                    url, data={'View': '1'}, impersonate='chrome120',
-                    headers=HEADERS, timeout=timeout,
-                )
-                if r.status_code == 200 and 'serversList' in r.text:
-                    return r.text
-            except Exception:
-                pass
-
-        cs = self._get_cloudscraper()
-        if cs:
-            try:
-                r = cs.post(url, data={'View': '1'}, headers=HEADERS, timeout=timeout)
-                if r.status_code == 200 and 'serversList' in r.text:
-                    return r.text
-            except Exception:
-                pass
-        return ''
-
-    # ------------------------------------------------------------------ #
-    #  Search
-    # ------------------------------------------------------------------ #
+    def _fetch_watch_page(self, url, data):
+        if not self._provider_host(urlsplit(url).hostname):
+            return "", ""
+        try:
+            page_url, html = self._response_page(requests.post(url, data=data, timeout=TIMEOUT))
+        except requests.RequestException:
+            return "", ""
+        return (page_url, html) if self._provider_host(urlsplit(page_url).hostname) else ("", "")
 
     def search(self, query: str) -> list:
-        """Search EgyDead for any content type."""
+        """Search the catalogue, then check official announcements when unavailable."""
         search_url = f"{self.search_base}/?s={quote_plus(query)}"
         if search_url in self._cache:
             return self._cache[search_url]
 
-        md, html = self._fetch(search_url)
-        if html and 'movieItem' in html:
-            soup = BeautifulSoup(html, 'html.parser')
-            cards = []
-            for card in soup.select('.movieItem a[href]'):
-                href = web_link(card['href'], self.search_base)
-                heading = card.select_one('.BottomTitle, h1, h2, h3')
-                title = card.get('title') or (heading or card).get_text(' ', strip=True)
-                if href and title:
-                    cards.append(f'[{title}]({href} "{title.replace(chr(34), chr(39))}")')
-            if cards:
-                md = '\n'.join(cards)
-        res = self._parse_search_results(md, html)
-        if not md and not html:
-            raise RuntimeError('EgyDead is unavailable')
-        if res:
-            self._cache[search_url] = res
-        return res
+        page_url, html = self._fetch(search_url)
+        page_url = page_url or search_url
+        is_search = parse_qs(urlsplit(page_url).query).get("s") == [query] or "نتائج البحث" in html
+        if html and is_search:
+            results = self._parse_search_results("", html, page_url)
+            if results or "نتائج البحث" in html or "search-no-results" in html:
+                if results:
+                    self._cache[search_url] = results
+                return results
 
-    def _parse_search_results(self, markdown: str, html: str = '') -> list:
-        """Parse search result links from markdown, enriched with thumbnails from HTML."""
-        results = []
-        seen = set()
+        announcements = self._search_announcements(query)
+        if not announcements:
+            raise EgyDeadUnavailable("EgyDead search is unavailable")
+        return announcements
 
-        # ── Extract thumbnail map from HTML ──
-        thumb_map = {}
-        if html:
-            for m in re.finditer(
-                r'<li[^>]*class=["\'][^"\']*movieItem[^"\']*["\'][^>]*>\s*'
-                r'<a[^>]*href=["\']([^"\']+)["\'][^>]*>\s*'
-                r'<img[^>]*src=["\']([^"\']+)["\']',
-                html, re.DOTALL | re.IGNORECASE
-            ):
-                link_url = m.group(1).rstrip('/') + '/'
-                thumb_url = m.group(2).strip()
-                if thumb_url and not thumb_url.endswith('.svg'):
-                    thumb_map[link_url] = thumb_url
-
-            if not thumb_map:
-                for m in re.finditer(
-                    r'<a[^>]*href=["\']([^"\']+)["\'][^>]*>\s*'
-                    r'(?:<[^>]*>\s*)*'
-                    r'<img[^>]*src=["\']([^"\']+)["\']',
-                    html, re.DOTALL | re.IGNORECASE
-                ):
-                    link_url = m.group(1).rstrip('/') + '/'
-                    thumb_url = m.group(2).strip()
-                    if thumb_url and 'egydead' in link_url and not thumb_url.endswith('.svg'):
-                        thumb_map[link_url] = thumb_url
-
-        # ── Parse links from markdown ──
-        pattern = r'\]\((https?://[^\s)]+)(?:\s+"([^"]+)")?\)'
-
-        for url, hover_title in re.findall(pattern, markdown):
-            url = url.rstrip('/') + '/'
-
-            # Search pages include the whole navigation in their markdown.
-            # Real result cards are the links that have poster thumbnails.
-            if thumb_map and url not in thumb_map:
+    def _parse_search_results(self, markdown: str, html: str = "", page_url: str = BASE) -> list:
+        """Parse title cards and their artwork against the fetched site address."""
+        fallback_names = {
+            url.rstrip("/"): title
+            for url, title in re.findall(r'\]\((https?://[^\s)]+)\s+"([^"]+)"\)', markdown)
+        }
+        soup = BeautifulSoup(html, "html.parser")
+        results = {}
+        for card in soup.select(".movieItem"):
+            if card.find_parent(class_="pin-posts-list"):
                 continue
+            title = card.select_one(".BottomTitle, h1, h2, h3")
+            for link in card.select("a[href]"):
+                url = self._title_link(link["href"], page_url)
+                if not url or url in results:
+                    continue
+                name = link.get("title") or (title.get_text(" ", strip=True) if title else "")
+                name = name or fallback_names.get(url.rstrip("/")) or self._slug_title(url)
+                item = {"name": name.strip(), "url": url, "type": self._classify_url(url), "source": "egydead"}
+                poster = card_poster(card, page_url)
+                if poster:
+                    item["thumbnail"] = poster
+                results[url] = item
+                break
+        return list(results.values())
 
-            slug = url.rstrip('/').split('/')[-1]
-            if hover_title:
-                name = hover_title.strip()
-            else:
-                name = unquote(slug).replace('-', ' ').strip()
+    def _search_announcements(self, query):
+        try:
+            page_url, html = self._response_page(requests.get(
+                ANNOUNCEMENTS_URL, params={"q": query}, timeout=TIMEOUT,
+            ))
+        except requests.RequestException:
+            return []
+        if not html or urlsplit(page_url).hostname != "t.me":
+            return []
+        return self._parse_announcements(html)
 
-            if 'egydead' in slug.lower() and '.' in slug:
+    def _parse_announcements(self, html):
+        soup = BeautifulSoup(html, "html.parser")
+        results = {}
+        for message in reversed(soup.select('.tgme_widget_message[data-post^="egydead2/"]')):
+            text = message.select_one(".tgme_widget_message_text")
+            if not text:
                 continue
-            if 'egydead' in name.lower() and '.' in name:
-                continue
-
-            skip = False
-            for part in SKIP_URL_PARTS:
-                if part in url:
-                    skip = True
+            photo = message.select_one(".tgme_widget_message_photo_wrap[style]")
+            poster = ""
+            if photo:
+                match = re.search(r"""background-image:\s*url\(['"]?([^)'"]+)""", photo["style"])
+                if match:
+                    poster = web_link(match.group(1), ANNOUNCEMENTS_URL)
+            for emoji in text.select("tg-emoji, .emoji"):
+                emoji.decompose()
+            headline = []
+            for part in text.children:
+                if part.name == "br":
                     break
-
-            if name and url not in seen and not skip:
-                seen.add(url)
-                ctype = self._classify_url(url)
-
-                entry = {
-                    'name': name.strip(),
-                    'url': url,
-                    'type': ctype,
-                    'source': 'egydead'
+                headline.append(part.get_text() if part.name else str(part))
+            name = self._clean_title("".join(headline).strip())
+            for link in text.select("a[href]"):
+                url = self._title_link(link["href"], ANNOUNCEMENTS_URL)
+                if not url or url in results:
+                    continue
+                label = name or self._slug_title(url)
+                before_link = link.previous_sibling
+                if isinstance(before_link, str):
+                    variant = re.search(r"(مترجمة?|مدبلجة?)\s*:\s*$", before_link)
+                    if variant:
+                        label = f"{label} ({variant[1]})"
+                results[url] = {
+                    "name": label,
+                    "url": url,
+                    "source": "egydead",
+                    "type": self._classify_url(url),
+                    "catalogue_only": True,
                 }
-                if url in thumb_map:
-                    entry['thumbnail'] = thumb_map[url]
-                results.append(entry)
-        return results
+                post_id = message["data-post"].split("/")[-1]
+                if post_id.isascii() and post_id.isdecimal():
+                    results[url]["announcement_url"] = f"https://t.me/egydead2/{post_id}"
+                if poster:
+                    results[url]["thumbnail"] = poster
+        return list(results.values())
 
-    # ------------------------------------------------------------------ #
-    #  Navigation helpers
-    # ------------------------------------------------------------------ #
-
-    def _scrape_md(self, url: str) -> str:
-        """Fetch and return markdown from a page."""
-        cache_key = f"md:{url}"
+    def _navigation(self, url, kind):
+        requested_url = self._title_link(url, self.search_base)
+        cache_key = (kind, requested_url)
         if cache_key in self._cache:
             return self._cache[cache_key]
-        try:
-            response = requests.get(url, timeout=8)
-            if response.ok and ('/episode/' in response.text or '/season/' in response.text):
-                md = self._html_to_md(response.text)
-                if md:
-                    self._cache[cache_key] = md
-                    return md
-        except requests.RequestException:
-            pass
-
-        # Strategy 1: Firecrawl markdown
-        fc = self._get_firecrawl()
-        if fc:
-            try:
-                result = fc.scrape(url, formats=['markdown'], timeout=45000, wait_for=6000)
-                md = getattr(result, 'markdown', '') or ''
-                if md:
-                    self._cache[cache_key] = md
-                    return md
-            except Exception:
-                pass
-        # Strategy 2: Firecrawl HTML -> markdown
-        if fc:
-            try:
-                result = fc.scrape(url, formats=['html'], timeout=45000, wait_for=6000)
-                html = (result.get('html', '') if isinstance(result, dict)
-                        else getattr(result, 'html', '')) or ''
-                if html:
-                    md = self._html_to_md(html)
-                    if md:
-                        self._cache[cache_key] = md
-                        return md
-            except Exception:
-                pass
-        # Strategy 3: Playwright real browser -> markdown
-        ph = self._fetch_playwright(url, timeout_ms=25000)
-        if ph:
-            md = self._html_to_md(ph)
-            if md:
-                self._cache[cache_key] = md
-                return md
-        # Strategy 4: direct fetch fallback
-        md, html = self._fetch(url)
-        res = md or self._html_to_md(html) or html
-        self._cache[cache_key] = res
-        return res
+        page_url, html = self._fetch(requested_url)
+        if not html or not self._title_link(page_url, requested_url):
+            raise EgyDeadUnavailable("EgyDead title page is unavailable")
+        soup = BeautifulSoup(html, "html.parser")
+        items = {}
+        for link in soup.select("a[href]"):
+            href = self._title_link(link["href"], page_url)
+            if not href or self._classify_url(href) != kind or href in items:
+                continue
+            if link.find_parent(["nav", "footer"]) or link.find_parent(class_="pin-posts-list"):
+                continue
+            heading = link.select_one(".BottomTitle, h1, h2, h3")
+            name = link.get("title") or (heading or link).get_text(" ", strip=True) or self._slug_title(href)
+            items[href] = {"name": name, "url": href}
+        result = list(items.values())
+        if kind == "episode":
+            result.reverse()
+        if result:
+            self._cache[cache_key] = result
+        return result
 
     def get_seasons(self, series_url: str) -> list:
-        """Return seasons for a series page."""
-        cache_key = f"seasons:{series_url}"
-        if cache_key in self._cache:
-            return self._cache[cache_key]
-        md = self._scrape_md(series_url)
-        res = self._parse_links_by_type(md, '/season/')
-        self._cache[cache_key] = res
-        return res
+        return self._navigation(series_url, "season")
 
     def get_episodes(self, season_url: str) -> list:
-        """Return episodes for a season page (oldest first)."""
-        cache_key = f"episodes:{season_url}"
-        if cache_key in self._cache:
-            return self._cache[cache_key]
-
-        md = self._scrape_md(season_url)
-
-        # Check if we got redirected to homepage
-        is_homepage = "ايجي ديد" in md[:500] and "مشاهدة" not in md[:500] and "نتائج البحث" not in md[:500]
-
-        if is_homepage:
-            slug = season_url.rstrip('/').split('/')[-1]
-            query = slug.replace('-', ' ')
-            if 'season' in query: query = query.split('season')[0].strip()
-            if 'episode' in query: query = query.split('episode')[0].strip()
-
-            search_results = self.search(query)
-            episodes = [r for r in search_results if r['type'] == 'episode']
-            if not episodes:
-                episodes = [{'name': r['name'], 'url': r['url']} for r in search_results if '/episode/' in r['url']]
-
-            if episodes:
-                res = episodes[::-1]
-                self._cache[cache_key] = res
-                return res
-
-        episodes = self._parse_links_by_type(md, '/episode/')
-        res = episodes[::-1]
-        self._cache[cache_key] = res
-        return res
-
-    def _parse_links_by_type(self, markdown: str, type_filter: str) -> list:
-        """Extract links from markdown that match a specific URL path."""
-        items = []
-        seen = set()
-        pattern = r'\]\((https?://[^\s)]+)(?:\s+"([^"]+)")?\)'
-
-        for link, hover_title in re.findall(pattern, markdown):
-            link = link.rstrip('/') + '/'
-            # The global navigation contains category roots such as
-            # ``https://egydead.com/season/`` and ``/episode/``. They match the
-            # path substring but are not playable content entries.
-            if urlparse(link).path.rstrip('/') == type_filter.rstrip('/'):
-                continue
-            if hover_title:
-                name = hover_title.strip()
-            else:
-                slug = link.rstrip('/').split('/')[-1]
-                name = unquote(slug).replace('-', ' ').strip()
-
-            if name and link not in seen and type_filter in link:
-                seen.add(link)
-                items.append({'name': name, 'url': link})
-        return items
-
-    # ------------------------------------------------------------------ #
-    #  Watch / Stream URL extraction
-    # ------------------------------------------------------------------ #
+        return self._navigation(season_url, "episode")
 
     def get_watch_url(self, content_url: str) -> dict:
-        """Scrape a movie/episode page and return embed or direct video URLs."""
-        cache_key = f"watch:{content_url}"
-        cached = self._watch_cache.get(cache_key)
+        """Extract playback and downloads from a title's public watch form."""
+        content_url = self._title_link(content_url, self.search_base)
+        cached = self._watch_cache.get(content_url)
         if cached and time.monotonic() - cached[0] < 90:
             return cached[1]
 
-        servers, downloads, direct_urls = [], [], []
-
-        # Attempt 1: Fetch with Firecrawl (raw HTML)
-        fc = self._get_firecrawl()
-        if fc:
-            try:
-                result = fc.scrape(content_url, formats=['html'])
-                html = result.get('html', '') if isinstance(result, dict) else getattr(result, 'html', '')
-                html = html or ''
-                servers, downloads, direct_urls = self._extract_from_html(
-                    html, content_url)
-            except Exception:
-                pass
-
-        # Attempt 2: Fetch with Firecrawl + click action
-        if not servers and not direct_urls and fc:
-            try:
-                result = fc.scrape(content_url, formats=['html'], actions=[
-                    {"type": "click", "selector": ".watchNow button"},
-                    {"type": "wait", "milliseconds": 500},
-                ])
-                html2 = result.get('html', '') if isinstance(result, dict) else getattr(result, 'html', '')
-                html2 = html2 or ''
-                if html2:
-                    servers, downloads, direct_urls = self._extract_from_html(
-                        html2, content_url)
-            except Exception:
-                pass
-
-        # Attempt 3: Firecrawl + click server tab
-        if not servers and not direct_urls and fc:
-            try:
-                result = fc.scrape(content_url, formats=['html'], actions=[
-                    {"type": "click", "selector": "ul.serversList li:first-child"},
-                    {"type": "wait", "milliseconds": 800},
-                ])
-                html3 = result.get('html', '') if isinstance(result, dict) else getattr(result, 'html', '')
-                html3 = html3 or ''
-                if html3:
-                    servers, downloads, direct_urls = self._extract_from_html(
-                        html3, content_url)
-            except Exception:
-                pass
-
-        # Attempt 4: Submit the site's View=1 form. A normal GET only exposes
-        # the trailer; the POST renders the actual watch/download servers.
+        page_url, html = self._fetch(content_url)
+        if not html or not self._title_link(page_url, content_url):
+            raise EgyDeadUnavailable("EgyDead title page is unavailable")
+        servers, downloads, direct_urls = self._extract_from_html(html, page_url)
         if not servers and not direct_urls:
-            html = self._fetch_watch_page(content_url, timeout=15)
-            if not html:
-                _, html = self._fetch(content_url, timeout=15)
-            if html:
-                s2, d2, u2 = self._extract_from_html(html, content_url)
-                if s2 or d2 or u2:
-                    servers, downloads, direct_urls = s2, d2, u2
+            soup = BeautifulSoup(html, "html.parser")
+            form = soup.select_one('.watchNow form[method="post" i]')
+            if form:
+                action = web_link(form.get("action") or page_url, page_url)
+                data = {field["name"]: field.get("value", "") for field in form.select('input[type="hidden"][name]')}
+                data.setdefault("View", "1")
+                watch_url, watch_html = self._fetch_watch_page(action, data)
+                if watch_html:
+                    page_url = watch_url
+                    servers, watch_downloads, direct_urls = self._extract_from_html(watch_html, page_url)
+                    downloads = watch_downloads or downloads
+                elif not downloads:
+                    raise EgyDeadUnavailable("EgyDead watch servers are unavailable")
 
-        ret = {
-            'servers': servers,
-            'downloads': downloads,
-            'direct_urls': direct_urls[:3],
-            'page_url': content_url
+        result = {
+            "servers": servers,
+            "downloads": downloads,
+            "direct_urls": direct_urls[:3],
+            "page_url": page_url,
         }
         if servers or downloads or direct_urls:
             if len(self._watch_cache) >= 128:
                 self._watch_cache.pop(next(iter(self._watch_cache)), None)
-            self._watch_cache[cache_key] = (time.monotonic(), ret)
-        return ret
+            self._watch_cache[content_url] = (time.monotonic(), result)
+        return result
+
+    @staticmethod
+    def _slug_title(url):
+        return unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]).replace("-", " ").strip()
 
     @staticmethod
     def _normalize_media_url(raw_url: str, page_url: str = '') -> str:
@@ -657,7 +410,9 @@ class EgyDeadAPI:
 
         # 6. data-src fallback
         if not servers and not direct_urls:
-            ds = re.findall(r'data-src=["\']([^"\']+)["\']', html, re.IGNORECASE)
+            ds = [element["data-src"] for element in soup.select(
+                'iframe[data-src], [data-original-tag="iframe"][data-src]'
+            )]
             embed_urls = [
                 u for u in ds
                 if any(h in u.lower() for h in VIDEO_HOSTS)
@@ -677,17 +432,14 @@ class EgyDeadAPI:
 
     @staticmethod
     def _classify_url(url: str) -> str:
-        if '/episode/' in url: return 'episode'
-        if '/season/' in url:  return 'season'
-        if '/serie/' in url or '/series/' in url: return 'series'
-        if '/assembly/' in url: return 'collection'
-        return 'movie'
+        path = urlsplit(url).path
+        return next((kind for prefix, kind in TITLE_PREFIXES.items() if path.startswith(prefix)), "movie")
 
     @staticmethod
     def _clean_title(title: str) -> str:
         title = title.strip()
         title = re.sub(
-            r'^(مشاهدة\s+)?(فيلم|مسلسل|كرتون|سلسلة|جميع مواسم|كل مواسم)\s+',
+            r'^(مشاهدة\s+)?(فيلم(?:\s+الانيميشن)?|مسلسل|انمي|كرتون|سلسلة|جميع مواسم|كل مواسم)\s+',
             '', title
         )
         title = re.sub(

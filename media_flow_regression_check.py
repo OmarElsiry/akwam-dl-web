@@ -77,6 +77,9 @@ def upstream_fixtures(root):
         assert request.url.host == 'cdn.example', request.url
         requested.append(request.url.path)
         name = Path(request.url.path).name
+        if name == 'poster.jpg':
+            poster = Path(__file__).parent / 'artwork' / 'tt15239678-poster.jpg'
+            return httpx.Response(200, content=poster.read_bytes(), headers={'content-type': 'image/jpeg'})
         if name == 'film.mp4':
             assert request.url.query == b'token=a%26b'
             code, headers, body = ranged(file, request.headers.get('range'))
@@ -106,13 +109,13 @@ def upstream_fixtures(root):
                 <a class="link-show" href="/watch/7/fixture">Play</a>
                 <a class="link-download" href="/download/7/fixture">Download</a></div>"""
         elif path.startswith('/download/'):
-            body = '<a download href="https://s1.downet.net/film.mp4?x=2&amp;y=3">File</a>'
+            body = '<a download href="https://s1.dl365s.com/film.mp4?x=2&amp;y=3">File</a>'
         else:
             raise AssertionError(url)
         return response(url, body)
 
     def session_get(session, url, **kwargs):
-        if urlsplit(url).hostname == 's1.downet.net':
+        if urlsplit(url).hostname == 's1.dl365s.com':
             assert url.endswith('?x=2&y=3')
             requested.append('/akwam-stream')
             code, headers, body = ranged(file, kwargs['headers'].get('Range'))
@@ -129,7 +132,10 @@ def upstream_fixtures(root):
             return '<a class="btn-gray" href="/quality/720">720p</a>'
         return '<a href="/watch/fixture">Watch</a><a href="/download/fixture">Download</a>'
 
-    def royal(url):
+    def royal(url, *, data=None):
+        if '/ajax-search.php' in url:
+            assert data == {'queryString': 'Fixture'}
+            return '<li data-video-id="42"><a href="/watch.php?vid=42">Fixture</a></li>'
         if '/search.php' in url or '/home' in url:
             return '<li class="col-md-3"><a href="/watch.php?vid=42" title="Fixture"></a></li>'
         if '/view.php' in url:
@@ -173,8 +179,14 @@ def upstream_fixtures(root):
         ]:
             stack.enter_context(patch(key, function))
         stack.enter_context(patch.dict('os.environ', {'FIRECRAWL_API_KEY': ''}))
-        stack.enter_context(patch.object(index.egydead, '_fetch', return_value=('', egy_search)))
-        stack.enter_context(patch.object(index.egydead, '_fetch_watch_page', return_value=egy_watch))
+        def egy_page(url, **kwargs):
+            if '/fixture/' in url:
+                return url, '<div class="watchNow"><form method="post"></form></div>'
+            return url, egy_search
+
+        stack.enter_context(patch.object(index.egydead, '_fetch', side_effect=egy_page))
+        stack.enter_context(patch.object(index.egydead, '_fetch_watch_page',
+                                         side_effect=lambda url, data: (url, egy_watch)))
         stack.enter_context(patch.object(index.egydead, '_get_firecrawl', return_value=None))
         stack.enter_context(patch.object(index.egydead, '_cache', {}))
         stack.enter_context(patch.object(index.egydead, '_watch_cache', {}))
@@ -222,15 +234,20 @@ def run():
             page.goto(origin)
             for i, provider in enumerate(PROVIDERS):
                 page.set_viewport_size({'width': 390 if i % 2 else 1280, 'height': 780})
+                page.locator('#sourceToggle').click()
                 page.locator(f'.provider-opt[data-value="{provider}"]').click()
                 page.locator('#searchInput').fill('Fixture')
                 page.locator('#searchBtn').click()
+                if provider == 'egydead':
+                    # Direct external loads are disabled. The fallback must serve a real image.
+                    page.wait_for_function("""() => document.querySelector('#resultsGrid img')?.naturalWidth > 0""")
+                    assert '/poster.jpg' in requested
                 page.locator('.result-item').first.click()
                 if provider == 'akwam':
                     page.get_by_text('720p', exact=True).first.click()
                 if provider == 'egydead':
-                    expect(page.locator('.player-resolve-status')).to_contain_text('failed')
-                    page.get_by_role('button', name='MP4', exact=True).click()
+                    expect(page.get_by_role('button', name='MP4', exact=True)).to_have_attribute('aria-pressed', 'true')
+                    assert '/error.mp4' in requested, 'The failed first server must actually be exercised'
                 expect(page.locator('.dl-server-chip').first).to_be_visible()
                 page.wait_for_function("""() => {
                     const v = document.querySelector('video');

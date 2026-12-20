@@ -6,6 +6,10 @@ from urllib.parse import urlparse, urljoin
 # Known provider origins, retained for older callers. Only the selected
 # title page is used for a given request.
 PARTNER_REFERERS = [
+    'https://shahied4u.info/',
+    'https://w13.royal-drama.com/',
+    'https://wecima.tips/',
+    'https://faselhd.online/',
     'https://shahidfuryu.day/',
     'https://shhahhid4u.com/',
     'https://e.royal-drama.com/',
@@ -203,7 +207,7 @@ def capture_hls_manifest(embed_url: str, referer: str = None, cookies: list = No
 
 
 _SAHID4U_HOSTS = ('shahie4u.co', 'shhahhid4u.com', 'sahid4u.com', 'shaaheid4u.',
-                  'shahid4u.', 'shahidfuryu.', 'sahid4u.')
+                  'shahid4u.', 'shahied4u.', 'shahidfuryu.', 'sahid4u.')
 
 
 def _host_is_sahid4u(url: str) -> bool:
