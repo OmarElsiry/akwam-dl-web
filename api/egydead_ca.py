@@ -19,6 +19,16 @@ TITLE_PATH = re.compile(
 )
 SERVICE = re.compile(r"https://lazyus-egydead-catalogue\.[a-z0-9-]+\.workers\.dev")
 EXTRA_ROWS = 6
+TITLE_PREFIX = re.compile(r"^(?:مشاهدة\s+)?(فيلم|مسلسل|movie|series)\s+", re.I)
+SEASON_NAMES = {
+    "الأول": 1, "الاول": 1, "الثاني": 2, "الثانى": 2, "الثالث": 3, "الرابع": 4,
+    "الخامس": 5, "السادس": 6, "السابع": 7, "الثامن": 8, "التاسع": 9, "العاشر": 10,
+}
+SEASON_SUFFIX = re.compile(
+    r"\s+(?:season|s|الموسم|موسم)\s*(\d{1,5}|" + "|".join(SEASON_NAMES) + r")"
+    r"(?:\s*(?:episode|ep|e|الحلق[ةه]|حلق[ةه])\s*(\d{1,6}))?$", re.I
+)
+EPISODE_SUFFIX = re.compile(r"\s+(?:episode|ep|الحلق[ةه]|حلق[ةه])\s*\d{1,6}$", re.I)
 
 
 def _service_read(path, endpoint, token):
@@ -127,6 +137,40 @@ def search(query):
         return []
     if query.lower().startswith(("https://", "http://")):
         return _from_link(query)
+    matches = _search_titles(query)
+    if matches:
+        return matches
+
+    # The provider indexes title names, so "Prison Break S01E02" can miss
+    # even when both the series and the individual episode are published.
+    prefix = TITLE_PREFIX.match(query)
+    title = query[prefix.end():] if prefix else query
+    kind = None
+    if prefix:
+        kind = "movie" if prefix[1].casefold() in ("movie", "فيلم") else "series"
+    season = SEASON_SUFFIX.search(title)
+    suffix = season or EPISODE_SUFFIX.search(title)
+    if suffix:
+        title, kind = title[:suffix.start()].strip(), "series"
+    if not kind or title in ("", ".", ".."):
+        return []
+    matches = [item for item in _search_titles(title) if item["type"] == kind]
+    if not season:
+        return matches
+    candidates = [item for item in matches if item["name"].casefold() == title.casefold()] or matches
+    if len(candidates) != 1:
+        return matches
+    number = int(season[1]) if season[1].isdecimal() else SEASON_NAMES[season[1]]
+    link = f"{candidates[0]['url']}/season/{number}"
+    if season[2]:
+        link += f"/episode/{int(season[2])}"
+    try:
+        return _from_link(link) + matches
+    except CatalogueUnavailable:
+        return matches
+
+
+def _search_titles(query):
     data = _loader(f"{BASE}/search/{quote(query, safe='')}", "search")
     if not isinstance(data.get("results"), list):
         raise CatalogueUnavailable("Invalid EgyDead results")
@@ -154,7 +198,7 @@ def _from_link(query):
         item["name"] += f" · Season {match['season']}"
         if kind == "episode":
             item["name"] += f" · Episode {match['episode']}"
-            item["poster"] = _poster(data["episode"]) or item["poster"]
+            item["poster"] = item["poster"] or _poster(data["episode"])
     return [item]
 
 

@@ -11,7 +11,7 @@ The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Checks bel
 | Royal Drama | Paper Tiger played on Uqload. After seeking to 1:20, playback advanced past 1:23 at 1280 × 532. Search and season navigation returned all 30 episodes of الطبعة. | The Uqload files for الطبعة episode 4 and سندس في عالم قندس had expired. The latter played locally on Voe at 1334 × 720, but Voe refused the production request. |
 | Sahid4u | Onslaught and Sunshine Girls S1 E1 played and continued after seeking. Next opened episode 2 and Back returned to ten episodes. Onslaught offered 57 download links grouped by quality. | Live search uses shfu.cam. Host availability and playback resolution vary. |
 | Wecima | Batman Knightfall Part 2 and Batman Caped Crusader S2 E1 played and continued after seeking. The season appeared once with ten episodes. | Live search uses myweecima.boats and wemycimaa.lifestyle. The TV Shows category was empty at the source. |
-| EgyDead | The Dark Knight and Batman Caped Crusader S1 E1 played and continued after seeking. Next and Back worked. Breaking Bad S5 E16 played and sought on a phone-sized screen. | Availability depends on the public catalogue and the video host. Dated results indicate a catalogue outage. |
+| EgyDead | Live search found players for 13 test titles, including five missing from the saved index. Fight Club, Prison Break S1 E1 and E22, The Walking Dead S1 E1, La Casa de Papel S1 E13 and هذا البحر سوف يفيض S1 E31 played past 1:22 after seeking to 1:20. Next and Back worked. | Availability depends on the public catalogue and the video host. Dated results indicate a catalogue outage. |
 
 ## Completed work
 
@@ -39,8 +39,9 @@ These three integrations use alternate public catalogues. Their domains appear i
 - [x] With no saved catalogue installed, check live search and matching players for Fight Club, Prison Break, La Casa de Papel, هذا البحر سوف يفيض and حلم أشرف on a Vercel preview.
 - [x] Check all 11 seasons of The Walking Dead and episodes beyond the first 30 for two longer seasons. Include only verified extra pages and let the viewer retry incomplete lookups.
 - [x] Accept direct egydead.ca title, season and episode links in the search field. Preserve merged results when navigating back from a player.
+- [x] Resolve numbered seasons and episodes in Arabic and English. Check that Next can cross a page boundary and Back restores the full list.
 
-Search by title in English or Arabic. For a title outside the first page of matches, paste its public EgyDead link. The app strips query strings and fragments and selects EgyDead automatically. Lists with more entries offer a button to continue.
+Search by title in English or Arabic. You can include a season and episode, as in `Prison Break S01E02` or `حلم أشرف الموسم الثاني الحلقة ٣٥`. For a title outside the first page of matches, paste its public EgyDead link. The app strips query strings and fragments and selects EgyDead automatically. Lists with more entries offer a button to continue.
 
 Production reads live public metadata through the private Cloudflare Worker in `workers/egydead.mjs`. The Worker accepts only catalogue paths. It filters the returned data, checks title and episode IDs and caches successful results for two minutes. It never sends the app token to the provider. Keep the Worker secret `CATALOGUE_TOKEN` and the server-only Vercel variable `EGYDEAD_CATALOGUE_TOKEN` in sync. Set `EGYDEAD_CATALOGUE_URL` to the deployed Worker origin. Without these settings the app reads the public pages directly.
 

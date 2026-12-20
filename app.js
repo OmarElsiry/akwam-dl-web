@@ -346,7 +346,8 @@ function renderWatchPanel(source, item, data) {
     </div>`;
     const playlist = state.activeItem?.playlist;
     if (playlist) {
-        renderEpisodeNavigation(playlist.episodes, playlist.index, index => playlist.openAt(index, data.quality));
+        renderEpisodeNavigation(playlist.episodes, playlist.index, index => playlist.openAt(index, data.quality),
+            playlist.pagination);
     }
     if (!servers.length) {
         dom.modalList.querySelector('.player-notice').after(otherSourcesButton(item));
@@ -1586,7 +1587,7 @@ function titleCard(item, kind, index = 0) {
         const q = state.query.toLowerCase();
         const name = title.toLowerCase();
         const rank = name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : 3;
-        const episodePenalty = item.type === 'episode' && !/(الحلق|episode)/i.test(q) ? 0.85 : 0;
+        const episodePenalty = item.type === 'episode' && !/(الحلق|episode|\bs\d+\s*e\d+)/i.test(q) ? 0.85 : 0;
         Object.assign(shell.dataset, { title, year, type:item.type, rank:rank + episodePenalty + (item.catalogue_only ? 4 : 0) });
     }
     return shell;
@@ -2016,7 +2017,7 @@ function renderSeasons(seasons, returnToSeasons, onSelect) {
     });
 }
 
-function showSeasonEpisodes(source, episodes, returnToList, play) {
+function showSeasonEpisodes(source, episodes, returnToList, play, pagination = null) {
     const parent = state.activeItem;
     // Next and previous replace the current episode. Back always returns to
     // the list, even after several changes of episode or video quality.
@@ -2032,7 +2033,7 @@ function showSeasonEpisodes(source, episodes, returnToList, play) {
         state.modalHistory = history.slice();
         state.activeItem = {
             source, type: 'episode', name, url: ep.url, slug: ep.slug, post_id: ep.post_id || ep.id,
-            playlist: { episodes, index, openAt, seriesTitle: titleMeta(parent).title }
+            playlist: { episodes, index, openAt, pagination, seriesTitle: titleMeta(parent).title }
         };
         play(state.activeItem, quality);
     }
@@ -2159,7 +2160,9 @@ async function egyDeadShowSeasons(item, cached = null) {
     }
 
     dom.modalTitle.innerText = item.name + ' — Seasons';
-    renderSeasons(seasons, () => egyDeadShowSeasons(item, data), season => egyDeadShowEpisodes(season));
+    renderSeasons(seasons, () => egyDeadShowSeasons(item, data), season => {
+        egyDeadShowEpisodes({...season, seriesTitle:item.name});
+    });
     appendEgyDeadMore(item, data, 'seasons', egyDeadShowSeasons);
 }
 
@@ -2171,15 +2174,39 @@ async function egyDeadShowEpisodes(item, cached = null) {
     showModalLoading(false);
 
     const episodes = data.episodes || [];
-    dom.modalTitle.innerText = `${item.name} — Episodes`;
+    dom.modalTitle.innerText = item.seriesTitle ? `${item.seriesTitle} · ${item.name}` : `${item.name} — Episodes`;
 
     if (!episodes.length && data.next_offset == null) {
         titleUnavailable('No episodes were available for this season.');
         return;
     }
 
-    showSeasonEpisodes('egydead', episodes, () => egyDeadShowEpisodes(item, data), egyDeadShowWatch);
+    showSeasonEpisodes('egydead', episodes, () => egyDeadShowEpisodes(item, data), egyDeadShowWatch, {
+        hasMore: () => Number.isInteger(data.next_offset),
+        load: () => extendEgyDeadList(item, data, 'episodes')
+    });
     appendEgyDeadMore(item, data, 'episodes', egyDeadShowEpisodes);
+}
+
+async function extendEgyDeadList(item, data, collection) {
+    const version = modalVersion;
+    const page = await egyDeadGetList(item.url, collection, data.next_offset);
+    if (version !== modalVersion) return;
+    const key = collection === 'seasons' ? 'season_number' : 'episode';
+    // The list and the player share the array so Back includes newly loaded episodes.
+    const rows = data[collection];
+    const seen = new Set(rows.map(row => row.url));
+    const added = [];
+    for (const row of page[collection]) {
+        if (seen.has(row.url)) continue;
+        seen.add(row.url);
+        added.push(row);
+    }
+    rows.push(...added);
+    rows.sort((a,b) => a[key] - b[key]);
+    data.next_offset = page.next_offset;
+    data.partial = page.partial;
+    return added;
 }
 
 function appendEgyDeadMore(item, data, collection, showList) {
@@ -2193,26 +2220,22 @@ function appendEgyDeadMore(item, data, collection, showList) {
         more.disabled = true;
         more.textContent = 'Loading ' + collection + '…';
         try {
-            const page = await egyDeadGetList(item.url, collection, data.next_offset);
-            if (version !== modalVersion) return;
-            const key = collection === 'seasons' ? 'season_number' : 'episode';
-            const rows = new Map(data[collection].map(row => [row.url, row]));
-            const added = page[collection].filter(row => !rows.has(row.url));
-            for (const row of added) rows.set(row.url, row);
-            const merged = [...rows.values()].sort((a,b) => a[key] - b[key]);
+            const added = await extendEgyDeadList(item, data, collection);
+            if (!added || version !== modalVersion) return;
             const filter = dom.modalList.querySelector('.episode-filter-input')?.value;
             const scroll = dom.modalList.scrollTop;
-            showList(item, {...page, [collection]:merged});
+            showList(item, data);
+            const renderedVersion = modalVersion;
             const input = dom.modalList.querySelector('.episode-filter-input');
             if (input && filter) {
                 input.value = filter;
                 input.dispatchEvent(new Event('input'));
             }
             const buttons = dom.modalList.querySelectorAll('.list-item');
-            const target = added.map(row => buttons[merged.indexOf(row)]).find(row => row?.style.display !== 'none')
+            const target = added.map(row => buttons[data[collection].indexOf(row)]).find(row => row && !row.style.display)
                 || dom.modalList.querySelector('.catalogue-more') || input || buttons[buttons.length - 1];
             requestAnimationFrame(() => {
-                if (modalVersion !== version + 1) return;
+                if (modalVersion !== renderedVersion) return;
                 dom.modalList.scrollTop = scroll;
                 target?.focus();
             });
@@ -2517,9 +2540,9 @@ async function royaldramaShowDetail(item, cached) {
     renderEpisodeNavigation(episodes, idx, index => royaldramaShowDetail(episodes[index]));
 }
 
-function renderEpisodeNavigation(episodes, idx, openAt) {
+function renderEpisodeNavigation(episodes, idx, openAt, pagination = null) {
     const current = episodes[idx];
-    if (!current || episodes.length < 2) return;
+    if (!current || (episodes.length < 2 && !pagination?.hasMore())) return;
     const navigation = document.createElement('div');
     navigation.className = 'episode-nav';
     const label = document.createElement('span');
@@ -2531,7 +2554,28 @@ function renderEpisodeNavigation(episodes, idx, openAt) {
         button.className = 'server-btn';
         button.textContent = name;
         button.disabled = !next;
-        if (next) button.onclick = () => openAt(idx + delta);
+        if (next) button.onclick = () => openAt(episodes.indexOf(current) + delta);
+        else if (delta === 1 && pagination?.hasMore()) {
+            button.disabled = false;
+            button.onclick = async () => {
+                const version = modalVersion;
+                button.disabled = true;
+                button.textContent = 'Loading…';
+                try {
+                    await pagination.load();
+                    if (version !== modalVersion) return;
+                    const following = episodes.indexOf(current) + 1;
+                    if (episodes[following]) return openAt(following);
+                    button.disabled = !pagination.hasMore();
+                    button.textContent = button.disabled ? 'Next' : 'Retry';
+                    if (button.disabled) showToast('No later episodes are available.');
+                } catch {
+                    if (version !== modalVersion) return;
+                    button.disabled = false;
+                    button.textContent = 'Retry';
+                }
+            };
+        }
         return button;
     };
     navigation.append(step('Previous', -1), label, step('Next', 1));

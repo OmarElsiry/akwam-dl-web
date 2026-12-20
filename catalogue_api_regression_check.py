@@ -2,6 +2,7 @@
 import asyncio
 import json
 from unittest.mock import AsyncMock, Mock
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -89,6 +90,8 @@ def test_live_service_search_watch_and_pasted_links_without_index(live_service):
         assert asyncio.run(index.egydead_search(invalid)) == {"results": []}
     live_service[path] = 410
     assert asyncio.run(index.egydead_search(item["url"])) == {"results": []}
+    with pytest.raises(catalog.CatalogueNotFound):
+        egydead_index.watch(item["url"])
 
 
 def test_live_service_pagination_only_adds_verified_pages(live_service):
@@ -124,6 +127,38 @@ def test_live_service_pagination_only_adds_verified_pages(live_service):
     for offset in (-1, 3, 120):
         with pytest.raises(catalog.CatalogueUnavailable):
             egy.listing(req.url, "episodes", offset)
+
+
+def test_live_service_search_by_season_and_episode(live_service):
+    movie = {"name": "Example", "year": 2026, "id": 73, "model_type": "title"}
+    series = {**movie, "id": 74, "is_series": True}
+    live_service["/search/Example"] = {"results": [movie, series]}
+    path = "/titles/74/example/season/2"
+    live_service[path] = {"title": series, "season": {"title_id": 74, "number": 2}}
+    live_service[path + "/episode/3"] = {
+        "title": series, "episode": {"id": 80, "season_number": 2, "title_id": 74, "episode_number": 3}}
+    for query, types in [
+        ("فيلم Example", ["movie"]), ("مسلسل Example", ["series"]), ("Example Season 2", ["season", "series"]),
+        ("Example S02E03", ["episode", "series"]), ("Example Season 2 Episode 3", ["episode", "series"]),
+        ("مسلسل Example الموسم الثاني الحلقة 3", ["episode", "series"]),
+        ("مسلسل Example الموسم ٢ الحلقة ٣", ["episode", "series"]), ("Example الحلقة 3", ["series"]),
+    ]:
+        live_service["/search/" + quote(query, safe="")] = {"results": []}
+        results = asyncio.run(index.egydead_search(query))["results"]
+        assert [item["type"] for item in results] == types
+        if types[0] == "episode":
+            assert results[0]["url"] == egy.BASE + path + "/episode/3"
+    spin_off = {**series, "name": "Example Next", "id": 75}
+    live_service["/search/Example"] = {"results": [spin_off, series]}
+    assert egy.search("Example S02E03")[0]["url"] == egy.BASE + path + "/episode/3"
+    live_service["/search/Example"] = {"results": [series, {**series, "id": 76}]}
+    assert [item["type"] for item in egy.search("Example S02E03")] == ["series", "series"]
+    live_service["/search/Example"] = {"results": [series]}
+    live_service[path + "/episode/3"] = 410
+    assert [item["type"] for item in egy.search("Example S02E03")] == ["series"]
+    # A real title that happens to end in a season marker takes precedence.
+    live_service["/search/Example%20S02E03"] = {"results": [{**movie, "name": "Example S02E03"}]}
+    assert egy.search("Example S02E03")[0]["type"] == "movie"
 
 
 def test_service_outage_uses_saved_results_only_until_next_live_response(live_service, monkeypatch):

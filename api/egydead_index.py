@@ -8,7 +8,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 from . import egydead_ca
-from .public_catalogue import CatalogueUnavailable, VerificationRequired
+from .public_catalogue import CatalogueNotFound, CatalogueUnavailable, VerificationRequired
 
 INDEX_PATH = Path(__file__).with_name("egydead_titles.json")
 
@@ -37,6 +37,9 @@ def _with_fallback(live, saved, value):
     if monotonic() >= _retry_after:
         try:
             return live(value)
+        except CatalogueNotFound:
+            # A removed listing is authoritative. Do not restore its old player.
+            raise
         except VerificationRequired:
             _retry_after = monotonic() + 300
         except CatalogueUnavailable:
