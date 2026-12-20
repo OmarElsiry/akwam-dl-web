@@ -1,9 +1,44 @@
+import asyncio
+from unittest.mock import patch
+
+import httpx
+from fastapi import HTTPException
+
 from api.egydead_api import EgyDeadAPI
-from api.index import app
+from api.index import app, cors_proxy
 from api.royaldrama_api import _parse_grid
 
 
+async def check_provider_pages():
+    client = httpx.AsyncClient
+
+    def serve(request):
+        if request.url.path == '/blocked':
+            return httpx.Response(403, text='verification')
+        if request.url.path == '/challenge':
+            return httpx.Response(200, text='<title>Just a moment...</title>')
+        return httpx.Response(200, text='<h1>عنوان</h1>')
+
+    def fixture(**options):
+        assert options.pop('event_hooks')['request']
+        return client(transport=httpx.MockTransport(serve), **options)
+
+    with patch('api.index.httpx.AsyncClient', fixture):
+        response = await cors_proxy('https://provider.example/search')
+        assert response.body.decode() == '<h1>عنوان</h1>'
+        assert response.headers['content-type'].startswith('text/plain')
+        assert response.headers['x-content-type-options'] == 'nosniff'
+        for path in ('blocked', 'challenge'):
+            try:
+                await cors_proxy('https://provider.example/' + path)
+            except HTTPException as error:
+                assert error.status_code == 502
+            else:
+                raise AssertionError('Provider refusal treated as search results')
+
+
 def run():
+    asyncio.run(check_provider_pages())
     html = '''
     <a href="https://tv10.egydead.live/category/english-movies/">Movies</a>
     <li class="movieItem"><a href="https://tv10.egydead.live/inception/">

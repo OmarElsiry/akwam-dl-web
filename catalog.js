@@ -1,12 +1,12 @@
 // These Akwam title links open the same quality and episode menus as search results.
 // Film art from MetaHub by IMDb ID. Egyptian posters from their Akwam pages.
-// Optional Wecima slugs are links from its public listings, not stream URLs.
+// Additional publisher links identify listings in the public search catalogues.
 const catalog = {
   movies: [
-    {"name": "Dune: Part Two", "wecima": "dune-part-two-2024-movie", "year": "2024", "url": "https://akwam.ss/movie/9576/dune-part-two-2", "poster": "/artwork/tt15239678-poster.jpg", "backdrop": "/artwork/tt15239678-background.jpg", "logo": "/artwork/tt15239678-logo.png"},
-    {"name": "The Batman", "wecima": "the-batman-2022-movie", "year": "2022", "url": "https://akwam.ss/movie/6094/the-batman-2", "poster": "/artwork/tt1877830-poster.jpg", "backdrop": "/artwork/tt1877830-background.jpg", "logo": "/artwork/tt1877830-logo.png"},
-    {"name": "Interstellar", "wecima": "interstellar-2014-movie", "year": "2014", "url": "https://akwam.ss/movie/248/interstellar-2", "poster": "/artwork/tt0816692-poster.webp", "backdrop": "/artwork/tt0816692-background.jpg", "logo": "/artwork/tt0816692-logo.png"},
-    {"name": "Oppenheimer", "wecima": "oppenheimer-2023-movie", "year": "2023", "url": "https://akwam.ss/movie/9286/oppenheimer", "poster": "/artwork/tt15398776-poster.jpg", "backdrop": "/artwork/tt15398776-background.jpg", "logo": "/artwork/tt15398776-logo.png"},
+    {"name": "Dune: Part Two", "egydead": "dune-part-two-2024-1080p-bluray", "wecima": "dune-part-two-2024-movie", "year": "2024", "url": "https://akwam.ss/movie/9576/dune-part-two-2", "poster": "/artwork/tt15239678-poster.jpg", "backdrop": "/artwork/tt15239678-background.jpg", "logo": "/artwork/tt15239678-logo.png"},
+    {"name": "The Batman", "egydead": "شاهد-فيلم-the-batman-2022-مترجم", "wecima": "the-batman-2022-movie", "year": "2022", "url": "https://akwam.ss/movie/6094/the-batman-2", "poster": "/artwork/tt1877830-poster.jpg", "backdrop": "/artwork/tt1877830-background.jpg", "logo": "/artwork/tt1877830-logo.png"},
+    {"name": "Interstellar", "egydead": "interstellar-2014-imax-1080p-bluray", "wecima": "interstellar-2014-movie", "year": "2014", "url": "https://akwam.ss/movie/248/interstellar-2", "poster": "/artwork/tt0816692-poster.webp", "backdrop": "/artwork/tt0816692-background.jpg", "logo": "/artwork/tt0816692-logo.png"},
+    {"name": "Oppenheimer", "egydead": "oppenheimer-2023-1080p-bluray", "wecima": "oppenheimer-2023-movie", "year": "2023", "url": "https://akwam.ss/movie/9286/oppenheimer", "poster": "/artwork/tt15398776-poster.jpg", "backdrop": "/artwork/tt15398776-background.jpg", "logo": "/artwork/tt15398776-logo.png"},
     {"name": "Blade Runner 2049", "year": "2017", "url": "https://akwam.ss/movie/334/blade-runner-2049", "poster": "/artwork/tt1856101-poster.webp"},
     {"name": "Inception", "year": "2010", "url": "https://akwam.ss/movie/562/inception-1", "poster": "/artwork/tt1375666-poster.webp"},
     {"name": "Avatar: The Way of Water", "year": "2022", "url": "https://akwam.ss/movie/7745/avatar-the-way-of-water-16", "poster": "/artwork/tt1630029-poster.jpg"},

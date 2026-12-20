@@ -1,52 +1,7 @@
 const Sahid4uWorker = (() => {
     const BASE_URL = 'https://shahied4u.info';
 
-    const CORS_PROXIES = [
-        (url) => `/api/cors-proxy?url=${encodeURIComponent(url)}`,
-        (url) => `https://corsproxy.io/?${encodeURIComponent(url)}`,
-        (url) => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
-    ];
-
-    let workingProxyIndex = 0;
-
-    function isChallengePage(html) {
-        // A successful page can still include Cloudflare's passive JSD
-        // telemetry script. Only reject markup that represents a real block.
-        return /<title[^>]*>\s*(?:Just a moment|Attention Required)|id=["']cf-error-details["']|class=["'][^"']*(?:cf-turnstile|challenge-form)[^"']*["']|id=["']challenge-(?:form|stage|running)["']/i.test(html || '');
-    }
-
-    async function corsFetch(url) {
-        let lastError = null;
-        const indices = [workingProxyIndex];
-        for (let i = 0; i < CORS_PROXIES.length; i++) {
-            if (i !== workingProxyIndex) indices.push(i);
-        }
-        for (const idx of indices) {
-            const proxyFn = CORS_PROXIES[idx];
-            const proxiedUrl = proxyFn(url);
-            try {
-                const resp = await fetch(proxiedUrl, {
-                    headers: { Accept: 'text/html,application/xhtml+xml,*/*' },
-                    signal: AbortSignal.timeout(8000),
-                });
-                if (!resp.ok) {
-                    lastError = new Error(`HTTP ${resp.status}`);
-                    continue;
-                }
-                const text = await resp.text();
-                if (isChallengePage(text)) {
-                    lastError = new Error('Provider challenge page');
-                    continue;
-                }
-                if (workingProxyIndex !== idx) workingProxyIndex = idx;
-                return text;
-            } catch (err) {
-                lastError = err;
-                continue;
-            }
-        }
-        throw lastError || new Error('All CORS proxies failed');
-    }
+    const corsFetch = url => requestProviderPage(url);
 
     function extractNameFromInner(inner, href) {
         // 1. Try <p> with title class (sahid4u search cards use this)

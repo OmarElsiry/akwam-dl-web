@@ -580,6 +580,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         };
         cleanupDirect = fail;
         button.hidden = true;
+        const art = state.activeItem && featuredMatch(state.activeItem)?.backdrop;
+        if (art) video.poster = art;
         if (status) status.textContent = 'Starting playback…';
         // Large MP4 indexes can take several requests to load on a slow connection.
         // Keep the timeout for a stalled connection, not a steadily arriving file.
@@ -934,6 +936,16 @@ prepareInteractiveRows(document);
 // ============================================================
 //  Akwam API with browser adapter fallback
 // ============================================================
+// All three browser adapters share the same endpoint. Search strings and
+// full provider links never need to be passed to an unrelated CORS service.
+async function requestProviderPage(url) {
+    const response = await fetch('/api/cors-proxy?url=' + encodeURIComponent(url), {
+        signal: AbortSignal.timeout(9000)
+    });
+    if (!response.ok) throw new Error('Provider page unavailable');
+    return response.text();
+}
+
 async function apiSearch(query, type) {
     try {
         const response = await fetch(`/api/search?q=${encodeURIComponent(query)}&type=${type}`, {
@@ -1272,7 +1284,7 @@ document.addEventListener('keydown', event => {
         : null;
     if (!panel) return;
 
-    const focusable = Array.from(panel.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]'))
+    const focusable = Array.from(panel.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), summary, select, video[controls], iframe:not([src="about:blank"]), a[href], [tabindex="0"]'))
         .filter(element => element.offsetParent !== null);
     if (!focusable.length) return;
     const first = focusable[0];
@@ -1488,6 +1500,37 @@ function groupKey(item) {
     return item.url;
 }
 
+// Search suggestions are limited to the most recent Royal Drama episodes.
+// Fetch the selected season only when its card opens. If it fails, keep the
+// episodes already returned by search.
+async function openGroup(entry) {
+    const {group} = entry;
+    const first = group[0];
+    if (first.source === 'royaldrama' && first.type === 'episode' && !entry.expanded) {
+        state.activeItem = null;
+        state.modalHistory = [];
+        openModal(first.collection);
+        showModalLoading(true);
+        const version = modalVersion;
+        const data = await royaldramaDetail(first.url, AbortSignal.timeout(9000)).catch(() => null);
+        if (version !== modalVersion) return;
+        if (data?.episodes?.length) {
+            const key = groupKey(first);
+            const seen = new Set(group.map(ep => ep.url));
+            for (const ep of data.episodes) {
+                if (!ep.name || !remoteMediaUrl(ep.url) || seen.has(ep.url)) continue;
+                const item = {...ep, source: first.source, type: 'episode', poster: ep.poster || first.poster};
+                if (groupKey(item) !== key) continue;
+                group.push(item);
+                seen.add(ep.url);
+            }
+            entry.expanded = true;
+            updateGroup(entry);
+        }
+    }
+    showChoices(group);
+}
+
 function showChoices(group) {
     const episodes = group[0].type === 'episode';
     const title = group[0].collection || titleMeta(group[0]).title;
@@ -1500,6 +1543,7 @@ function showChoices(group) {
     dom.modalList.append(label);
     const sorted = [...group].sort((a, b) => episodes ? a.episode - b.episode :
         Number(Boolean(a.catalogue_only)) - Number(Boolean(b.catalogue_only)));
+    const rows = [];
     for (const item of sorted) {
         const row = document.createElement('div');
         row.className = 'choice';
@@ -1513,8 +1557,11 @@ function showChoices(group) {
             dom.modalBackBtn.style.display = 'flex';
         };
         row.append(open, saveButton(item));
-        dom.modalList.append(row);
+        if (episodes) row.dataset.epSearch = (item.episode + ' ' + name + ' ' + item.name).toLowerCase();
+        rows.push(row);
     }
+    if (episodes) appendEpisodeFilter(dom.modalList, rows);
+    dom.modalList.append(...rows);
 }
 
 function updateGroup(entry) {
@@ -1524,10 +1571,11 @@ function updateGroup(entry) {
     const info = shell.querySelector('.title-info');
     const title = first.collection || titleMeta(first).title;
     const episodes = first.type === 'episode';
-    const label = `${group.length} ${episodes ? 'episodes' : 'sources'}`;
+    const label = episodes && first.source === 'royaldrama' && !entry.expanded
+        ? 'View episodes' : `${group.length} ${episodes ? 'episodes' : 'sources'}`;
     open.title = title;
     open.setAttribute('aria-label', `Open ${title} · ${label}`);
-    open.onclick = () => showChoices(group);
+    open.onclick = () => openGroup(entry);
     info.querySelector('strong').textContent = title;
     info.querySelector('.catalogue-only')?.remove();
     info.querySelector('.metadata').innerHTML = episodes ?
@@ -1771,12 +1819,20 @@ async function resolveFinalUrl(choice) {
         servers: !media && choice.watch_url ? [{url: choice.watch_url, name: 'Watch'}] : [],
         downloads
     });
-    if (media) {
+    const tools = dom.modalList.querySelector('.player-resolve-tools');
+    if (tools && state.modalHistory.length) {
+        const quality = document.createElement('button');
+        quality.className = 'btn-secondary btn-sm';
+        quality.textContent = 'Change quality';
+        quality.onclick = () => dom.modalBackBtn.click();
+        tools.prepend(quality);
+    }
+    if (media && tools) {
         const copy = document.createElement('button');
         copy.className = 'btn-secondary btn-sm';
         copy.textContent = 'Copy video link';
         copy.onclick = () => copyLinkToClipboard(media, copy);
-        dom.modalList.querySelector('.player-resolve-tools').append(copy);
+        tools.append(copy);
     }
 }
 
@@ -1796,17 +1852,22 @@ function renderEpisodeList(container, episodes, onSelect, options = {}) {
         listWrap.appendChild(row);
         return row;
     });
-    if (episodes.length > 12) {
+    appendEpisodeFilter(container, rows);
+    container.appendChild(listWrap);
+}
+
+function appendEpisodeFilter(container, rows) {
+    if (rows.length > 12) {
         const bar = document.createElement('div');
         bar.className = 'episode-filter-bar';
         const input = document.createElement('input');
         input.type = 'search';
         input.className = 'episode-filter-input';
-        input.placeholder = `Filter ${episodes.length} episodes…`;
+        input.placeholder = `Filter ${rows.length} episodes…`;
         input.setAttribute('aria-label', 'Filter episodes');
         const count = document.createElement('span');
         count.className = 'episode-filter-count';
-        count.textContent = `${episodes.length}/${episodes.length}`;
+        count.textContent = `${rows.length}/${rows.length}`;
         input.addEventListener('input', () => {
             const q = input.value.trim().toLowerCase();
             let shown = 0;
@@ -1815,12 +1876,11 @@ function renderEpisodeList(container, episodes, onSelect, options = {}) {
                 r.style.display = match ? '' : 'none';
                 if (match) shown++;
             });
-            count.textContent = `${shown}/${episodes.length}`;
+            count.textContent = `${shown}/${rows.length}`;
         });
         bar.append(input, count);
         container.appendChild(bar);
     }
-    container.appendChild(listWrap);
 }
 
 async function handleBulkResolve(episodesToResolve) {
@@ -2231,8 +2291,8 @@ async function royaldramaBrowseCategory(slug, page = 1) {
     const data = await readResponse(res);
     return (data.items || []).map(r => ({ ...r, source: 'royaldrama' }));
 }
-async function royaldramaDetail(url) {
-    const res = await fetch(`/api/royaldrama/detail?url=${encodeURIComponent(url)}`);
+async function royaldramaDetail(url, signal) {
+    const res = await fetch(`/api/royaldrama/detail?url=${encodeURIComponent(url)}`, { signal });
     return readResponse(res);
 }
 
@@ -2241,81 +2301,54 @@ async function handleRoyaldramaClick(item) {
     await royaldramaShowDetail(item);
 }
 
-async function royaldramaShowDetail(item) {
+function royalEpisodes(data) {
+    const episodes = (data.episodes || []).filter(ep => ep.name && remoteMediaUrl(ep.url)).map(ep => {
+        const item = { ...ep, source: 'royaldrama', type: 'episode' };
+        groupKey(item);
+        return item;
+    });
+    if (episodes.every(ep => ep.episode)) episodes.sort((a,b) => a.episode - b.episode);
+    return episodes;
+}
+
+async function royaldramaShowDetail(item, cached) {
+    state.activeItem = { ...item, source: 'royaldrama' };
     openModal(item.name || 'Royal Drama', state.modalHistory.length > 0);
-    showModalLoading(true);
-    const data = await loadModal(royaldramaDetail(item.url));
+    showModalLoading(!cached);
+    const data = cached || await loadModal(royaldramaDetail(item.url));
     if (!data) return;
     showModalLoading(false);
 
-    const meta = data.metadata || {};
-    const name = meta.name || item.name;
-    const poster = meta.poster || '';
-    const episodes = data.episodes || [];
-    const isEpisode = item.type === 'episode';
-    const isSeries = data.type === 'series' && episodes.length > 0;
-
-    dom.mainModal.classList.add('modal-wide');
-    dom.modalTitle.innerText = name;
-
-    // Episode watch pages also contain the parent series episode list. Respect
-    // the searched item and play it directly instead of reopening 100+ rows.
-    if (isEpisode) {
-        renderWatchPanel('royaldrama', item, data);
-        return;
-    }
-
-    if (isSeries) {
-        royaldramaEpisodes = episodes;
-        royaldramaSeriesName = name;
-
-        const currentView = () => royaldramaShowDetail(item);
-        dom.modalList.innerHTML = `
-            <div class="series-poster-banner">
-                ${poster ? `<img src="${escapeHtml(remoteMediaUrl(poster, item.url))}" alt="">` : ''}
-                <p>${episodes.length} episodes — pick one to play.</p>
-            </div>`;
-        renderEpisodeList(dom.modalList, episodes, (ep, idx) => {
-            state.activeItem = { name: ep.name, url: ep.url, source: 'royaldrama', type: 'episode' };
-            dom.shareModalBtn.style.display = 'flex';
-            state.modalHistory.push(currentView);
-            royaldramaPlayEpisode(idx);
+    const episodes = royalEpisodes(data);
+    if (item.type !== 'episode' && data.type === 'series' && episodes.length) {
+        dom.modalTitle.textContent = data.metadata?.name || item.name;
+        renderEpisodeList(dom.modalList, episodes, ep => {
+            state.modalHistory.push(() => royaldramaShowDetail(item, data));
+            royaldramaShowDetail(ep);
         });
         return;
     }
 
-    // Movie (or series page without parsed episodes) → play the watch page.
+    const idx = episodes.findIndex(ep => ep.url === item.url);
+    const current = episodes[idx];
     renderWatchPanel('royaldrama', item, data);
-}
-
-let royaldramaEpisodes = [];
-let royaldramaSeriesName = '';
-
-
-async function royaldramaPlayEpisode(idx) {
-    const eps = royaldramaEpisodes;
-    const ep = eps[idx];
-    if (!ep) return;
-    openModal(`${royaldramaSeriesName} — ${ep.name}`, state.modalHistory.length > 0);
-    
-    // Fetch details for the episode to get its servers
-    showModalLoading(true);
-    const data = await loadModal(royaldramaDetail(ep.url));
-    if (!data) return;
-    showModalLoading(false);
-    
-    dom.mainModal.classList.add('modal-wide');
-    const nextDisabled = idx <= 0 ? 'disabled' : '';
-    const prevDisabled = idx >= eps.length - 1 ? 'disabled' : '';
-    
-    state.activeItem = { ...ep, source: 'royaldrama', type: 'episode' };
-    const navigation = `
-        <div class="episode-nav">
-            <button class="server-btn" ${prevDisabled} onclick="royaldramaPlayEpisode(${idx + 1})">◀ Prev</button>
-            <span class="ep-nav-title">${escapeHtml(ep.name)}</span>
-            <button class="server-btn" ${nextDisabled} onclick="royaldramaPlayEpisode(${idx - 1})">Next ▶</button>
-        </div>`;
-    renderWatchPanel('royaldrama', ep, data, navigation);
+    if (!current || episodes.length < 2) return;
+    const navigation = document.createElement('div');
+    navigation.className = 'episode-nav';
+    const label = document.createElement('span');
+    label.className = 'ep-nav-title';
+    label.textContent = 'Episode ' + (current.episode || idx + 1);
+    const step = (name, delta) => {
+        const next = episodes[idx + delta];
+        const button = document.createElement('button');
+        button.className = 'server-btn';
+        button.textContent = name;
+        button.disabled = !next;
+        if (next) button.onclick = () => royaldramaShowDetail(next);
+        return button;
+    };
+    navigation.append(step('Previous', -1), label, step('Next', 1));
+    dom.modalList.querySelector('.watch-container').prepend(navigation);
 }
 
 // ============================================================
@@ -2369,21 +2402,22 @@ async function searchSource(provider, query, type) {
 
 // If live search fails, keep the original publisher links for curated titles.
 function catalogMatches(source, query, type) {
-    if (source !== 'akwam' && source !== 'wecima') return [];
+    if (!['akwam', 'wecima', 'egydead'].includes(source)) return [];
     const normalize = value => value.toLowerCase().replace(/[ً-ْ]/g, '').replace(/[أإآ]/g, 'ا')
         .replace(/[^a-z0-9\u0621-\u064a]+/g, ' ').trim();
     const words = normalize(query).split(' ').filter(Boolean);
     if (!words.length) return [];
     const picks = allPicks.filter(pick => {
-        if (source === 'akwam' ? pick.type !== type : !pick.wecima) return false;
+        if (source === 'akwam' ? pick.type !== type : !pick[source]) return false;
         const name = normalize(pick.name + ' ' + pick.year);
         return words.every(word => name.includes(word));
     });
     if (source === 'akwam') return picks;
     return picks.map(pick => ({
         name: pick.name, type: pick.type, year: pick.year, poster: pick.poster, source,
-        slug: pick.wecima, catalogue_only: true,
-        url: 'https://wecima.tips/' + (pick.type === 'series' ? 'series/' : 'watch/') + pick.wecima
+        slug: pick[source], catalogue_only: true,
+        url: source === 'egydead' ? 'https://tv10.egydead.live/' + pick.egydead + '/' :
+            'https://wecima.tips/' + (pick.type === 'series' ? 'series/' : 'watch/') + pick.wecima
     }));
 }
 
@@ -2428,20 +2462,23 @@ async function doSearch(push = true) {
         try {
             items = await searchSource(source, query, type);
         } catch {
-            if (version !== searchVersion) return;
+            items = null;
+        }
+        if (version !== searchVersion) return;
+        if (!items || (items.length && items.every(item => item.catalogue_only))) {
             const link = document.createElement('a');
             link.textContent = source === 'akwam' ? sourceLabels[source] + ' ' + type : sourceLabels[source];
             link.href = sourceSearchUrl(source, query, type);
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
             failed.push(link);
-            items = catalogMatches(source, query, type);
+            items = [...(items || []), ...catalogMatches(source, query, type)];
         }
-        if (version !== searchVersion) return;
         remaining--;
         const fresh = items.filter(item => {
-            if (seen.has(item.url)) return false;
-            seen.add(item.url);
+            const address = new URL(item.url).href;
+            if (seen.has(address)) return false;
+            seen.add(address);
             return true;
         });
         if (fresh.length) {

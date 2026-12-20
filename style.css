@@ -217,6 +217,9 @@ h3 { font-size: 18px; }
 .title-info { display: block; margin-top: 11px; min-width: 0; }
 .title-info strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 16px; font-weight: 600; letter-spacing: -.015em; }
 .title-info [dir=auto] { text-align: start; }
+.title-info strong:dir(rtl) { letter-spacing: normal; }
+.title-info strong:dir(rtl) + .metadata { justify-content: flex-end; }
+.title-info strong:dir(rtl) ~ .catalogue-only { text-align: right; }
 .metadata { color: var(--muted); font-size: 13px; margin-top: 3px; gap: 0 7px; }
 .metadata > span + span::before { margin-right: 7px; background: #85868b; }
 .type-badge { text-transform: capitalize; }

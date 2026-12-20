@@ -13,6 +13,8 @@ from dataclasses import dataclass
 
 import yt_dlp
 
+from .provider_links import log_provider_failure
+
 
 @dataclass
 class ResolvedVideo:
@@ -168,13 +170,16 @@ class VideoResolver:
             headers = {'Referer': referer} if referer else {}
             r1 = session.get(embed_url, headers=headers, timeout=10, allow_redirects=True)
             if r1.status_code != 200:
+                log_provider_failure("Voe player", r1)
                 return None
             page_url = r1.url
             page_html = r1.text
             redirect_m = re.search(r"location\.href\s*=\s*['\"](https?://[^'\"]+)['\"]", page_html)
             if redirect_m and redirect_m.group(1) != page_url:
                 r2 = session.get(redirect_m.group(1), headers={'Referer': page_url}, timeout=10, allow_redirects=True)
-                if r2.status_code == 200:
+                if r2.status_code != 200:
+                    log_provider_failure("Voe redirect", r2)
+                else:
                     page_url = r2.url
                     page_html = r2.text
             for raw_script in re.findall(
@@ -217,7 +222,8 @@ class VideoResolver:
                         )
                 except Exception:
                     continue
-        except Exception:
+        except Exception as error:
+            log_provider_failure("Voe player", error=error)
             return None
         return None
 

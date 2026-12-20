@@ -28,8 +28,21 @@ def run():
             return route.fulfill(json={'items': []})
         if params.get('q') == ['partial'] and 'wecima' in url.path:
             return route.fulfill(status=503, json={'detail': 'offline'})
+        if params.get('q') == ['Dune'] and 'egydead' in url.path:
+            return route.fulfill(json={'results': [
+                {'url': 'https://tv11.egydead.live/dune-other/', 'type': 'movie', 'name': 'Dune (1984)',
+                 'catalogue_only': True, 'announcement_url': 'https://t.me/egydead2/123'}
+            ]})
         if params.get('q') == ['Interstellar'] and 'wecima' in url.path:
             return route.fulfill(status=502, json={'detail': 'unavailable'})
+        if params.get('q') == ['royal episodes'] or url.path == '/api/royaldrama/detail':
+            episodes = [
+                {'name': f'مسلسل مثال الحلقة {n}', 'type': 'episode', 'url': f'https://example.org/episode/{n}'}
+                for n in range(30, 0, -1)
+            ]
+            if url.path == '/api/royaldrama/detail':
+                return route.fulfill(json={'episodes': episodes, 'type': 'episode', 'servers': []})
+            return route.fulfill(json={'results': episodes[:10] if 'royaldrama' in url.path else []})
         if params.get('q') == ['groups']:
             if 'sahid4u' in url.path:
                 return route.fulfill(json={'results': [
@@ -145,6 +158,36 @@ def run():
         page.frame_locator('.embed-frame-stage iframe').get_by_role('button').click()
         page.locator('#modalBackBtn').click()
         expect(page.locator('.choice')).to_have_count(2)
+        page.keyboard.press('Escape')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        field.fill('royal episodes')
+        field.press('Enter')
+        expect(cards).to_have_count(1)
+        cards.click()
+        expect(page.locator('.choice')).to_have_count(30)
+        page.locator('.episode-filter-input').fill('4')
+        expect(page.locator('.choice:visible')).to_have_count(3)
+        page.get_by_role('button', name='Episode 4', exact=True).click()
+        expect(page.locator('.ep-nav-title')).to_have_text('Episode 4')
+        page.locator('.episode-nav').get_by_text('Next').click()
+        expect(page.locator('.ep-nav-title')).to_have_text('Episode 5')
+        page.locator('.episode-nav').get_by_text('Previous').click()
+        expect(page.locator('.ep-nav-title')).to_have_text('Episode 4')
+        page.locator('#modalBackBtn').click()
+        expect(page.locator('.choice')).to_have_count(30)
+        expect(page.locator('.choice').first).to_have_text('Episode 1')
+        page.keyboard.press('Escape')
+        field.fill('Dune')
+        page.locator('#sourceToggle').click()
+        page.locator('#providerEgydead').click()
+        expect(cards).to_have_count(2)
+        expect(page.locator('#searchStatus a')).to_have_attribute('href', 'https://tv11.egydead.live/?s=Dune')
+        cards.filter(has_text='1984').click()
+        expect(page.get_by_role('link', name='View announcement')).to_have_attribute('href', 'https://t.me/egydead2/123')
+        expect(page.get_by_role('button', name='Watch on Akwam')).to_have_count(0)
+        page.keyboard.press('Escape')
+        cards.filter(has_text='2024').click()
+        expect(page.get_by_role('button', name='Watch on Akwam')).to_be_visible()
         assert not errors, errors
         browser.close()
 

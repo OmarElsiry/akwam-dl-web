@@ -1458,49 +1458,36 @@ async def proxy_image(url: str):
         raise HTTPException(502, 'Poster unavailable') from exc
 
 # ------------------------------------------------------------------ #
-#  CORS Proxy (dumb pipe for client-side AkwamWorker fallback)
-#  No parsing, no chaining — just forwards raw HTML to the browser.
+#  Provider HTML for the in-browser adapters
 # ------------------------------------------------------------------ #
 
 @app.get("/api/cors-proxy")
 async def cors_proxy(url: str):
-    """Lightweight CORS proxy — forwards a URL's HTML to the browser.
-    
-    Used as a last-resort fallback when public CORS proxies
-    (corsproxy.io, allorigins.win) fail. The browser does all parsing.
-    """
-    if not url:
-        raise HTTPException(status_code=400, detail="Missing 'url' parameter")
-
-    from urllib.parse import urlparse
-    parsed = urlparse(url)
-    if parsed.scheme not in ('http', 'https'):
-        raise HTTPException(status_code=400, detail="Invalid URL scheme")
-    if not parsed.hostname:
-        raise HTTPException(status_code=400, detail="Invalid URL")
-    # Block internal network access (SSRF prevention)
-    hostname = parsed.hostname.lower()
-    blocked = ['localhost', '127.0.0.1', '0.0.0.0', '::1', '169.254']
-    if any(hostname.startswith(b) for b in blocked) or hostname.endswith('.local'):
-        raise HTTPException(status_code=403, detail="Access denied")
-
+    """Return public provider markup as inert text for the browser adapters."""
     try:
-        async with httpx.AsyncClient(follow_redirects=True, timeout=25.0) as client:
-            resp = await client.get(url, headers={
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            })
-            content_type = resp.headers.get('content-type', 'text/html')
-            from fastapi.responses import Response
-            return Response(
-                content=resp.content,
-                media_type=content_type,
-                headers={
-                    'Access-Control-Allow-Origin': '*',
-                    'Cache-Control': 'public, max-age=300',
-                }
-            )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        async with httpx.AsyncClient(
+            follow_redirects=True, max_redirects=4, timeout=8,
+            event_hooks={'request': [check_public_request]},
+        ) as client:
+            async with client.stream('GET', httpx.URL(url), headers={'Accept': 'text/html'}) as response:
+                response.raise_for_status()
+                if response.headers.get('cf-mitigated') == 'challenge':
+                    raise HTTPException(502, 'Provider verification required')
+                body = bytearray()
+                async for chunk in response.aiter_bytes(65536):
+                    body.extend(chunk)
+                    if len(body) > 4 * 1024 * 1024:
+                        raise HTTPException(413, 'Provider page too large')
+        if re.search(rb'<title[^>]*>\s*(?:Just a moment|Attention Required)|id=["\x27]cf-error-details', body, re.I):
+            raise HTTPException(502, 'Provider verification required')
+        return Response(bytes(body), media_type='text/plain', headers={
+            'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=120',
+        })
+    except httpx.InvalidURL as exc:
+        raise HTTPException(400, 'Invalid provider URL') from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, 'Provider page unavailable') from exc
+
 
 # ------------------------------------------------------------------ #
 #  Health
