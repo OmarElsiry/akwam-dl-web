@@ -156,7 +156,10 @@ def link(provider, page, post_id, target, label, variant=None):
 
 async def inspect_choices(provider, page, post_id, groups, resolve):
     """Try one working mirror per edition. Bound time spent on broken hosts."""
-    deadline = asyncio.get_running_loop().time() + 38
+    # FaselHD can publish many expired, unlabelled mirrors for one episode.
+    # Leave time in the request for a verified alternate edition.
+    fasel = provider == 'faselhd'
+    deadline = asyncio.get_running_loop().time() + (17 if fasel else 38)
     slots = asyncio.Semaphore(2)
 
     async def inspect_target(label, target, size):
@@ -165,7 +168,8 @@ async def inspect_choices(provider, page, post_id, groups, resolve):
             if remaining <= 0:
                 return []
             try:
-                async with asyncio.timeout(min(remaining, 23)):
+                timeout = 6 if fasel and _priority(target) > 1 else 23
+                async with asyncio.timeout(min(remaining, timeout)):
                     media, headers, cookies, hint = await resolve(target, page)
                     files = await inspect_media(media, headers, cookies)
             except (HTTPException, httpx.HTTPError, httpx.InvalidURL, TimeoutError, ValueError):

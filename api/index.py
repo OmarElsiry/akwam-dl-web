@@ -6,10 +6,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
-from . import catalogue_players, file_choices
+from . import catalogue_players, file_choices, shahid4u_fans
 from . import egydead_ca, egydead_index, mywecima, public_catalogue, shahid4u_catalogue
 from .egydead_api import EgyDeadAPI, EgyDeadUnavailable
-from .faselhd_api import FaselhdAPI
+from .faselhd_api import FaselhdAPI, title_identity
 from .wecima_api import (
     WecimaUnavailable,
     search as wecima_search,
@@ -834,7 +834,8 @@ async def _resolve_video(req: ResolveEmbedRequest):
         embed_hostname = (_up.urlparse(req.url).hostname or '').lower()
         if not embed_hostname or _up.urlsplit(req.url).scheme not in ('http', 'https'):
             raise HTTPException(400, 'Invalid player URL')
-        if catalogue_players.is_shahid_link(req.url, {'secure_stream'}):
+        if (catalogue_players.is_shahid_link(req.url, {'secure_stream'})
+                or shahid4u_fans.is_video_file(req.url)):
             # Follow the file redirect in the same request as the range read.
             # A CDN URL obtained on another worker may already be unusable.
             ref = catalogue_players.SHAHID_CATALOGUE + '/'
@@ -1000,11 +1001,28 @@ async def _published_files(provider, url, post_id):
             detail = await egydead_watch(req)
         else:
             raise HTTPException(400, 'Unsupported provider')
-        return url, file_choices.file_groups(detail, url)
+        return url, file_choices.file_groups(detail, url), detail
     except HTTPException as exc:
         if exc.status_code in (400, 404):
             raise
         raise HTTPException(502, 'Could not read this title. Try again.') from exc
+
+
+async def _faselhd_alternative(detail):
+    identity = title_identity(detail)
+    if identity:
+        try:
+            async with asyncio.timeout(8):
+                return await asyncio.to_thread(egydead_index.exact_player, *identity)
+        except (public_catalogue.CatalogueUnavailable, TimeoutError):
+            return None
+
+
+@app.post('/api/faselhd/alternate')
+async def faselhd_alternate(req: FileRequest):
+    """Only used when the original selection has no working native player."""
+    _, _, detail = await _published_files('faselhd', req.url, req.post_id)
+    return {'alternate': await _faselhd_alternative(detail)}
 
 
 def _file_headers(referer, origin):
@@ -1039,8 +1057,16 @@ async def download_options(provider: str, req: FileRequest):
         except Exception as exc:
             raise HTTPException(502, 'Could not check the Akwam files') from exc
         return {'qualities': file_choices.akwam_choices(rows)}
-    page, groups = await _published_files(provider, req.url, req.post_id)
+    page, groups, detail = await _published_files(provider, req.url, req.post_id)
     choices = await file_choices.inspect_choices(provider, page, req.post_id, groups, _file_source)
+    if not choices and provider == 'faselhd':
+        alternate = await _faselhd_alternative(detail)
+        if alternate:
+            other = alternate['url']
+            mirrors = file_choices.file_groups(alternate, other)
+            choices = await file_choices.inspect_choices('egydead', other, 0, mirrors, _file_source)
+            for file in choices:
+                file['source'] = 'egydead'
     return {'qualities': choices}
 
 
@@ -1053,7 +1079,7 @@ async def download_title(provider: str, url: str = '', post_id: int = 0, quality
     if player and (provider != 'sahid4u' or host != catalogue_players.PLAYER or
                    player not in catalogue_players.SHAHID_PLAYERS):
         raise HTTPException(400, 'Invalid player')
-    page, groups = await _published_files(provider, url, post_id)
+    page, groups, _ = await _published_files(provider, url, post_id)
     candidates = groups.get(quality, [])
     # Unlabelled hosts can carry different resolutions. Do not replace the
     # selected file with another host unless the publisher confirms its quality.
@@ -1122,7 +1148,7 @@ async def _player_response(client, url, headers):
     value = headers.get('Range')
     bounded = _playback_range(value)
     match = re.fullmatch(r'bytes=([0-9]{1,19})-([0-9]{1,20})', bounded or '', re.I)
-    shahid = (_up.urlsplit(url).hostname == 'ednlink.cddn.space'
+    shahid = (shahid4u_fans.is_video_file(url)
               or catalogue_players.is_shahid_link(url, {'secure_stream'}))
     if not shahid or not match:
         return await client.send(client.build_request('GET', url, headers=headers), stream=True)
@@ -1131,9 +1157,19 @@ async def _player_response(client, url, headers):
     # Close the incorrect response before reading it. Never send byte zero as
     # the beginning of a later range or buffer a whole movie in the function.
     start, end = map(int, match.groups())
-    for _ in range(3):
+    for attempt in range(3):
         req = client.build_request('GET', url, headers={**headers, 'Range': bounded})
-        response = await client.send(req, stream=True)
+        try:
+            response = await client.send(req, stream=True)
+        except (httpx.ReadError, httpx.ConnectError, httpx.RemoteProtocolError):
+            if attempt == 2:
+                raise
+            continue
+        if (response.status_code in (502, 503, 504) and attempt < 2
+                and 'retry-after' not in response.headers):
+            await response.aclose()
+            await asyncio.sleep(0.2 * (attempt + 1))
+            continue
         if response.status_code not in (200, 206):
             return response
         returned = re.fullmatch(r'bytes (\d{1,20})-(\d{1,20})/(\d{1,20})',

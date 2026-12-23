@@ -98,6 +98,14 @@ const Downloads = (() => {
         return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : Math.max(1, Math.round(mb)) + ' MB';
     }
 
+    function fileOrigin(file) {
+        return file.source === 'egydead' ? 'EgyDead' : '';
+    }
+
+    function editionName(title, file) {
+        return [title, fileOrigin(file), file.quality].filter(Boolean).join(' - ');
+    }
+
     async function files(source, item, signal) {
         const controller = new AbortController();
         const stop = () => controller.abort();
@@ -220,9 +228,10 @@ const Downloads = (() => {
             for (const file of options) {
                 const row = document.createElement('div');
                 row.className = 'quality-option';
-                const name = item.name + ' - ' + file.quality;
+                const name = editionName(item.name, file);
+                const description = [fileOrigin(file), sizeLabel(file)].filter(Boolean).join(' · ');
                 row.innerHTML = `<span class="quality-tag">${escapeHtml(file.quality)}</span>
-                    <span class="size-tag">${escapeHtml(sizeLabel(file))}</span>
+                    <span class="size-tag">${escapeHtml(description)}</span>
                     <button type="button" class="btn-secondary btn-sm file-save">${icon('download')}Download</button>`;
                 const button = row.querySelector('.file-save');
                 button.setAttribute('aria-label', 'Download ' + file.quality);
@@ -315,7 +324,7 @@ const Downloads = (() => {
         let scanning = false;
         let timer;
         const selected = () => rows.filter(row => row.file && row.check.checked);
-        const fileName = row => title + ' - E' + String(row.number).padStart(2, '0') + ' - ' + row.file.quality;
+        const fileName = row => editionName(title + ' - E' + String(row.number).padStart(2, '0'), row.file);
         const links = () => selected().map(row => fileLink(row.file.url, fileName(row))).join('\n');
 
         function update() {
@@ -350,9 +359,9 @@ const Downloads = (() => {
             const missing = preferred !== 'best' && !row.options.some(q => q.quality === preferred);
             row.detail.classList.toggle('quality-gap', missing);
             const choices = row.options.map(option => option.quality).join(' · ');
-            row.detail.textContent = [missing ? 'No ' + preferred : '',
+            row.detail.textContent = [fileOrigin(file), missing ? 'No ' + preferred : '',
                 file.quality === 'Original' ? 'Resolution unlisted' :
-                    row.options.length > 1 ? choices : sizeLabel(file) || 'One quality'
+                    row.options.length > 1 ? choices : sizeLabel(file) || (fileOrigin(file) ? '' : 'One quality')
             ].filter(Boolean).join(' · ');
             row.button.title = 'Download episode ' + row.number + ' at ' + file.quality;
             row.button.setAttribute('aria-label', row.button.title);

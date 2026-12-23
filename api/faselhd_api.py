@@ -633,6 +633,38 @@ def _meta(soup, property_name):
     return tag.get('content', '').strip() if tag else ''
 
 
+def _release_year(soup):
+    for field in soup.select('.video-attr'):
+        label, value = field.select_one('.attr'), field.select_one('.text')
+        if label and value and label.get_text(strip=True) == 'تاريخ الإصدار':
+            year = value.get_text(strip=True)
+            if re.fullmatch(r'(?:19|20)\d{2}', year):
+                return year
+    return ''
+
+
+def title_identity(detail):
+    """Only match public, subtitled listings with an explicit release year."""
+    year = detail.get('year')
+    kind = detail.get('type')
+    if (not year or kind not in ('movie', 'episode') or not _catalog_url(detail.get('url'))
+            or detail.get('server_status') not in ('available', 'partial')):
+        return None
+    title = ' '.join(detail.get('title', '').split())
+    if kind == 'episode':
+        match = re.fullmatch(r'مسلسل (.+?) مترجم [—–-] الموسم (\d{1,4}) الحلقة (\d{1,5})', title)
+        if not match:
+            return None
+        name, season, episode = match.groups()
+        slug = unquote(urlsplit(detail['url']).path)
+        if f'-الموسم-{season}-الحلقة-{episode}-' not in slug:
+            return None
+        return name, year, int(season), int(episode)
+    match = re.fullmatch(r'فيلم (.+?) ((?:19|20)\d{2}) مترجم(?: اون لاين)?', title)
+    if match and match[2] == year:
+        return match[1], year, None, None
+
+
 def _load_catalog(url, *, session=None, allow_missing=False):
     response = safe_get(url, session=session, timeout=8, headers={
         'Referer': CATALOG_URL + '/',
@@ -773,6 +805,7 @@ class FaselhdAPI(_LegacyFaselhdAPI):
                 'slug': slug,
                 'content': _meta(soup, 'og:description'),
                 'thumbnail': web_link(_meta(soup, 'og:image'), canonical) or None,
+                'year': _release_year(soup),
                 'type': detect_type(title, unquote(slug), categories),
                 'categories': categories,
                 'servers': servers,

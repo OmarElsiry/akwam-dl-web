@@ -13,6 +13,7 @@ from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
 BASE = 'https://shahid4u.fans'
 ORIGINS = {BASE}
 PLAYER = 'mycima-my.com'
+VIDEO_HOST = 'ednlink.cddn.space'
 EPISODE = re.compile(r'(?:الحلق[ةه]|حلق[ةه]|Episode)\s*(\d+)', re.I)
 SEASON_PAGE = BASE + '/wp-content/themes/shahid4u/Ajaxt/Single/Episodes.php'
 
@@ -225,6 +226,12 @@ def info(url):
             'download_url': url if soup.select_one('.List--Download--Wecima--Single a') else None}
 
 
+def is_video_file(url):
+    parts = urlsplit(url)
+    return (parts.scheme == 'https' and parts.netloc == VIDEO_HOST
+            and parts.path.lower().endswith('.mp4'))
+
+
 def watch(url):
     soup = _listing(url)
     servers, downloads = {}, {}
@@ -244,11 +251,9 @@ def watch(url):
         downloads[src] = {'name': label, 'url': src, 'quality': resolution[1] + 'p' if resolution else ''}
     # Some locations can fetch the publisher's MP4 but receive an empty player
     # page. Try the standard edition first and keep the other hosts available.
-    files = [entry for src, entry in downloads.items() if urlsplit(src).netloc == PLAYER
-             and 'secure_stream' in parse_qs(urlsplit(src).query)]
-    direct = []
-    if files:
-        preferred = next((f for f in files if f['quality'] == '720p'), files[0])
-        direct.append({**preferred, 'name': ('Direct ' + preferred['quality']).strip()})
+    files = [entry for src, entry in downloads.items() if is_video_file(src)
+             or (urlsplit(src).netloc == PLAYER and 'secure_stream' in parse_qs(urlsplit(src).query))]
+    direct = [{**entry, 'name': ('Direct ' + entry['quality']).strip()}
+              for entry in sorted(files, key=lambda row: row['quality'] != '720p')]
     return {'title': _name(soup), 'direct_urls': direct, 'servers': list(servers.values()),
             'downloads': list(downloads.values())}

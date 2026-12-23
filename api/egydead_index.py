@@ -122,6 +122,33 @@ def watch(url):
     return _with_fallback(egydead_ca.watch, _saved_watch, url)
 
 
+def exact_player(name, year, season=None, episode=None):
+    """Return a single confirmed release, keeping the actual source on the result."""
+    kind = 'series' if episode is not None else 'movie'
+    words = _words(name)
+    if not words or not year or (season is None) != (episode is None):
+        return None
+    matches = [r for r in search(name) if r.get('type') == kind and str(r.get('year')) == year
+               and _words(r.get('name', '')) == words]
+    if len(matches) != 1:
+        return None
+    url = matches[0]['url'].rstrip('/')
+    parts = urlsplit(url)
+    path = egydead_ca.TITLE_PATH.fullmatch(parts.path)
+    if not egydead_ca.owns(url) or parts.query or parts.fragment or not path or path['season']:
+        return None
+    if episode is not None:
+        url += f'/season/{season}/episode/{episode}'
+        name += f' · S{season} E{episode}'
+    # watch() checks the title, season and episode IDs against the URL.
+    detail = watch(url)
+    if _words(detail.get('title', '')) != _words(name):
+        return None
+    servers = [s for s in detail.get('servers', []) if egydead_ca.EMBED_URL.fullmatch(s.get('url', ''))]
+    if servers:
+        return {'url': url, 'title': detail['title'], 'source': 'egydead', 'servers': servers}
+
+
 def _saved_watch(url):
     item, suffix = _item(url)
     name = item["name"]

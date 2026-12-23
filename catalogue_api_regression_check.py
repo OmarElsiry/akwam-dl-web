@@ -414,6 +414,23 @@ def test_shahid4u_live_fallback_groups_episodes_and_opens_exact_season(pages, mo
         assert sh.search(fans.BASE + path) == []
 
 
+def test_shahid4u_direct_mp4_editions_are_playable(pages):
+    page = fans.BASE + '/مشاهدة-episode-13/'
+    direct = 'https://ednlink.cddn.space/watch/sample.mp4'
+    pages[page] = f"""
+        <div class="List--Download--Wecima--Single">
+          <a href="https://other.example/file.mp4">Download 360p</a>
+          <a href="https://mycima-my.com/?secure_stream=hd">Download 1080p</a>
+          <a href="{direct}">Download 720p</a>
+        </div>"""
+    item = fans.watch(page)
+    assert [row['quality'] for row in item['direct_urls']] == ['720p', '1080p']
+    assert not fans.is_video_file('https://ednlink.cddn.space.example/sample.mp4')
+    assert not fans.is_video_file('https://ednlink.cddn.space/sample.html')
+    response = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=direct, referer=page)))
+    assert response['ext'] == 'mp4' and response['proxy_url'].startswith('/api/proxy-stream?')
+
+
 def test_shahid4u_read_retries_transient_errors_and_reuses_the_public_page(monkeypatch):
     fans._public_page.cache_clear()
     url = fans.BASE + "/مشاهدة-episode-11/"

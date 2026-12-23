@@ -50,6 +50,55 @@ def verify_akwam_link(page):
     page.keyboard.press('Escape')
 
 
+def verify_fasel_failover(page):
+    title = 'https://faselhd.online/fixture/'
+    alternate = 'https://egydead.ca/titles/100/fixture'
+    host = 'https://egybestvid.com/embed-backup.html'
+    response = {'alternate': {'source': 'egydead', 'url': alternate, 'servers': [{'url': host}]}}
+    requests = []
+    pending = []
+
+    def fail(route):
+        requests.append(route.request.post_data_json)
+        route.fulfill(status=502, json={})
+
+    def open_player():
+        page.evaluate("""url => {
+            openModal('Fixture');
+            renderWatchPanel('faselhd', {url, name:'Fixture'}, {
+                title:'Fixture', year:'2024', server_status:'available',
+                servers:[{name:'Primary',url:'https://uqload.is/embed-sample.html'},
+                         {name:'Manual',url:'https://otherhost.example/embed'}]
+            });
+        }""", title)
+
+    page.route('**/api/resolve-embed', fail)
+    page.route('**/api/faselhd/alternate', pending.append)
+    with page.expect_request('**/api/faselhd/alternate'):
+        open_player()
+    expect(page.locator('.player-resolve-status')).to_contain_text('EgyDead')
+    pending.pop().fulfill(json=response)
+    expect(page.get_by_role('button', name='EgyDead · backup')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('.host-recovery')).to_be_visible()
+    assert requests[-1] == {'url': host, 'referer': alternate}
+    assert page.locator('.embed-frame-wrap').evaluate("e=>e._titleDownload").startswith('/api/download/title/egydead?')
+    page.get_by_role('button', name='Manual').click()
+    assert page.locator('.embed-frame-wrap').evaluate("e=>e._titleDownload").startswith('/api/download/title/faselhd?')
+    page.keyboard.press('Escape')
+    requests.clear()
+    with page.expect_request('**/api/faselhd/alternate'):
+        open_player()
+    expect(page.locator('.player-resolve-status')).to_contain_text('EgyDead')
+    page.get_by_role('button', name='Manual').click()
+    pending.pop().fulfill(json=response)
+    expect(page.locator('#faselhdFrame')).to_have_attribute('src', 'https://otherhost.example/embed')
+    expect(page.get_by_role('button', name='Manual')).to_have_attribute('aria-pressed', 'true')
+    assert len(requests) == 1
+    page.keyboard.press('Escape')
+    page.unroute('**/api/resolve-embed', fail)
+    page.unroute('**/api/faselhd/alternate')
+
+
 def run():
     root = Path(__file__).parent
     errors = []
@@ -533,6 +582,7 @@ def run():
             expect(page.locator('#modalBackBtn')).to_be_hidden()
             page.keyboard.press('Escape')
         page.locator('#navigation [data-view=home]').click()
+        verify_fasel_failover(page)
         page.clock.install()
         page.evaluate("Object.defineProperty(navigator, 'connection', {value: {effectiveType: '4g', saveData: false}})")
         watch = page.get_by_role('button', name='Watch now')

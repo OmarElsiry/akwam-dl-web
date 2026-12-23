@@ -12,7 +12,7 @@ from .shahid4u_fans import BASE as SHAHID_CATALOGUE, PLAYER
 
 UQLOAD = {'uqload.is', 'uqload.vc', 'uqload.com', 'uqload.bz', 'uqload.cx'}
 SHAHID_PLAYERS = {'edn_player', 'mycimafsd', 'vidoneplayer'}
-UQ_PATH = re.compile(r'/(?:embed-([a-zA-Z0-9_-]{1,64})\.html|e/([a-zA-Z0-9_-]{1,64})/?)')
+UQ_PATH = re.compile(r'/(?:embed-([a-zA-Z0-9_-]{1,64})\.html|e/([a-zA-Z0-9_-]{1,64})(?:\.html|/)?)')
 HG_PATH = re.compile(r'/e/[a-zA-Z0-9]{12}/?')
 HG_PLAYERS = ('https://audinifer.com', 'https://vibuxer.com')
 

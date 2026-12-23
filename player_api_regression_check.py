@@ -6,7 +6,8 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from api import catalogue_players as players, file_choices, index
+from api import catalogue_players as players, egydead_index, file_choices, index
+from api.faselhd_api import title_identity
 from api.public_catalogue import CatalogueUnavailable
 
 
@@ -64,7 +65,7 @@ def test_shahid_public_player_and_portable_download(monkeypatch):
         return [{'height': 532, 'bytes': '105000'}] if url == media else [{'variant': 720}]
 
     async def published(*args):
-        return page, groups
+        return page, groups, {}
 
     async def save(url, name, headers, cookies, height):
         assert url == playlist and height == 720
@@ -120,8 +121,9 @@ def test_hgcloud_same_id_and_published_source(monkeypatch):
         players.hg_media(src + '/more')
 
 
-def test_public_uqload_redirect_and_packed_source(monkeypatch):
-    src = 'https://uqload.cx/embed-abcd.html'
+@pytest.mark.parametrize('path', ['embed-abcd.html', 'e/abcd.html', 'e/abcd'])
+def test_public_uqload_redirect_and_packed_source(monkeypatch, path):
+    src = 'https://uqload.cx/' + path
     final = 'https://uqload.vc/embed-abcd.html'
     called = []
 
@@ -167,3 +169,105 @@ def test_retry_ignored_or_incorrect_range_without_reading_the_whole_movie():
             assert calls[6:] == ['bytes=10-']
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize('status,headers,expected', [
+    (503, {}, 2), (504, {}, 2), (502, {}, 2), (503, {'Retry-After': '60'}, 1), (403, {}, 1), (404, {}, 1)
+])
+def test_retry_transient_player_errors_only(status, headers, expected):
+    calls = []
+
+    def fetch(request):
+        calls.append(request.headers['range'])
+        if len(calls) == 1:
+            return httpx.Response(status, headers=headers)
+        return httpx.Response(206, content=b'xyz', headers={'Content-Range': 'bytes 6-8/10'})
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fetch)) as client:
+            response = await index._player_response(
+                client, 'https://mycima-my.com/?secure_stream=temporary', {'Range': 'bytes=6-8'})
+            assert response.status_code == (206 if expected == 2 else status)
+            assert calls == ['bytes=6-8'] * expected
+
+    asyncio.run(check())
+
+
+def test_fasel_release_identity():
+    page = {'title': 'مسلسل Sample مترجم — الموسم 3 الحلقة 5', 'server_status': 'available',
+            'type': 'episode', 'year': '2022', 'url': 'https://faselhd.online/مسلسل-sample-الموسم-3-الحلقة-5-13/'}
+    assert title_identity(page) == ('Sample', '2022', 3, 5)
+    for change in [dict(server_status='locked'), dict(year=''), dict(type='movie'),
+                   dict(url=page['url'].replace('-5-', '-15-')), dict(url='https://other.example/movie/'),
+                   dict(title=page['title'].replace('مترجم', 'مدبلج'))]:
+        assert not title_identity({**page, **change})
+    movie = {**page, 'title': 'فيلم Sample 2022 مترجم اون لاين', 'type': 'movie',
+             'url': 'https://faselhd.online/فيلم-sample-2022-مترجم-10/'}
+    assert title_identity(movie) == ('Sample', '2022', None, None)
+    assert not title_identity({**movie, 'year': '2020'})
+
+
+def test_exact_alternate_checks_title_year_type_and_episode(monkeypatch):
+    url = 'https://egydead.ca/titles/100/sample'
+    item = dict(type='series', year='2022', name='Sample', url=url)
+    matches = [item]
+    server = {'url': 'https://egybestvid.com/embed-sample.html'}
+    detail = {'title': 'Sample · S3 E5', 'servers': [server, {'url': 'https://other.example/watch'}]}
+    calls = []
+    monkeypatch.setattr(egydead_index, 'search', lambda _: matches)
+    monkeypatch.setattr(egydead_index, 'watch', lambda u: calls.append(u) or detail)
+    exact = egydead_index.exact_player
+    assert not exact('Sample', '2020', 3, 5)
+    assert not exact('Sample', '2022')
+    assert not exact('Another Sample', '2022', 3, 5)
+    matches.append(item)
+    assert not exact('Sample', '2022', 3, 5)
+    matches.pop()
+    assert not calls
+    other = exact('Sample', '2022', 3, 5)
+    assert other['source'] == 'egydead' and other['servers'] == [server]
+    assert calls == [url + '/season/3/episode/5']
+    assert not exact('Sample', '2022', 3, 6)
+    assert not exact('Sample', '2022', 4, 5)
+    detail['servers'] = [{'url': 'https://other.example/watch'}]
+    assert not exact('Sample', '2022', 3, 5)
+
+
+def test_fasel_native_download_wins_and_backup_reports_real_origin(monkeypatch):
+    page = 'https://faselhd.online/فيلم-sample-2022-مترجم-10/'
+    other = 'https://egydead.ca/titles/100/sample'
+    original = 'https://cdn.example/file.mp4'
+    native = {'url': page, 'title': 'فيلم Sample 2022 مترجم', 'type': 'movie', 'year': '2022',
+              'server_status': 'available', 'servers': [{'url': original}]}
+    calls = []
+
+    async def detail(*args):
+        return native
+
+    def backup(*args):
+        calls.append(args)
+        return {'source': 'egydead', 'url': other, 'servers': [{'url': 'https://egybestvid.com/embed-sample.html'}]}
+
+    async def inspect(media, headers, cookies):
+        return [{'height': 720}] if media == original or 'playlist' in media else []
+
+    async def resolve(url, page):
+        if page == other:
+            return 'https://cdn.example/playlist.m3u8', {}, [], None
+        return url, {}, [], None
+
+    monkeypatch.setattr(index, 'faselhd_post_detail', detail)
+    monkeypatch.setattr(index, '_file_source', resolve)
+    monkeypatch.setattr(egydead_index, 'exact_player', backup)
+    monkeypatch.setattr(file_choices, 'inspect_media', inspect)
+    req = index.FileRequest(url=page)
+    row, = asyncio.run(index.download_options('faselhd', req))['qualities']
+    assert row['url'].startswith('/api/download/title/faselhd?') and not calls
+    native['servers'] = [{'url': 'https://cdn.example/removed.mp4'}]
+    row, = asyncio.run(index.download_options('faselhd', req))['qualities']
+    assert calls == [('Sample', '2022', None, None)]
+    assert row['source'] == 'egydead' and row['url'].startswith('/api/download/title/egydead?')
+    assert parse_qs(urlsplit(row['url']).query)['url'] == [other]
+    native['server_status'] = 'locked'
+    assert asyncio.run(index.faselhd_alternate(req)) == {'alternate': None}
+    assert len(calls) == 1

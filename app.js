@@ -213,6 +213,7 @@ function isFileMirror(url) {
 function hasNativePlayer(url) {
     const {hostname, pathname} = new URL(url);
     return hostname === 'mycima-my.com' || hostname === 'vidara.to' ||
+        (hostname === 'ok.ru' && /^\/videoembed\/\d+/.test(pathname)) ||
         (hostname === 'hgcloud.to' && /^\/e\/[a-zA-Z0-9]{12}\/?$/.test(pathname)) ||
         (/^uqload\.(?:is|vc|bz|cx|com)$/.test(hostname) && /^\/(?:embed-|e\/)/.test(pathname));
 }
@@ -230,6 +231,7 @@ function playableServers(data, pageUrl) {
         // Prefer a native, seekable stream with prompt failover over a stalled
         // cross-origin frame. An OK embed also works without a separate resolver.
         if (wecima && /(^|\.)vidmoly\./i.test(host)) return 0.5;
+        if (host.startsWith('uqload.') && hasNativePlayer(url) && new URL(url).pathname.startsWith('/embed-')) return 0.6;
         if (isFileMirror(url)) return host === 'mp4plus.org' ? 0.8 : 0.7;
         if (wecima && /(^|\.)ok\.ru$/i.test(host)) return 1.5;
         if (host === 'mycima-my.com') {
@@ -339,21 +341,37 @@ function adaptiveQualities(wrap, video, Hls) {
     });
 }
 
+async function faselBackup(item, signal) {
+    const response = await fetch('/api/faselhd/alternate', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, signal,
+        body: JSON.stringify({url:item.url, post_id:Number(item.post_id || item.id) || 0})
+    });
+    if (!response.ok) return null;
+    const {alternate} = await response.json();
+    const page = alternate?.source === 'egydead' && egyDeadLink(alternate.url);
+    const host = alternate?.servers?.find(server => /^https:\/\/egybestvid\.com\/embed-[\w-]{1,128}\.html$/.test(server.url));
+    if (!page || !host) return null;
+    return {name:'EgyDead · backup', url:host.url, quality:'', page};
+}
+
 function renderWatchPanel(source, item, data) {
     const pageUrl = remoteMediaUrl(item.url);
     const servers = playableServers(data, pageUrl);
+    let checkBackup = source === 'faselhd' && data.year && ['available','partial'].includes(data.server_status);
+    // Wait before starting an embedded player. A cross-origin frame cannot
+    // tell us whether playback started, so we never replace a playing frame.
+    const deferFrame = checkBackup && servers.length && !servers.some(s => prefersDirect(s.url));
     const frameId = source + 'Frame';
     dom.mainModal.classList.add('modal-wide');
     if (dom.modalExpandBtn) dom.modalExpandBtn.style.display = 'inline-flex';
     dom.modalTitle.textContent = data.metadata?.name || data.title || item.name;
     const player = servers.length
-        ? renderPlayerFrame(frameId, servers[0].url, item.name, pageUrl, servers[0].name, !!data.filePath)
+        ? renderPlayerFrame(frameId, servers[0].url, item.name, pageUrl, servers[0].name, !!data.filePath || deferFrame)
         : '<p class="player-notice">No player was available for this title.</p>';
     const site = catalogueHost(item);
     const open = pageUrl ? `<a href="${escapeHtml(pageUrl)}" class="btn-secondary btn-open-page"
         target="_blank" rel="noopener noreferrer">Open ${escapeHtml(site || 'original page')} ↗</a>` : '';
     dom.modalList.innerHTML = `<div class="watch-container">
-        ${renderServerPicker(servers)}
         ${player}${open}
     </div>`;
     if (source !== 'akwam' || !servers.length) Downloads.attachPanel(source, item, !!servers.length);
@@ -377,21 +395,34 @@ function renderWatchPanel(source, item, data) {
     dom.modalList.querySelector('.watch-container').append(alternatives);
     const play = wrap.querySelector('.player-resolve-btn');
     const download = wrap.querySelector('.player-download-btn');
-    if (servers.length > 1) {
-        const row = dom.modalList.querySelector('.server-row');
+    let selected = 0;
+    const select = (index, automatic = false) => {
+        const server = servers[index];
+        if (!server) return;
+        selected = index;
+        play.dataset.referer = server.page || pageUrl;
+        wrap._titleDownload = server.page
+            ? Downloads.titlePath('egydead', {url:server.page}, server)
+            : Downloads.titlePath(source, item, server);
+        markSelection();
+        switchPlayerServer(wrap, server, automatic);
+    };
+    let markSelection = () => {};
+    const bindPicker = () => {
+        if (servers.length < 2) return;
+        dom.modalList.querySelector('.server-row')?.remove();
+        wrap.querySelector('.next-server')?.remove();
+        wrap.insertAdjacentHTML('beforebegin', renderServerPicker(servers));
+        const row = wrap.previousElementSibling;
         const picker = row.querySelector('select');
         const position = row.querySelector('.server-position');
         const buttons = row.querySelectorAll('.server-btn');
-        let selected = 0;
         const qualities = [...new Set(servers.map(server => server.quality))]
             .sort((a, b) => (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0));
         const edition = qualities.filter(Boolean).length > 1 && qualityPicker(row, 'Server quality', qualities,
             value => select(servers.findIndex(server => server.quality === value)));
-        if (edition) edition.value = servers[0].quality;
-        const select = (index, automatic = false) => {
-            if (!servers[index]) return;
-            selected = index;
-            wrap._titleDownload = Downloads.titlePath(source, item, servers[index]);
+        markSelection = () => {
+            const index = selected;
             if (edition) edition.value = servers[index].quality;
             if (picker) {
                 picker.selectedIndex = index;
@@ -401,28 +432,56 @@ function renderWatchPanel(source, item, data) {
                 button.classList.toggle('active', i === index);
                 button.setAttribute('aria-pressed', String(i === index));
             });
-            switchPlayerServer(wrap, servers[index], automatic);
         };
-        if (picker) {
-            position.textContent = `1 of ${servers.length}`;
-            picker.onchange = () => select(picker.selectedIndex);
-        }
+        markSelection();
+        if (picker) picker.onchange = () => select(picker.selectedIndex);
         buttons.forEach((button, i) => { button.onclick = () => select(i); });
         wrap._nextServer = () => select((selected + 1) % servers.length);
-        // Keep startup retries moving forward. Never wrap back to a failed
-        // host or change a server the viewer picked explicitly.
-        wrap._tryNextServer = () => {
-            if (selected + 1 >= servers.length) return false;
-            select(selected + 1, ['faselhd', 'sahid4u'].includes(source));
-            return true;
-        };
         const next = document.createElement('button');
         next.className = 'btn-secondary btn-sm next-server';
         next.textContent = 'Next server';
         next.onclick = wrap._nextServer;
         if (picker) row.append(next);
         else wrap.querySelector('.player-resolve-tools').prepend(next);
-    }
+    };
+    bindPicker();
+    const tryBackup = async fallbackIndex => {
+        checkBackup = false;
+        const controller = new AbortController();
+        wrap._resolveController = controller;
+        const timer = setTimeout(() => controller.abort(), 13000);
+        wrap.querySelector('.player-resolve-status').textContent = 'Checking for the same release on EgyDead…';
+        const backup = await faselBackup(item, controller.signal).catch(() => null);
+        clearTimeout(timer);
+        if (!wrap.isConnected || wrap._resolveController !== controller) return;
+        if (backup) {
+            servers.push(backup);
+            bindPicker();
+            select(servers.length - 1);
+        } else if (servers[fallbackIndex]) {
+            select(fallbackIndex);
+        } else {
+            // Return the original host's own player if no release matched.
+            wrap._resolveController = null;
+            const frame = wrap.querySelector('iframe');
+            frame.style.display = '';
+            frame.src = servers[selected].url;
+            play.disabled = download.disabled = play.hidden = false;
+            wrap.querySelector('.player-resolve-status').textContent = 'Press play in the host player.';
+        }
+    };
+    // Only move forward during automatic startup. Any explicit selection
+    // aborts the pending lookup and keeps the chosen server in control.
+    wrap._tryNextServer = () => {
+        const next = selected + 1;
+        if (checkBackup && (!servers[next] || !prefersDirect(servers[next].url))) {
+            tryBackup(next);
+            return true;
+        }
+        if (!servers[next]) return false;
+        select(next, ['faselhd', 'sahid4u'].includes(source));
+        return true;
+    };
     play.onclick = () => window.vortexResolvePlayerStream(play);
     download.onclick = () => data.filePath
         ? requestVideoDownload(data.filePath, wrap.querySelector('.player-resolve-status'), wrap)
@@ -435,7 +494,8 @@ function renderWatchPanel(source, item, data) {
         wrap._startupFallback = data.startupFallback;
         wrap._startupTimer = setTimeout(() => fallbackBeforePlayback(wrap), 12000);
     }
-    if (data.filePath || prefersDirect(servers[0].url)) window.vortexResolvePlayerStream(play, false, true);
+    if (deferFrame) tryBackup(0);
+    else if (data.filePath || prefersDirect(servers[0].url)) window.vortexResolvePlayerStream(play, false, true);
 }
 
 function clearStartupFallback(wrap) {
