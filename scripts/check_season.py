@@ -1,0 +1,135 @@
+"""Opt-in live check of season navigation, native video playback and seeking."""
+
+import argparse
+import json
+import re
+import time
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def open_season(page, args, season):
+    page.goto(args.site, wait_until='domcontentloaded')
+    page.locator('#sourceToggle').click()
+    page.locator(f'.provider-opt[data-value="{args.provider}"]').click()
+    page.locator('#searchInput').fill(args.title)
+    page.locator('#searchBtn').click()
+    title = re.compile(r'^\s*' + re.escape(args.title) + r'\s*$', re.I)
+    cards = page.locator('#resultsGrid .result-item').filter(
+        has=page.locator('.title-info strong', has_text=title)
+    ).filter(has=page.locator('.type-badge', has_text=re.compile('^series$', re.I)))
+    # Ambiguous titles must fail rather than testing a different release.
+    cards.click()
+    tab = page.locator('button.list-item:not(.episode-item)').filter(
+        has=page.locator('span[dir=auto]', has_text=re.compile(rf'^(?:Season|الموسم)\s+{season}$', re.I)))
+    tab.click()
+    numbers = page.locator('.episode-item .ep-num-badge')
+    numbers.first.wait_for()
+    found = [int(value) for value in numbers.all_text_contents()]
+    if not found or len(set(found)) != len(found):
+        raise ValueError('Empty or ambiguous episode list')
+    if args.count and sorted(found) != list(range(1, args.count + 1)):
+        raise ValueError('Incomplete season')
+    return found
+
+
+def check_player(page, number, seek, row):
+    expect(page.locator('.ep-nav-title')).to_have_text(f'Episode {number}', timeout=60000)
+    row['stage'] = 'play'
+    page.wait_for_function("""() => {
+        const v = document.querySelector('video.player-direct-video');
+        return v && !v.paused && v.videoWidth && v.currentTime > .5;
+    }""", timeout=75000)
+    video = page.locator('video.player-direct-video')
+    row['stage'] = 'seek'
+    video.evaluate("""(v, t) => {
+        if (v.duration <= t + 2) throw Error('Short video');
+        v.currentTime = t;
+    }""", seek)
+    page.wait_for_function("""t => {
+        const v = document.querySelector('video.player-direct-video');
+        return v && !v.seeking && !v.paused && v.currentTime >= t;
+    }""", arg=seek, timeout=60000)
+    # Count only frames presented after the seek. Queued frames before it
+    # and a successful playlist or media response are insufficient.
+    sample = """v => {
+        const q = v.getVideoPlaybackQuality();
+        return [v.currentTime, q.totalVideoFrames - q.droppedVideoFrames, v.videoWidth, v.videoHeight];
+    }"""
+    position, frames, *_ = video.evaluate(sample)
+    page.wait_for_function("""t => {
+        const v = document.querySelector('video.player-direct-video');
+        return v && !v.paused && !v.seeking && v.currentTime > t + 1;
+    }""", arg=position, timeout=30000)
+    after, presented, width, height = video.evaluate(sample)
+    row.update(position=round(after, 2), presented=presented - frames, dimensions=[width, height])
+    if row['presented'] < 3 or not width or not height:
+        raise ValueError('No moving picture after seek')
+    active = page.locator('#videoServer option:checked, .server-btn[aria-pressed=true]')
+    if active.count() and 'EgyDead · backup' in active.inner_text():
+        row['source'] = 'egydead'
+    row['stage'] = 'passed'
+
+
+def run(page, args, season):
+    base = dict(provider=args.provider, season=season, seek=args.seek)
+    try:
+        numbers = open_season(page, args, season)
+    except Exception as exc:
+        print(json.dumps(dict(base, stage='listing', error=type(exc).__name__)), flush=True)
+        return False
+    passed = True
+    for index, number in enumerate(numbers):
+        row = dict(base, episode=number, stage='navigation', source=args.provider)
+        start = time.monotonic()
+        try:
+            if index == 0:
+                page.locator('.episode-item').first.click()
+            else:
+                page.locator('.episode-nav').get_by_role('button', name='Next', exact=True).click()
+            check_player(page, number, args.seek, row)
+        except Exception as exc:
+            # Keep upstream URLs, signed media and user data out of the report.
+            row['error'] = type(exc).__name__
+            passed = False
+        row['seconds'] = round(time.monotonic() - start, 2)
+        print(json.dumps(row), flush=True)
+        if 'error' in row and not page.locator('.episode-nav').count():
+            return False
+    page.locator('#modalBackBtn').click()
+    expect(page.locator('.episode-item')).to_have_count(len(numbers))
+    return passed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('site')
+    parser.add_argument('provider', choices=['faselhd', 'sahid4u', 'egydead', 'wecima'])
+    parser.add_argument('title', help='Exact series title shown in search')
+    parser.add_argument('--season', type=int, action='append', required=True, help='Repeat for multiple seasons')
+    parser.add_argument('--count', type=int, help='Expected number of episodes per season')
+    parser.add_argument('--seek', type=float, default=92)
+    parser.add_argument('--width', type=int, default=390)
+    args = parser.parse_args()
+    if min(args.season) < 1 or args.seek <= 0 or args.width < 320 or (args.count is not None and args.count < 1):
+        parser.error('Invalid season, seek time, width or episode count')
+    ok = True
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=['--autoplay-policy=no-user-gesture-required', '--mute-audio'])
+        for number in args.season:
+            page = browser.new_page(viewport={'width': args.width, 'height': 850}, reduced_motion='reduce')
+            page.set_default_timeout(55000)
+            try:
+                ok = run(page, args, number) and ok
+            except Exception as exc:
+                print(json.dumps(dict(provider=args.provider, season=number, stage='back',
+                                      error=type(exc).__name__)), flush=True)
+                ok = False
+            finally:
+                page.close()
+        browser.close()
+    return int(not ok)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

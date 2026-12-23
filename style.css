@@ -503,6 +503,8 @@ select, .library-filter, .episode-filter-input, .links-box {
 .playback-picker select { color: var(--light); min-width: 96px; font-weight: 550; }
 .server-picker:has(.playback-picker) { flex-wrap: wrap; }
 .server-picker:has(.playback-picker) #videoServer { min-width: 105px; }
+.server-editions label { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.server-editions select { min-width: 96px; max-width: 180px; color: var(--light); }
 
 /* Season files */
 .season-button {
@@ -683,6 +685,9 @@ select, .library-filter, .episode-filter-input, .links-box {
     .empty-state h2 { font-size: 19px; }
 }
 @media (max-width: 520px) {
+    .server-editions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .server-editions label { display: grid; gap: 5px; font-size: 13px; }
+    .server-editions select { width: 100%; min-width: 0; max-width: none; }
     :root { --columns: 2; }
     .brand-lockup { font-size: 22px; }
     #navigation { font-size: 13px; gap: 14px; }

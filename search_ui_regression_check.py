@@ -68,6 +68,7 @@ def verify_fasel_failover(page):
             renderWatchPanel('faselhd', {url, name:'Fixture'}, {
                 title:'Fixture', year:'2024', server_status:'available',
                 servers:[{name:'Primary',url:'https://uqload.is/embed-sample.html'},
+                         {name:'Host page',url:'https://voe.sx/e/expired'},
                          {name:'Manual',url:'https://otherhost.example/embed'}]
             });
         }""", title)
@@ -80,6 +81,7 @@ def verify_fasel_failover(page):
     pending.pop().fulfill(json=response)
     expect(page.get_by_role('button', name='EgyDead · backup')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('.host-recovery')).to_be_visible()
+    assert [r['url'] for r in requests[:-1]] == ['https://uqload.is/embed-sample.html', 'https://voe.sx/e/expired']
     assert requests[-1] == {'url': host, 'referer': alternate}
     assert page.locator('.embed-frame-wrap').evaluate("e=>e._titleDownload").startswith('/api/download/title/egydead?')
     page.get_by_role('button', name='Manual').click()
@@ -93,7 +95,7 @@ def verify_fasel_failover(page):
     pending.pop().fulfill(json=response)
     expect(page.locator('#faselhdFrame')).to_have_attribute('src', 'https://otherhost.example/embed')
     expect(page.get_by_role('button', name='Manual')).to_have_attribute('aria-pressed', 'true')
-    assert len(requests) == 1
+    assert len(requests) == 2
     page.keyboard.press('Escape')
     page.unroute('**/api/resolve-embed', fail)
     page.unroute('**/api/faselhd/alternate')

@@ -195,19 +195,19 @@ const Downloads = (() => {
         dom.modalList.append(list, status);
     }
 
-    function attachPanel(source, item, hasPlayer) {
+    function attachPanel(source, item, hasPlayer, onEditions = null) {
         source = source.toLowerCase();
         const panel = document.createElement('details');
         panel.className = 'downloads-section';
         panel.innerHTML = `<summary>${icon('download')}Download options${icon('next')}</summary>
             <div class="file-list"></div><p role="status" class="file-message"></p>`;
         const container = dom.modalList.querySelector('.watch-container');
-        container.insertBefore(panel, container.querySelector('.btn-open-page'));
+        container.insertBefore(panel, container.querySelector('.player-alternatives, .btn-open-page'));
         const list = panel.querySelector('.file-list');
         const status = panel.querySelector('.file-message');
         let pending = false;
         const load = async () => {
-            if (!panel.open || pending || list.childElementCount) return;
+            if ((!panel.open && !onEditions) || pending || list.childElementCount) return;
             const signal = start();
             pending = true;
             status.textContent = 'Checking available files…';
@@ -225,6 +225,7 @@ const Downloads = (() => {
                 status.append(retry);
                 return;
             }
+            onEditions?.(options);
             for (const file of options) {
                 const row = document.createElement('div');
                 row.className = 'quality-option';
@@ -243,6 +244,7 @@ const Downloads = (() => {
         };
         panel.ontoggle = load;
         if (!hasPlayer) panel.open = true;
+        else if (onEditions) load();
         return panel;
     }
 

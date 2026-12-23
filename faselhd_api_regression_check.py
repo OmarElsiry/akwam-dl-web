@@ -61,6 +61,15 @@ def check_catalog(api):
         '''
 
     def get(url, **kwargs):
+        if 'q=Show&' in url:
+            return response(f'''<div class="list-movie">
+                <a class="list-title" href="/{series_slug}/">مسلسل Show مترجم</a>
+            </div>''', url)
+        if 'q=Example+Part+' in url:
+            return response('<div class="app-section"><p role="status">لم نعثر على نتائج</p></div>', url)
+        if 'q=example&' in url:
+            return response(movie_card.replace('فيلم Example', 'فيلم Example: Part Two')
+                            + movie_card.replace(movie_slug, 'another-movie-44'), url)
         if 'q=Example' in url:
             return response(movie_card, url)
         if 'q=Missing' in url:
@@ -90,6 +99,15 @@ def check_catalog(api):
         assert result['thumbnail'] == poster_url
         assert result['type'] == 'movie'
         assert result['id'] == 1_000_000_041
+        film, = api.search('Example Part Two')
+        assert film['name'] == 'فيلم Example: Part Two'
+        assert not api.search('Example Part Three')
+        for query in ('Show S01E01', 'مسلسل Show الموسم الأول الحلقة 1', 'Show Episode 1'):
+            entry, = api.search(query)
+            assert entry['url'] == episode_url and entry['episode'] == 1 and entry['type'] == 'episode'
+        for query in ('Show Season 2 Episode 1', 'Show S01E11'):
+            show, = api.search(query)
+            assert show['type'] == 'series'
         assert api.search('Missing') == []
         assert not api.search(f'https://faselhd.online.example/{movie_slug}/')
         assert not api.search(f'{CATALOG_URL}/{movie_slug}%2Fevil')

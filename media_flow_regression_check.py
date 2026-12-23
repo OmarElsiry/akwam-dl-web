@@ -339,6 +339,59 @@ def verify_akwam_download(page, path):
     print('Interrupted Akwam download recovered and changed file rejected', flush=True)
 
 
+def verify_direct_editions(page):
+    """A stale file must never become a quality option or restart playback."""
+    pattern = '**/api/download-options/sahid4u'
+    calls = []
+
+    def available(route):
+        calls.append(route.request.url)
+        route.fulfill(json={'qualities': [
+            {'quality': q, 'url': f'/api/download/title/sahid4u?host=cdn.example&quality={q}'}
+            for q in ('720p', '480p')
+        ]})
+
+    page.route(pattern, available)
+    try:
+        page.set_viewport_size({'width': 320, 'height': 780})
+        page.evaluate("""url => {
+            openModal('Editions');
+            renderWatchPanel('sahid4u', {url:'https://shahid4u.fans/film-example/', name:'Editions'}, {
+                direct_urls:['720p', '1080p', '480p'].map(quality =>
+                    ({name:'Direct ' + quality, url:url + '#' + quality, quality})),
+                servers:[{name:'Mirror', url:'https://other.example/embed'}]
+            });
+        }""", MOVIE)
+        quality = page.locator('.server-editions .playback-picker select')
+        expect(quality.locator('option')).to_have_text(['720p', '480p'])
+        expect(page.locator('#videoServer option')).to_have_text(['Direct', 'Mirror'])
+        video = page.locator('video.player-direct-video')
+        page.wait_for_function("() => document.querySelector('video')?.currentTime > 0.1")
+        video.evaluate("v => { v.pause(); v.currentTime = 2; v.dataset.start = 'same'; }")
+        page.wait_for_function("() => !document.querySelector('video').seeking")
+        quality.select_option('720p')
+        expect(video).to_have_attribute('data-start', 'same')
+        quality.select_option('480p')
+        page.wait_for_function("""() => {
+            const v = document.querySelector('video');
+            return v && !v.dataset.start && !v.paused && !v.seeking && v.currentTime > 0.05;
+        }""")
+        assert video.evaluate('v => v.currentTime') >= 2
+        assert 'quality=480p' in page.locator('.embed-frame-wrap').evaluate('e=>e._titleDownload')
+        assert page.locator('#mainModal').evaluate('(m) => m.scrollWidth <= m.clientWidth + 1')
+        page.locator('#videoServer').select_option(label='Mirror')
+        expect(quality).to_be_hidden()
+        page.locator('#videoServer').select_option(label='Direct')
+        expect(quality).to_have_value('480p')
+        page.locator('.downloads-section summary').click()
+        expect(page.locator('.downloads-section .quality-option')).to_have_count(2)
+        assert len(calls) == 1
+        print('Verified file choices, server switching and resume OK', flush=True)
+    finally:
+        page.keyboard.press('Escape')
+        page.unroute(pattern, available)
+
+
 def run():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         root = Path(folder)
@@ -439,6 +492,7 @@ def run():
             assert '/redirected/fragmented.m3u8' in requested
             verify_featured_playback(page, origin, requested)
             verify_akwam_recovery(page)
+            verify_direct_editions(page)
             assert not errors, errors
             browser.close()
 

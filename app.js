@@ -257,7 +257,7 @@ function playableServers(data, pageUrl) {
         seen.add(url);
         const name = String(entry?.name || `Server ${index + 1}`);
         const quality = Downloads.resolution(entry?.resolution || entry?.quality) || Downloads.resolution(name);
-        return [{ name, url, quality }];
+        return [{ name, url, quality, direct: index < (data.direct_urls?.length || 0) }];
     }).sort((a,b) => priority(a) - priority(b));
 }
 
@@ -268,7 +268,7 @@ function needsHostPage(url) {
 }
 
 function renderPlayerFrame(id, url, title, referer, serverName = 'Selected server', nativeFile = false) {
-    const direct = nativeFile || isMediaFile(url) || isFileMirror(url) || needsHostPage(url) || hasNativePlayer(url);
+    const direct = nativeFile || prefersDirect(url);
     const src = direct ? 'about:blank' : url;
     const subText = direct
         ? 'Preparing video…'
@@ -326,6 +326,46 @@ function qualityPicker(parent, label, values, onChange) {
     return select;
 }
 
+// One direct source can offer several files. Keep its quality separate from
+// the host choice, and remember the last edition when returning from a mirror.
+function directFilePicker(wrap, servers, selected, select) {
+    const files = servers.filter(server => server.direct && server.quality);
+    if (files.length < 2) return null;
+    const mirrors = servers.filter(server => !files.includes(server));
+    const row = document.createElement('div');
+    row.className = 'server-row server-editions';
+    let current = files[0];
+    let host;
+    if (mirrors.length) {
+        const label = document.createElement('label');
+        label.textContent = 'Server';
+        host = document.createElement('select');
+        host.id = 'videoServer';
+        host.add(new Option('Direct', ''));
+        mirrors.forEach(server => host.add(new Option(server.name, servers.indexOf(server))));
+        host.onchange = () => select(host.value === '' ? servers.indexOf(current) : Number(host.value));
+        label.append(host);
+        row.append(label);
+        wrap._nextServer = () => {
+            host.selectedIndex = (host.selectedIndex + 1) % host.length;
+            host.onchange();
+        };
+    }
+    const sizes = [...new Set(files.map(file => file.quality))].sort((a, b) => parseInt(b, 10) - parseInt(a, 10));
+    const size = qualityPicker(row, 'Quality', sizes, value =>
+        select(servers.indexOf(files.find(file => file.quality === value))));
+    wrap.before(row);
+    const mark = index => {
+        const direct = files.includes(servers[index]);
+        if (direct) current = servers[index];
+        if (host) host.value = direct ? '' : String(index);
+        size.value = current.quality;
+        size.parentElement.hidden = !direct;
+    };
+    mark(selected);
+    return mark;
+}
+
 function adaptiveQualities(wrap, video, Hls) {
     const hls = video._hls;
     hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
@@ -356,11 +396,16 @@ async function faselBackup(item, signal) {
 
 function renderWatchPanel(source, item, data) {
     const pageUrl = remoteMediaUrl(item.url);
-    const servers = playableServers(data, pageUrl);
+    const published = playableServers(data, pageUrl);
+    // Some editions redirect to a removed file. Start the preferred file
+    // immediately and use the download panel's checks for other resolutions.
+    const checkEditions = source === 'sahid4u' && published.filter(s => s.direct).length > 1;
+    let servers = checkEditions ? published.filter((s, i) => !s.direct || i === 0) : published;
     let checkBackup = source === 'faselhd' && data.year && ['available','partial'].includes(data.server_status);
+    if (checkBackup) servers.sort((a, b) => Number(prefersDirect(b.url)) - Number(prefersDirect(a.url)));
     // Wait before starting an embedded player. A cross-origin frame cannot
     // tell us whether playback started, so we never replace a playing frame.
-    const deferFrame = checkBackup && servers.length && !servers.some(s => prefersDirect(s.url));
+    const deferFrame = checkBackup && servers.length && !prefersDirect(servers[0].url);
     const frameId = source + 'Frame';
     dom.mainModal.classList.add('modal-wide');
     if (dom.modalExpandBtn) dom.modalExpandBtn.style.display = 'inline-flex';
@@ -374,17 +419,18 @@ function renderWatchPanel(source, item, data) {
     dom.modalList.innerHTML = `<div class="watch-container">
         ${player}${open}
     </div>`;
-    if (source !== 'akwam' || !servers.length) Downloads.attachPanel(source, item, !!servers.length);
     const playlist = state.activeItem?.playlist;
     if (playlist) {
         renderEpisodeNavigation(playlist.episodes, playlist.index, index => playlist.openAt(index, data.quality),
             playlist.pagination);
     }
     if (!servers.length) {
+        Downloads.attachPanel(source, item, false);
         dom.modalList.querySelector('.player-notice').after(otherSourcesButton(item));
         return;
     }
     const wrap = dom.modalList.querySelector('.embed-frame-wrap');
+    wrap._autoAdvance = ['faselhd', 'sahid4u'].includes(source);
     if (!data.filePath) wrap._titleDownload = Downloads.titlePath(source, item, servers[0]);
     const alternatives = document.createElement('div');
     alternatives.className = 'player-alternatives';
@@ -398,7 +444,7 @@ function renderWatchPanel(source, item, data) {
     let selected = 0;
     const select = (index, automatic = false) => {
         const server = servers[index];
-        if (!server) return;
+        if (!server || (index === selected && wrap.querySelector('video.player-direct-video'))) return;
         selected = index;
         play.dataset.referer = server.page || pageUrl;
         wrap._titleDownload = server.page
@@ -412,6 +458,13 @@ function renderWatchPanel(source, item, data) {
         if (servers.length < 2) return;
         dom.modalList.querySelector('.server-row')?.remove();
         wrap.querySelector('.next-server')?.remove();
+        if (source === 'sahid4u') {
+            const mark = directFilePicker(wrap, servers, selected, select);
+            if (mark) {
+                markSelection = () => mark(selected);
+                return;
+            }
+        }
         wrap.insertAdjacentHTML('beforebegin', renderServerPicker(servers));
         const row = wrap.previousElementSibling;
         const picker = row.querySelector('select');
@@ -445,6 +498,18 @@ function renderWatchPanel(source, item, data) {
         else wrap.querySelector('.player-resolve-tools').prepend(next);
     };
     bindPicker();
+    const addEditions = files => {
+        if (!wrap.isConnected) return;
+        const active = servers[selected];
+        const checked = published.filter(server => !server.direct || server === published[0] ||
+            files.some(file => file.quality === server.quality &&
+                new URL(file.url, location.origin).searchParams.get('host') === new URL(server.url).hostname));
+        if (checked.length === servers.length) return;
+        servers = checked;
+        selected = servers.indexOf(active);
+        bindPicker();
+    };
+    if (source !== 'akwam') Downloads.attachPanel(source, item, true, checkEditions ? addEditions : null);
     const tryBackup = async fallbackIndex => {
         checkBackup = false;
         const controller = new AbortController();
@@ -479,7 +544,7 @@ function renderWatchPanel(source, item, data) {
             return true;
         }
         if (!servers[next]) return false;
-        select(next, ['faselhd', 'sahid4u'].includes(source));
+        select(next, wrap._autoAdvance);
         return true;
     };
     play.onclick = () => window.vortexResolvePlayerStream(play);
@@ -566,7 +631,7 @@ function switchPlayerServer(wrap, {name, url}, automatic = false) {
     // Replacing the frame immediately stops the old picture and sound, even
     // if the next host takes a long time to start loading.
     const replacement = frame.cloneNode(false);
-    const direct = isMediaFile(url) || isFileMirror(url) || needsHostPage(url) || hasNativePlayer(url);
+    const direct = prefersDirect(url);
     replacement.style.display = '';
     replacement.src = direct ? 'about:blank' : url;
     frame.replaceWith(replacement);
@@ -705,6 +770,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         wrap._cachedMedia = null;
         if (initial && !started && fallbackBeforePlayback(wrap)) return;
         if (needsHostPage(embedUrl) && !isMediaFile(embedUrl)) {
+            if (initial && !started && wrap._autoAdvance && wrap._tryNextServer?.()) return;
             frame.src = 'about:blank';
             button.hidden = false;
             button.textContent = 'Retry playback';
@@ -749,8 +815,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         if (sub) sub.textContent = 'Try another server or quality.';
         status.textContent = message;
     };
-    const quickFallback = initial && wrap._nextServer && (hasNativePlayer(embedUrl) ||
-        /(^|\.)vidmoly\./i.test(new URL(embedUrl).hostname));
+    const quickFallback = initial && (wrap._autoAdvance || wrap._nextServer) && (hasNativePlayer(embedUrl) ||
+        (wrap._autoAdvance && needsHostPage(embedUrl)) || /(^|\.)vidmoly\./i.test(new URL(embedUrl).hostname));
     const timeout = setTimeout(() => controller.abort(), quickFallback ? 9000 : 35000);
     try {
         const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller);
@@ -844,7 +910,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         checkProgress();
 
         video.addEventListener('loadedmetadata', () => {
-            if (!video._tearingDown && resumeAt > 0 && resumeAt < video.duration) {
+            if (!video._tearingDown && !video.seeking && video.currentTime < 0.25 &&
+                    resumeAt > 0 && resumeAt < video.duration) {
                 video.currentTime = resumeAt;
                 resumeAt = 0;
             }

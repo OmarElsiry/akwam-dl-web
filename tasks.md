@@ -2,6 +2,24 @@
 
 The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Third-party files and speeds can change. The latest production checks are listed first.
 
+## Shahid4u and FaselHD · 23 December 2026
+
+- [x] Play all 40 episodes of *The Boys* from each catalogue in Chromium. For each of the 80 plays, seek to 1:32 and confirm the video keeps presenting frames past 1:33.
+- [x] Check the first 64 KiB of each of the 80 episode attachments. Shahid4u supplied 40 MP4s labeled 720p. The FaselHD selection yielded 40 MPEG transport streams. FaselHD hosts served 29 and the labeled EgyDead backup served 11.
+- [x] Export season five using **Save TXT** on both providers. Open all 16 links and check for video attachments. Select 360p for FaselHD episode eight before export and check that the saved link keeps that choice.
+- [x] Confirm native playback and seeking on *Desire* and *Mutiny* through FaselHD, *Onslaught* and *Fire Investigator* episodes 11, 13 and 15 through Shahid4u, *Paper Tiger* through Royal Drama, *Batman: Knightfall – Part 1* through Wecima and *Dune: Part Two* through EgyDead.
+
+When the main Shahid4u site is unavailable, search can use the public shahid4u.fans catalogue. Its selection differs. The *Fire Investigator* page listed episodes 11–15. Some listings advertise editions whose hosts now return an error page. The player checks extra file choices before offering them.
+
+For public, subtitled FaselHD releases, a backup requires one matching title, release year and media type. Episodes also require matching season and episode numbers. The player labels the backup and keeps the original servers selectable. The download list checks FaselHD first and labels any backup in the episode row and filename. A locked page, ambiguous result or missing year cannot trigger a match.
+
+To rerun a season check, use the exact series name in search results. Repeat `--season` to test several seasons. Omit `--count` when the season length is unknown. The check opens a real player, uses **Next**, counts presented frames after each seek and returns to the episode list. It exits with a failure if an episode does not play. This uses live video data.
+
+```sh
+python -m scripts.check_season https://lazyus.vercel.app sahid4u 'The Boys' --season 5 --count 8
+python -m scripts.check_season https://lazyus.vercel.app faselhd 'The Boys' --season 5 --count 8
+```
+
 ## Akwam release checks · 23 December 2026
 
 - [x] Play every edition of all 22 featured movies through Akwam. The 22 files marked 480p, 22 marked 720p and 17 marked 1080p all advanced after seeking to 1:25. File sizes matched between playback and downloads. Each attachment returned a valid MP4 header in the first 64 KiB and its final 8 KiB at the expected offset.
@@ -16,7 +34,7 @@ The check below opens Chromium and uses real video data. Omit both filters to te
 python -m scripts.check_akwam https://lazyus.vercel.app/ --movie 'The Batman' --quality 720p --width 390 --seek 185
 ```
 
-Production file samples also passed for EgyDead, Wecima, Royal Drama and FaselHD. Some mirrors had no direct file, including The Boys S5 E8 on FaselHD. Sahid4u returned a verification page during the latest search check.
+Production file samples also passed for EgyDead, Wecima, Royal Drama and FaselHD. The later provider checks above cover the restored Shahid4u search and the three available editions of *The Boys* S5 E8 on FaselHD.
 
 ## Homepage playback · 23 December 2026
 

@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, quote, quote_plus, unquote, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
-from .provider_links import download_links, web_link
+from .provider_links import EPISODE_SUFFIX, SEASON_NAMES, SEASON_SUFFIX, TITLE_PREFIX, download_links, web_link
 
 WP_API = 'https://faselhd.rip/wp-json/wp/v2'
 AJAX_URL = 'https://faselhd.rip/wp-content/themes/timemovies/ajax.php'
@@ -704,6 +704,36 @@ def _catalog_cards(soup):
     return list(results.values())
 
 
+def _search_page(term, page):
+    url = f'{CATALOG_URL}/search?q={quote_plus(term)}&page={page or 1}'
+    _, soup = _load_catalog(url)
+    results = _catalog_cards(soup)
+    if results or (soup.select_one('.app-section p[role="status"]') and 'لم نعثر على نتائج' in soup.get_text()):
+        return results
+    raise ValueError('Unexpected FaselHD search page')
+
+
+def _words(text):
+    return re.findall(r'[^\W_]+', text.casefold())
+
+
+def _matching_cards(term, page):
+    items = _search_page(term, page)
+    if items or page != 1:
+        return items
+    # The provider matches literal punctuation. For "Title Part Two" use a
+    # distinctive word, but only return cards with the entire phrase in order.
+    words = _words(term)
+    if len(words) < 2:
+        return []
+    key = max(words, key=len)
+    if len(key) < 3:
+        return []
+    phrase = ' ' + ' '.join(words) + ' '
+    return [item for item in _search_page(key, page)
+            if phrase in ' ' + ' '.join(_words(item['name'])) + ' ']
+
+
 class FaselhdAPI(_LegacyFaselhdAPI):
     def search(self, query, page=1):
         if query.startswith(('https://', 'http://')):
@@ -716,17 +746,38 @@ class FaselhdAPI(_LegacyFaselhdAPI):
                 return []
             return [{key: item[key] for key in ('url', 'slug', 'type', 'thumbnail', 'id')} |
                     {'name': item['title'], 'source': 'faselhd'}]
-        url = f'{CATALOG_URL}/search?q={quote_plus(query)}&page={page or 1}'
+        term = TITLE_PREFIX.sub('', query.strip())
+        season = SEASON_SUFFIX.search(term)
+        suffix = season or EPISODE_SUFFIX.search(term)
+        if suffix:
+            term = term[:suffix.start()].strip()
+        if not term:
+            return []
         try:
-            _, soup = _load_catalog(url)
-            results = _catalog_cards(soup)
-            if results:
-                return results
-            if soup.select_one('.app-section p[role="status"]') and 'لم نعثر على نتائج' in soup.get_text():
-                return []
-            raise ValueError('Unexpected FaselHD search page')
+            results = _matching_cards(term, page)
         except (requests.ConnectionError, requests.Timeout, ValueError):
             return super().search(query, page)
+        if not suffix:
+            return results
+        shows = [row for row in results if row['type'] == 'series']
+        number = suffix[2 if season else 1]
+        if not number or len(shows) != 1:
+            return shows
+        show = shows[0]
+        try:
+            listing = self.get_series_structure(show['slug'])
+        except (requests.RequestException, ValueError):
+            return shows
+        options = (listing or {}).get('seasons') or []
+        if season:
+            target = int(season[1]) if season[1].isdecimal() else SEASON_NAMES.get(season[1])
+            options = [entry for entry in options if entry['season_number'] == target]
+        if len(options) == 1:
+            matches = [ep for ep in options[0]['episodes'] if ep['episode'] == int(number)]
+            if len(matches) == 1:
+                return [{**matches[0], 'type': 'episode', 'source': 'faselhd', 'thumbnail': show['thumbnail'],
+                         'name': f"{show['name']} · S{options[0]['season_number']} E{int(number)}"}]
+        return shows
 
     def get_categories(self):
         _, soup = _load_catalog(f'{CATALOG_URL}/categories/')
