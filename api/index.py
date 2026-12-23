@@ -834,6 +834,9 @@ async def _resolve_video(req: ResolveEmbedRequest):
         embed_hostname = (_up.urlparse(req.url).hostname or '').lower()
         if not embed_hostname or _up.urlsplit(req.url).scheme not in ('http', 'https'):
             raise HTTPException(400, 'Invalid player URL')
+        if catalogue_players.is_shahid_link(req.url, {'secure_stream'}):
+            media, ref = await catalogue_players.shahid_file(req.url)
+            return ResolvedVideo(url=media, ext='mp4', media_referer=ref), True
         lookup = catalogue_players.resolver(req.url)
         if lookup:
             media, ref = await asyncio.to_thread(lookup, req.url)

@@ -1,6 +1,8 @@
 """Shahid4u's public filtering form, season tabs and published player links."""
 import re
-from urllib.parse import quote_plus, unquote, urlsplit
+from functools import lru_cache
+from time import monotonic
+from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -17,6 +19,25 @@ SEASON_PAGE = BASE + '/wp-content/themes/shahid4u/Ajaxt/Single/Episodes.php'
 
 def owns(url):
     return on_site(url, ORIGINS)
+
+
+@lru_cache(maxsize=16)
+def _public_page(url, interval):
+    # A series tab, its episode list and download options often use the same
+    # public page. No viewer cookies or resolved media sessions enter this cache.
+    start = monotonic()
+    try:
+        return page(url, ORIGINS, timeout=12)
+    except CatalogueUnavailable as exc:
+        # Retry short network interruptions only. Do not retry verification,
+        # HTTP errors or a publisher that has already used the request budget.
+        if not isinstance(exc.__cause__, httpx.TransportError) or monotonic() - start > 4:
+            raise
+        return page(url, ORIGINS, timeout=10)
+
+
+def _read(url):
+    return _public_page(url, int(monotonic() // 90))
 
 
 def _title(raw):
@@ -64,7 +85,7 @@ def _from_link(url):
     url = url.split('#', 1)[0].split('?', 1)[0]
     if not _title(url):
         return []
-    soup = page(url, ORIGINS)
+    soup = _read(url)
     name = _name(soup)
     if not name:
         return []
@@ -85,7 +106,7 @@ def search(query):
         term = term[:suffix.start()].strip()
     if not term:
         return []
-    soup = page(f'{BASE}/filtering/?keywords={quote_plus(term)}', ORIGINS)
+    soup = _read(f'{BASE}/filtering/?keywords={quote_plus(term)}')
     grid = soup.select_one('#MainFiltar')
     if grid is None:
         raise CatalogueUnavailable('Invalid Shahid4u results')
@@ -141,7 +162,7 @@ def _seasons(soup, url):
 def _listing(url):
     if not _title(url):
         raise CatalogueUnavailable('Invalid Shahid4u title')
-    return page(url, ORIGINS)
+    return _read(url)
 
 
 def seasons(url):
@@ -221,4 +242,13 @@ def watch(url):
         label = link.get_text(' ', strip=True)
         resolution = re.search(r'\b(\d{3,4})p\b', label, re.I)
         downloads[src] = {'name': label, 'url': src, 'quality': resolution[1] + 'p' if resolution else ''}
-    return {'title': _name(soup), 'servers': list(servers.values()), 'downloads': list(downloads.values())}
+    # Some locations can fetch the publisher's MP4 but receive an empty player
+    # page. Try the standard edition first and keep the other hosts available.
+    files = [entry for src, entry in downloads.items() if urlsplit(src).netloc == PLAYER
+             and 'secure_stream' in parse_qs(urlsplit(src).query)]
+    direct = []
+    if files:
+        preferred = next((f for f in files if f['quality'] == '720p'), files[0])
+        direct.append({**preferred, 'name': ('Direct ' + preferred['quality']).strip()})
+    return {'title': _name(soup), 'direct_urls': direct, 'servers': list(servers.values()),
+            'downloads': list(downloads.values())}

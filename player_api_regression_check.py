@@ -10,6 +10,31 @@ from api import catalogue_players as players, file_choices, index
 from api.public_catalogue import CatalogueUnavailable
 
 
+def test_shahid_file_redirect_requires_real_mp4(monkeypatch):
+    source = 'https://mycima-my.com/?secure_stream=temporary'
+    video = 'https://ednlink.cddn.space/watch/movie.mp4'
+    body = b'\x00\x00\x00\x18ftypisom' + b'\x00' * 128
+
+    def fetch(request):
+        assert request.headers['range'] == 'bytes=0-4095'
+        assert request.headers['referer'] == 'https://shahid4u.fans/'
+        if str(request.url) == source:
+            return httpx.Response(302, headers={'Location': video})
+        assert str(request.url) == video
+        return httpx.Response(206, content=body)
+
+    monkeypatch.setattr(players, 'media_client', lambda headers, cookies: httpx.AsyncClient(
+        headers=headers, follow_redirects=True, transport=httpx.MockTransport(fetch)))
+    req = index.ResolveEmbedRequest(url=source)
+    result = asyncio.run(index.resolve_embed(req))
+    assert result['url'] == video and result['ext'] == 'mp4'
+    assert result['proxy_url'].startswith('/api/proxy-stream?')
+    body = b'<html>Link expired</html>'
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(index.resolve_embed(req))
+    assert failure.value.status_code == 502
+
+
 def test_shahid_public_player_and_portable_download(monkeypatch):
     src = 'https://mycima-my.com/?edn_player=temporary'
     other = 'https://mycima-my.com/?mycimafsd=adaptive'

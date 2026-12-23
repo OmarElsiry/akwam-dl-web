@@ -13,6 +13,7 @@ from api import shahid4u_catalogue as sh, shahid4u_fans as fans
 
 @pytest.fixture
 def pages(monkeypatch):
+    fans._public_page.cache_clear()
     monkeypatch.delenv("EGYDEAD_CATALOGUE_URL", raising=False)
     monkeypatch.delenv("EGYDEAD_CATALOGUE_TOKEN", raising=False)
     answers = {}
@@ -407,8 +408,25 @@ def test_shahid4u_live_fallback_groups_episodes_and_opens_exact_season(pages, mo
     result = asyncio.run(index.sahid4u_watch_ep(index.LinkRequest(url=ep["url"])))
     assert result["servers"] == [{"name": "Server 1", "url": "https://mycima-my.com/?edn_player=video"}]
     assert result["downloads"][0]["quality"] == "720p"
+    assert result["direct_urls"] == [{"name": "Direct 720p", "quality": "720p",
+                                      "url": "https://mycima-my.com/?secure_stream=file"}]
     for path in ("/series/..", "/مشاهدة-title%2Fevil", "/wp-admin/"):
         assert sh.search(fans.BASE + path) == []
+
+
+def test_shahid4u_read_retries_transient_errors_and_reuses_the_public_page(monkeypatch):
+    fans._public_page.cache_clear()
+    url = fans.BASE + "/مشاهدة-episode-11/"
+    listing = '<main><div class="EpisodesList"><a href="/مشاهدة-episode-11/">الحلقة 11</a></div></main>'
+    get = Mock(side_effect=[httpx.ConnectTimeout("slow connection"), httpx.Response(200, text=listing),
+                            httpx.Response(403, headers={"cf-mitigated": "challenge"})])
+    monkeypatch.setattr(httpx, "get", get)
+    first, = fans.seasons(url)
+    assert fans.episodes(first["url"])[0]["episode"] == 11
+    assert get.call_count == 2 and get.call_args.kwargs["timeout"].read >= 10
+    with pytest.raises(catalog.VerificationRequired):
+        fans.seasons(fans.BASE + "/مشاهدة-another/")
+    assert get.call_count == 3
 
 
 def test_reject_unknown_redirects_and_non_title_paths(pages):

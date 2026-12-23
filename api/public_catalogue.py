@@ -27,13 +27,13 @@ def on_site(url, origins):
         return False
 
 
-def page(url, origins):
+def page(url, origins, *, timeout=6):
     """Follow only same-catalogue redirects. Never forward a visitor's cookies."""
     for _ in range(3):
         if not on_site(url, origins):
             break
         try:
-            response = httpx.get(url, follow_redirects=False, timeout=httpx.Timeout(6, connect=3))
+            response = httpx.get(url, follow_redirects=False, timeout=httpx.Timeout(timeout, connect=3))
         except httpx.HTTPError as exc:
             log_provider_failure(urlsplit(url).hostname, error=exc)
             raise CatalogueUnavailable("Catalogue connection failed") from exc

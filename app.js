@@ -232,7 +232,11 @@ function playableServers(data, pageUrl) {
         if (wecima && /(^|\.)vidmoly\./i.test(host)) return 0.5;
         if (isFileMirror(url)) return host === 'mp4plus.org' ? 0.8 : 0.7;
         if (wecima && /(^|\.)ok\.ru$/i.test(host)) return 1.5;
-        if (host === 'mycima-my.com') return new URL(url).searchParams.has('edn_player') ? 0.5 : 1;
+        if (host === 'mycima-my.com') {
+            const params = new URL(url).searchParams;
+            if (params.has('secure_stream')) return 0;
+            return params.has('edn_player') ? 0.5 : 1;
+        }
         if (host === 'hgcloud.to' && hasNativePlayer(url)) return 1.05;
         if (host === 'vidara.to') return 1.2;
         if (/(^|\.)uqload\./i.test(host)) return new URL(url).pathname.startsWith('/e/') ? 1.4 : 1;
@@ -381,7 +385,7 @@ function renderWatchPanel(source, item, data) {
         let selected = 0;
         const qualities = [...new Set(servers.map(server => server.quality))]
             .sort((a, b) => (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0));
-        const edition = qualities.length > 1 && qualityPicker(row, 'Server quality', qualities,
+        const edition = qualities.filter(Boolean).length > 1 && qualityPicker(row, 'Server quality', qualities,
             value => select(servers.findIndex(server => server.quality === value)));
         if (edition) edition.value = servers[0].quality;
         const select = (index, automatic = false) => {
@@ -1257,7 +1261,7 @@ async function sahid4uSearch(query) {
     let serverUnavailable = false;
     try {
         const res = await fetch(`/api/sahid4u/search?q=${encodeURIComponent(query)}`, {
-            signal: AbortSignal.timeout(18000),
+            signal: AbortSignal.timeout(26000),
         });
         if (res.ok) {
             const data = await readResponse(res);
@@ -1270,7 +1274,17 @@ async function sahid4uSearch(query) {
     if (serverUnavailable && results.length === 0) throw new Error('Sahid4u is unavailable');
     return { results };
 }
+async function sahid4uListing(path, url) {
+    const response = await fetch('/api/sahid4u/' + path, {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({url}),
+        signal: AbortSignal.timeout(path === 'episodes' ? 24000 : 18000)
+    });
+    return readResponse(response);
+}
+
 async function sahid4uGetSeasons(url) {
+    if (catalogueHost({url}) === 'shahid4u.fans') return sahid4uListing('seasons', url);
     try {
         const res = await fetch('/api/sahid4u/seasons', {
             method: 'POST', headers: {'Content-Type':'application/json'},
@@ -1288,6 +1302,7 @@ async function sahid4uGetSeasons(url) {
     return { seasons };
 }
 async function sahid4uGetEpisodes(url) {
+    if (catalogueHost({url}) === 'shahid4u.fans') return sahid4uListing('episodes', url);
     try {
         const res = await fetch('/api/sahid4u/episodes', {
             method: 'POST', headers: {'Content-Type':'application/json'},
@@ -1305,6 +1320,7 @@ async function sahid4uGetEpisodes(url) {
     return { episodes };
 }
 async function sahid4uGetWatchDownload(url) {
+    if (catalogueHost({url}) === 'shahid4u.fans') return sahid4uListing('watch', url);
     try {
         const res = await fetch('/api/sahid4u/watch', {
             method: 'POST', headers: {'Content-Type':'application/json'},
@@ -2799,7 +2815,7 @@ async function searchSource(provider, query, type) {
         const data = await Promise.race([
             searches[provider](query, type),
             new Promise((_, reject) => {
-                timer = setTimeout(() => reject(new Error('Search timed out')), 20000);
+                timer = setTimeout(() => reject(new Error('Search timed out')), provider === 'sahid4u' ? 29000 : 20000);
             })
         ]);
         const items = Array.isArray(data) ? data : data.results;
