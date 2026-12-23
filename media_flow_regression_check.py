@@ -227,6 +227,45 @@ def verify_saved(path):
     subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(path), '-f', 'null', '-'], check=True)
 
 
+def verify_featured_playback(page, origin, requested):
+    """Play video through the homepage, then resume on the manual MP4 choice."""
+    movie = {'name': 'Dune Part Two', 'year': '2024', 'type': 'movie',
+             'url': 'https://egydead.ca/titles/1303/dune-part-two'}
+    watch = {'title': movie['name'], 'servers': [
+        {'name': 'Video', 'url': 'https://egybestvid.com/embed-fixture.html'}]}
+    page.goto(origin)
+    page.evaluate("Object.defineProperty(navigator, 'connection', {value: {effectiveType: '3g'}})")
+    start = len(requested)
+    with patch.object(index.egydead_index, 'search', return_value=[movie]), \
+            patch.object(index.egydead_index, 'watch', return_value=watch), \
+            patch.object(index.egydead_ca, 'public_playlist', return_value=PLAYLIST):
+        page.get_by_role('button', name='Watch now').click()
+        expect(page.locator('#modalTitle')).to_have_text('Dune: Part Two · EgyDead')
+        page.wait_for_function("""() => {
+            const v = document.querySelector('video');
+            return v && v.videoWidth === 320 && v.currentTime > .15 && !v.paused;
+        }""")
+        page.locator('video').evaluate('(v) => {v.currentTime = 2}')
+        page.wait_for_function("""() => {
+            const v = document.querySelector('video');
+            return v.currentTime > 2.1 && !v.seeking && !v.paused;
+        }""")
+        assert '/redirected/stream.m3u8' in requested[start:]
+        assert '/akwam-stream' not in requested[start:]
+        page.get_by_role('button', name='Change quality').click()
+        expect(page.locator('.panel-label')).to_contain_text('Resume at 0:02')
+        expect(page.locator('#modalList button').first).to_contain_text('Stream on EgyDead')
+        page.get_by_text('720p', exact=True).click()
+        expect(page.locator('#modalTitle')).to_have_text('Dune: Part Two · 720p')
+        page.wait_for_function("""() => {
+            const v = document.querySelector('video');
+            return v && v.videoWidth && v.currentTime > 2.2 && !v.seeking && !v.paused;
+        }""", timeout=1900)
+        assert '/akwam-stream' in requested[start:]
+        page.keyboard.press('Escape')
+        print('Featured movie, HLS playback, seeking and resume on Akwam OK', flush=True)
+
+
 def run():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         root = Path(folder)
@@ -297,6 +336,7 @@ def run():
             assert any(re.match(r'range-bytes=[1-9]', entry) for entry in requested), requested
             assert '/akwam-stream' in requested and '/redirected/stream.m3u8' in requested
             assert '/redirected/fragmented.m3u8' in requested
+            verify_featured_playback(page, origin, requested)
             assert not errors, errors
             browser.close()
 

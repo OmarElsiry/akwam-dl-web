@@ -11,6 +11,13 @@ def run():
     pending = []
     loading_player = []
     waiting_for_video = []
+    featured = {'name': 'Dune Part Two', 'year': '2024', 'type': 'movie',
+                'url': 'https://egydead.ca/titles/1303/dune-part-two'}
+    featured_results = [dict(featured, year='1984')]
+    featured_embed = 'https://egybestvid.com/embed-fixture.html'
+    featured_mode = 'error'
+    featured_requests = []
+    held_requests = []
     long_link = 'https://egydead.ca/titles/74/' + 'long-series-' * 14 + 'example'
     episode_link = long_link + '/season/2/episode/35'
     episode_requests = []
@@ -27,6 +34,26 @@ def run():
         if not url.path.startswith('/api/'):
             return route.fulfill(path=root / (url.path[1:] or 'index.html'))
         params = parse_qs(url.query)
+        if url.path == '/api/egydead/search' and params.get('q') == ['dune part two']:
+            featured_requests.append('search')
+            if featured_mode == 'slow-search':
+                held_requests.append(route)
+                return
+            return route.fulfill(json={'results': featured_results})
+        if url.path == '/api/egydead/watch' and featured['url'] in route.request.post_data:
+            featured_requests.append('watch')
+            return route.fulfill(json={
+                'title': 'Dune' if featured_mode == 'wrong-title' else featured['name'],
+                'servers': [{'name': 'Video', 'url': featured_embed}]
+            })
+        if url.path == '/api/resolve-embed' and featured_embed in route.request.post_data:
+            featured_requests.append('resolve')
+            if featured_mode == 'stuck':
+                return route.fulfill(json={'proxy_url': '/api/stuck.mp4', 'ext': 'mp4'})
+            return route.fulfill(status=502, json={})
+        if url.path == '/api/stuck.mp4':
+            held_requests.append(route)
+            return
         if params.get('q') == [episode_link]:
             return route.fulfill(json={'results': [
                 {'name': 'حلم أشرف · Season 2 · Episode 35', 'type': 'episode', 'year': '2025',
@@ -92,6 +119,8 @@ def run():
         if url.path.endswith('/home'):
             return route.fulfill(json={'items': []})
         if url.path == '/api/qualities':
+            if featured_mode == 'no-qualities':
+                return route.fulfill(status=502, json={})
             return route.fulfill(json={'qualities': [
                 {'quality': q, 'download_url': f'https://akwam.ss/download/1/{q}', 'size': '10 MB'}
                 for q in ('720p', '480p')
@@ -99,6 +128,8 @@ def run():
         if url.path == '/api/resolve':
             return route.fulfill(json={'url': 'https://s1.dl365s.com/stream.mp4'})
         if url.path == '/api/akwam-stream':
+            if featured_mode == 'broken-mp4':
+                return route.fulfill(status=500, body='error')
             waiting_for_video.append(route)
             return
         if params.get('q') == ['Unavailable & more'] and 'egydead' in url.path:
@@ -442,8 +473,10 @@ def run():
         page.locator('#navigation [data-view=home]').click()
         page.clock.install()
         page.evaluate("Object.defineProperty(navigator, 'connection', {value: {effectiveType: '4g', saveData: false}})")
+        watch = page.get_by_role('button', name='Watch now')
         with page.expect_request('**/api/akwam-stream?*'):
-            page.get_by_role('button', name='Watch now').click()
+            watch.click()
+        assert featured_requests == ['search'], 'A remake from a different year must be ignored'
         expect(page.locator('#modalTitle')).to_contain_text('720p')
         smaller = page.get_by_role('button', name='Switch to 480p')
         expect(smaller).to_be_hidden()
@@ -457,11 +490,77 @@ def run():
         expect(page.locator('#modalBackBtn')).to_be_hidden()
         page.keyboard.press('Escape')
         page.evaluate('navigator.connection.saveData = true')
+        featured_requests.clear()
         with page.expect_request('**/api/akwam-stream?*'):
-            page.get_by_role('button', name='Watch now').click()
+            watch.click()
+        assert not featured_requests
         expect(page.locator('#modalTitle')).to_contain_text('480p')
         page.keyboard.press('Escape')
-        for route in waiting_for_video:
+        page.evaluate('navigator.connection.saveData = false')
+        for results in ([featured, dict(featured, url=featured['url'].replace('1303', '1304'))],
+                        [dict(featured, type='series')], [dict(featured, catalogue_only=True)],
+                        [dict(featured, name='Dune')]):
+            featured_results = results
+            featured_requests.clear()
+            with page.expect_request('**/api/akwam-stream?*'):
+                watch.click()
+            assert featured_requests == ['search']
+            page.keyboard.press('Escape')
+        featured_results = [featured]
+        for featured_mode in ('wrong-title', 'error'):
+            featured_requests.clear()
+            with page.expect_request('**/api/akwam-stream?*'):
+                watch.click()
+            assert featured_requests == ['search', 'watch'] + (['resolve'] if featured_mode == 'error' else [])
+            expect(page.locator('#modalTitle')).to_have_text('Dune: Part Two · 720p')
+            page.keyboard.press('Escape')
+        featured_mode = 'stuck'
+        with page.expect_request('**/api/stuck.mp4'):
+            watch.click()
+        expect(page.locator('#modalTitle')).to_have_text('Dune: Part Two · EgyDead')
+        page.clock.fast_forward(8000)
+        page.locator('video').dispatch_event('progress')
+        with page.expect_request('**/api/akwam-stream?*'):
+            page.clock.fast_forward(4100)
+        expect(page.locator('#modalTitle')).to_have_text('Dune: Part Two · 720p')
+        page.get_by_role('button', name='Change quality').click()
+        expect(page.locator('#modalBackBtn')).to_be_hidden()
+        page.keyboard.press('Escape')
+        featured_mode = 'slow-search'
+        with page.expect_request('**/api/egydead/search?*'):
+            watch.click()
+        with page.expect_request('**/api/akwam-stream?*'):
+            page.clock.fast_forward(4100)
+        page.keyboard.press('Escape')
+        for featured_mode, path in [('slow-search', '**/api/egydead/search?*'), ('stuck', '**/api/stuck.mp4')]:
+            count = len(waiting_for_video)
+            with page.expect_request(path):
+                watch.click()
+            page.keyboard.press('Escape')
+            page.clock.fast_forward(17000)
+            expect(page.locator('#overlay')).to_be_hidden()
+            assert len(waiting_for_video) == count
+        featured_mode = 'broken-mp4'
+        featured_results = []
+        watch.click()
+        expect(smaller).to_be_visible(timeout=3500)
+        page.keyboard.press('Escape')
+        featured_mode = 'no-qualities'
+        featured_results = [featured]
+        with page.expect_response('**/api/cors-proxy?*'):
+            page.get_by_role('button', name='Open Dune: Part Two', exact=True).click()
+        # A failed Akwam lookup must leave the matching stream usable. A
+        # manual choice also keeps its own retry and never auto-switches.
+        stream = page.get_by_role('button', name='Stream on EgyDead')
+        expect(stream).to_be_enabled()
+        expect(page.locator('#modalList .quality-tag')).to_have_count(1)
+        stream.click()
+        expect(page.get_by_role('button', name='Retry playback')).to_be_visible()
+        page.clock.fast_forward(15000)
+        expect(page.locator('#modalTitle')).to_have_text('Dune: Part Two · EgyDead')
+        page.keyboard.press('Escape')
+        expect(page.locator('#modalList')).to_be_empty()
+        for route in waiting_for_video + held_requests:
             route.abort()
         assert not errors, errors
         browser.close()

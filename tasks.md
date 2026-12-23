@@ -1,6 +1,17 @@
 # Lazyus production checks
 
-The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Checks below reflect the test titles on 20 December 2026. An available catalogue does not guarantee that a third-party player has kept a particular file.
+The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). The provider table records the checks on 20 December 2026. Third-party files and speeds can change.
+
+## Homepage playback · 23 December 2026
+
+Dune Part Two's original 720p file required a 5.1 MB MP4 index before the first frame. Reading it through the app or directly from the video host took most of a minute.
+
+- **Watch now** looks up a segmented stream for the featured movie. A unique movie title and release year must match, and the player page must confirm the title. Data Saver keeps the smaller Akwam file.
+- A lookup has four seconds to finish. A failed stream or twelve seconds without playable video returns the viewer to Akwam automatically. A manual choice stays selected.
+- Movie posters and **Change quality** offer **Stream on EgyDead** when available. Akwam file sizes and downloads remain accessible. Switching preserves the playback position.
+- Akwam gets one retry for a temporary server error before sending any video bytes. On a slow or failed high-resolution file, **Switch to 480p** appears when a smaller file is available.
+
+For a release check, open the homepage with a fresh browser session. Use **Watch now**, confirm the video clock and decoded frame count increase, seek several minutes forward and confirm both continue. Repeat at a phone width. Use **Change quality** to check the resume time and close the player to check that media requests stop.
 
 ## Playback and provider results
 

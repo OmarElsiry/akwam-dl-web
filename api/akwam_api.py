@@ -248,13 +248,16 @@ class AkwamAPI:
             headers['Range'] = range_header
 
         try:
-            resp = _get_downet_media(
-                session,
-                mp4_url,
-                headers=headers,
-                stream=True,
-                timeout=(15, 300),
-            )
+            # Some shards intermittently return an error for a valid range.
+            # Retry the same GET once, only before handing any bytes to the client.
+            for attempt in range(2):
+                resp = _get_downet_media(
+                    session, mp4_url, headers=headers, stream=True, timeout=(15, 300)
+                )
+                if (attempt or resp.status_code not in (500, 502, 503, 504)
+                        or 'retry-after' in resp.headers or 'cf-mitigated' in resp.headers):
+                    break
+                resp.close()
             content_type = resp.headers.get('content-type', '').split(';', 1)[0].lower()
             if not content_type or content_type == 'application/octet-stream':
                 media_path = urlparse(mp4_url).path.lower()

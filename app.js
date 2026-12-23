@@ -399,7 +399,26 @@ function renderWatchPanel(source, item, data) {
     download.onclick = () => window.vortexResolvePlayerStream(play, true);
     if (data.akwamPage) wrap._akwamPage = data.akwamPage;
     if (data.resumeAt > 0) wrap._resumeAt = data.resumeAt;
+    if (data.startupFallback) {
+        // A host can keep reporting progress without delivering a single frame.
+        // This deadline covers both resolving the stream and decoding the start.
+        wrap._startupFallback = data.startupFallback;
+        wrap._startupTimer = setTimeout(() => fallbackBeforePlayback(wrap), 12000);
+    }
     if (prefersDirect(servers[0].url)) window.vortexResolvePlayerStream(play, false, true);
+}
+
+function clearStartupFallback(wrap) {
+    clearTimeout(wrap._startupTimer);
+    wrap._startupFallback = null;
+}
+
+function fallbackBeforePlayback(wrap) {
+    if (!wrap.isConnected || !wrap._startupFallback) return false;
+    const fallback = wrap._startupFallback;
+    clearStartupFallback(wrap);
+    fallback();
+    return true;
 }
 
 function prefersDirect(url) {
@@ -419,12 +438,16 @@ function teardownPlayerVideo(video) {
     try { video.pause(); } catch (_) { /* Detached media can reject pause. */ }
     video.removeAttribute('src');
     video.querySelectorAll('source').forEach(source => source.removeAttribute('src'));
+    // Cancel an in-flight media range immediately when the dialog changes.
+    video.load();
 }
 
 function teardownPlayerContent(root = dom.mainModal) {
     if (!root) return;
+    movieLookup?.abort();
     root.querySelectorAll('a[download][href^="blob:"]').forEach(link => URL.revokeObjectURL(link.href));
     root.querySelectorAll('.embed-frame-wrap').forEach(wrap => {
+        clearStartupFallback(wrap);
         if (wrap._resolveController) wrap._resolveController.abort();
         wrap._resolveController = null;
     });
@@ -434,6 +457,7 @@ function teardownPlayerContent(root = dom.mainModal) {
 
 function switchPlayerServer(wrap, {name, url}) {
     // Servers were validated and deduplicated by playableServers.
+    clearStartupFallback(wrap);
     const frame = wrap.querySelector('iframe');
     const video = wrap.querySelector('video.player-direct-video');
     teardownPlayerVideo(video);
@@ -578,6 +602,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         if (wrap._resolveController && wrap._resolveController !== controller) return;
         if (!wrap.isConnected || button.dataset.src !== embedUrl) return;
         wrap._cachedMedia = null;
+        if (initial && !started && fallbackBeforePlayback(wrap)) return;
         if (needsHostPage(embedUrl) && !isMediaFile(embedUrl)) {
             frame.src = 'about:blank';
             button.hidden = false;
@@ -614,6 +639,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         }
         button.hidden = false;
         button.textContent = 'Retry direct';
+        const lower = wrap.querySelector('.lower-quality');
+        if (lower) lower.hidden = false;
         if (!isMediaFile(embedUrl)) {
             frame.style.display = '';
             if (frame.getAttribute('src') === 'about:blank') frame.src = embedUrl;
@@ -698,6 +725,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             }, { once: true });
         }
         video.addEventListener('playing', () => {
+            if (video._tearingDown) return;
+            clearStartupFallback(wrap);
             started = true;
             clearSuggestionTimer();
             clearTimeout(video._playbackTimer);
@@ -711,6 +740,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         });
         video.addEventListener('canplay', () => {
             if (video._tearingDown) return;
+            clearStartupFallback(wrap);
             clearSuggestionTimer();
             clearTimeout(video._playbackTimer);
             status.textContent = 'Ready';
@@ -797,7 +827,7 @@ function featureBanner() {
             <div class="film-meta"><span>${item.year}</span><span>${duration}</span><span>${genre}</span><span>${subgenre}</span></div>
             <p>${escapeHtml(summary)}</p>
             <div class="feature-actions"><button class="btn-primary">${icon('play')}Watch now</button></div>`;
-        content.querySelector('.btn-primary').onclick = () => handleItemClick(item, item.type, true);
+        content.querySelector('.btn-primary').onclick = () => handleItemClick(item, item.type, 'auto');
         content.querySelector('.feature-actions').append(saveButton(item, true));
         dots.forEach((button, idx) => button.setAttribute('aria-pressed', String(idx === i)));
     }
@@ -1236,8 +1266,8 @@ async function sahid4uGetEpisodeSeriesInfo(url) {
 // ============================================================
 //  API helpers — EgyDead
 // ============================================================
-async function egyDeadSearch(query) {
-    const res = await fetch(`/api/egydead/search?q=${encodeURIComponent(query)}`);
+async function egyDeadSearch(query, signal) {
+    const res = await fetch(`/api/egydead/search?q=${encodeURIComponent(query)}`, {signal});
     return readResponse(res);
 }
 async function egyDeadGetList(url, collection, offset = 0) {
@@ -1248,8 +1278,8 @@ async function egyDeadGetList(url, collection, offset = 0) {
     });
     return readResponse(res);
 }
-async function egyDeadGetWatch(url) {
-    const res = await fetch('/api/egydead/watch', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}) });
+async function egyDeadGetWatch(url, signal) {
+    const res = await fetch('/api/egydead/watch', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url}), signal });
     return readResponse(res);
 }
 
@@ -1267,10 +1297,11 @@ function showModalLoading(v) { dom.modalLoading.style.display = v ? 'flex' : 'no
 //  Modal helpers
 // ============================================================
 let modalVersion = 0;
+let movieLookup = null;
 
 // A response belongs to the view that started it. Closing the dialog,
 // navigating back or picking another episode invalidates that view.
-async function loadModal(request) {
+async function loadModal(request, fallback = null) {
     const version = modalVersion;
     let timer;
     try {
@@ -1285,6 +1316,7 @@ async function loadModal(request) {
         return data;
     } catch {
         if (version !== modalVersion) return null;
+        if (fallback !== null) return fallback;
         titleUnavailable();
         return null;
     } finally {
@@ -1324,6 +1356,7 @@ function closeModal() {
         dom.modalExpandBtn.setAttribute('aria-pressed', 'false');
     }
     teardownPlayerContent(dom.mainModal);
+    dom.modalList.replaceChildren();
     dom.overlay.style.display = 'none';
     dom.overlay.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('is-locked');
@@ -1907,12 +1940,121 @@ async function handleAkwamClick(item, type, playNow = false, cached = null) {
     }
 }
 
-async function handleQualitySelect(url, autoPlay = false, cached = null, resumeAt = 0) {
+function movieKey(name) {
+    return name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+async function findMovieStream(movie) {
+    // Full MP4 files can require several megabytes of index data before the
+    // browser can play anything. Look for a segmented edition of this film.
+    const {title, year} = titleMeta(movie);
+    if (!/^\d{4}$/.test(year)) return null;
+    const key = movieKey(title);
+    if (!key) return null;
+    const controller = new AbortController();
+    movieLookup = controller;
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+        const {results} = await egyDeadSearch(key, controller.signal);
+        const matches = results.filter(row => row.type === 'movie' && !row.catalogue_only &&
+            String(row.year) === String(year) && movieKey(row.name) === key && egyDeadLink(row.url) &&
+            !row.url.includes('/season/'));
+        if (matches.length !== 1) return null;
+        const match = {...matches[0], url:egyDeadLink(matches[0].url)};
+        const data = await egyDeadGetWatch(match.url, controller.signal);
+        if (!data.title || movieKey(data.title) !== key) return null;
+        const server = data.servers?.find(s => /^https:\/\/egybestvid\.com\/embed-[\w-]{1,128}\.html$/.test(s.url));
+        if (!server) return null;
+        return {
+            item: {...match, name: movie.name, source: 'egydead'},
+            server: {name: 'EgyDead', url: server.url}
+        };
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+        if (movieLookup === controller) movieLookup = null;
+    }
+}
+
+function addQualityButton(tools) {
+    const button = document.createElement('button');
+    button.className = 'btn-secondary btn-sm';
+    button.textContent = 'Change quality';
+    button.onclick = () => dom.modalBackBtn.click();
+    tools.prepend(button);
+    return button;
+}
+
+function playMovieStream(movie, stream, resumeAt, qualities = null, automatic = false) {
+    openModal(movie.name, true);
+    const version = modalVersion;
+    state.activeItem = stream.item;
+    state.modalHistory.push(position => {
+        state.activeItem = movie;
+        return handleQualitySelect(movie.url, false, qualities, position || resumeAt, stream);
+    });
+    const tryAkwam = () => {
+        if (version !== modalVersion) return;
+        state.modalHistory.pop();
+        state.activeItem = movie;
+        showToast('The stream didn’t start. Trying Akwam…');
+        // Skip the homepage lookup on retry so we cannot loop back here.
+        handleQualitySelect(movie.url, true, qualities, resumeAt);
+    };
+    renderWatchPanel('egyDead', stream.item, {
+        title: movie.name + ' · EgyDead', servers: [stream.server], resumeAt,
+        startupFallback: automatic ? tryAkwam : null
+    });
+    addQualityButton(dom.modalList.querySelector('.player-resolve-tools'));
+}
+
+async function offerMovieStream(movie, stream, onSelect) {
+    // Reserve the top row so a late result cannot push a file out from under a click.
+    const row = document.createElement('button');
+    row.className = 'list-item';
+    row.disabled = true;
+    row.textContent = 'Checking stream…';
+    dom.modalList.append(row);
+    const alternative = stream || await findMovieStream(movie);
+    if (!row.isConnected) return false;
+    if (!alternative) {
+        row.remove();
+        return false;
+    }
+    row.disabled = false;
+    row.innerHTML = `<span class="quality-tag">${icon('play')}Stream on EgyDead</span><span class="size-tag">Quick start</span>`;
+    row.onclick = () => onSelect(alternative);
+    showModalLoading(false);
+    return true;
+}
+
+async function handleQualitySelect(url, autoPlay = false, cached = null, resumeAt = 0, stream = null) {
     openModal(state.activeItem?.name || 'Select quality', state.modalHistory.length > 0);
-    showModalLoading(!cached);
-    const data = cached || await loadModal(apiGetQualities(url));
+    const version = modalVersion;
+    const item = state.activeItem;
+    const connection = navigator.connection;
+    const conserveData = connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
+    const automatic = autoPlay === 'auto' && !connection?.saveData;
+    showModalLoading(!cached || automatic);
+    if (automatic) {
+        // Fetch the local player in parallel with metadata, never two videos.
+        if (window.MediaSource) loadHlsLibrary().catch(() => {});
+        const alternative = await findMovieStream(item);
+        if (version !== modalVersion) return;
+        if (alternative) return playMovieStream(item, alternative, resumeAt, cached, true);
+    }
+    // Keep explicit provider searches and episodes on the selected provider.
+    // A homepage movie can offer its stream even while Akwam is unavailable.
+    let data = cached;
+    const option = !autoPlay && item?.type === 'movie' && allPicks.some(p => p.url === url)
+        ? offerMovieStream(item, stream, alternative => playMovieStream(item, alternative, resumeAt, data))
+        : null;
+    if (!data) data = await loadModal(apiGetQualities(url), {qualities: []});
+    if (version !== modalVersion) return;
     if (!data) return;
     if (!data.qualities?.length) {
+        if (await option || version !== modalVersion) return;
         titleUnavailable('No video qualities are available from this source.');
         return;
     }
@@ -1929,8 +2071,6 @@ async function handleQualitySelect(url, autoPlay = false, cached = null, resumeA
     if (autoPlay) {
         const previous = data.qualities.find(q => q.quality === autoPlay);
         if (previous) return select(previous);
-        const connection = navigator.connection;
-        const conserveData = connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
         if (smaller && conserveData) return select(smaller);
         return select(data.qualities.find(q => q.quality === '720p') || data.qualities[0]);
     }
@@ -1977,15 +2117,11 @@ async function resolveFinalUrl(choice, resumeAt, useSmaller) {
     });
     const tools = dom.modalList.querySelector('.player-resolve-tools');
     if (tools && state.modalHistory.length) {
-        const quality = document.createElement('button');
-        quality.className = 'btn-secondary btn-sm';
-        quality.textContent = 'Change quality';
-        quality.onclick = () => dom.modalBackBtn.click();
-        tools.prepend(quality);
-        if (useSmaller && isDownet) {
+        const quality = addQualityButton(tools);
+        if (useSmaller && (isDownet || !media)) {
             const lower = document.createElement('button');
             lower.className = 'btn-primary btn-sm lower-quality';
-            lower.hidden = true;
+            lower.hidden = !!media;
             lower.textContent = 'Switch to 480p';
             lower.onclick = () => useSmaller(dom.modalList.querySelector('video')?.currentTime);
             quality.after(lower);
@@ -2598,7 +2734,7 @@ let searchVersion = 0;
 
 const searches = {
     akwam: apiSearch,
-    egydead: egyDeadSearch,
+    egydead: query => egyDeadSearch(query),
     wecima: wecimaSearch,
     faselhd: faselhdSearch,
     sahid4u: sahid4uSearch,

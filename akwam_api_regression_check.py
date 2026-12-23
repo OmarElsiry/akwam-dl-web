@@ -154,6 +154,41 @@ class AkwamMediaTests(unittest.TestCase):
             'bytes=0-99',
         )
 
+    def test_transient_error_retries_the_same_range_once(self):
+        for final_status in (206, 500):
+            with self.subTest(final_status=final_status):
+                first = Mock(status_code=500, headers={'content-type': 'text/html'})
+                final = Mock(status_code=final_status, headers={})
+                session = Mock()
+                session.get.side_effect = [first, final]
+                api = AkwamAPI()
+                page = 'https://akwam.ss/download/123'
+                api.get_fresh_stream_url = Mock(return_value=(
+                    session, 'https://s1.dl365s.com/video.mp4', page))
+                response, info = api.stream_video(page, 'bytes=400-499')
+                self.assertIs(response, final)
+                self.assertEqual(info['status_code'], final_status)
+                first.close.assert_called_once()
+                final.close.assert_not_called()
+                self.assertEqual(session.get.call_count, 2)
+                self.assertEqual(*session.get.call_args_list)
+                self.assertEqual(session.get.call_args.kwargs['headers']['Range'], 'bytes=400-499')
+
+    def test_non_transient_or_throttled_response_is_preserved(self):
+        for status, headers in ((403, {}), (416, {}), (429, {}),
+                                (503, {'retry-after': '20'}), (503, {'cf-mitigated': 'challenge'})):
+            with self.subTest(status=status, headers=headers):
+                session = Mock()
+                session.get.return_value = Mock(status_code=status, headers=headers)
+                api = AkwamAPI()
+                page = 'https://akwam.ss/download/123'
+                api.get_fresh_stream_url = Mock(return_value=(
+                    session, 'https://s1.dl365s.com/video.mp4', page))
+                response, info = api.stream_video(page, 'bytes=400-499')
+                self.assertEqual(info['status_code'], status)
+                response.close.assert_not_called()
+                session.get.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()
