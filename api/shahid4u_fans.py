@@ -1,6 +1,7 @@
 """Shahid4u's public filtering form, season tabs and published player links."""
 import re
 from functools import lru_cache
+from threading import Lock
 from time import monotonic
 from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
@@ -15,30 +16,51 @@ ORIGINS = {BASE}
 PLAYER = 'mycima-my.com'
 VIDEO_HOST = 'ednlink.cddn.space'
 EPISODE = re.compile(r'(?:الحلق[ةه]|حلق[ةه]|Episode)\s*(\d+)', re.I)
+SEASON_EPISODE = re.compile(r'\s+الموسم\s+(.{1,24}?)\s+(?:الحلق[ةه]|حلق[ةه])\s*(\d+)\b')
 SEASON_PAGE = BASE + '/wp-content/themes/shahid4u/Ajaxt/Single/Episodes.php'
+PAGE_TIMEOUT = 23
 
 
 def owns(url):
     return on_site(url, ORIGINS)
 
 
-@lru_cache(maxsize=16)
-def _public_page(url, interval):
-    # A series tab, its episode list and download options often use the same
-    # public page. No viewer cookies or resolved media sessions enter this cache.
+def _fetch_page(url):
     start = monotonic()
     try:
-        return page(url, ORIGINS, timeout=12)
+        return page(url, ORIGINS, timeout=PAGE_TIMEOUT)
     except CatalogueUnavailable as exc:
         # Retry short network interruptions only. Do not retry verification,
         # HTTP errors or a publisher that has already used the request budget.
         if not isinstance(exc.__cause__, httpx.TransportError) or monotonic() - start > 4:
             raise
-        return page(url, ORIGINS, timeout=10)
+        return page(url, ORIGINS, timeout=PAGE_TIMEOUT - 4)
+
+
+class _Listing:
+    """Share in-flight reads, without caching errors or blocking unrelated titles."""
+    def __init__(self):
+        self.lock = Lock()
+        self.expires = 0
+        self.soup = None
+
+    def read(self, url):
+        with self.lock:
+            if self.soup is None or monotonic() >= self.expires:
+                self.soup = _fetch_page(url)
+                # Start the lifetime after the slow response, not at the start
+                # of a global clock interval. Never store visitor cookies.
+                self.expires = monotonic() + (300 if '/filtering/' in url else 120)
+            return self.soup
+
+
+@lru_cache(maxsize=24)
+def _public_page(url):
+    return _Listing()
 
 
 def _read(url):
-    return _public_page(url, int(monotonic() // 90))
+    return _public_page(url).read(url)
 
 
 def _title(raw):
@@ -112,6 +134,7 @@ def search(query):
     if grid is None:
         raise CatalogueUnavailable('Invalid Shahid4u results')
     items = {}
+    exact = {}
     for link in grid.select('.Thumb--GridItem a[href]'):
         url = _title(link['href'])
         name = _clean(link.get('title') or link.get_text(' ', strip=True))
@@ -119,7 +142,12 @@ def search(query):
             continue
         match = EPISODE.search(name)
         if match or '/series/' in url:
+            numbers = SEASON_EPISODE.search(name) if episode and season else None
             kind, name = 'series', _series_name(name)
+            if (numbers and name.casefold() == term.casefold() and _number(numbers[1]) == _number(season[1])
+                    and int(numbers[2]) == int(episode) and '/series/' not in url):
+                exact[url] = {'url': url, 'name': f'{name} · S{_number(season[1])} E{int(episode)}',
+                              'type': 'episode', 'episode': int(episode), 'source': 'sahid4u', 'poster': _poster(link)}
             key = (kind, name.casefold())
         elif suffix:
             continue
@@ -128,6 +156,8 @@ def search(query):
         if key not in items:
             items[key] = {'url': url, 'name': name, 'type': kind, 'source': 'sahid4u',
                           'poster': _poster(link)}
+    if len(exact) == 1:
+        return list(exact.values())
     results = list(items.values())
     if episode and len(results) == 1:
         # Search pages cap the number of results. Look up the full season
@@ -137,7 +167,8 @@ def search(query):
         if season:
             options = [s for s in options if s['season_number'] == _number(season[1])]
         if len(options) == 1:
-            for entry in episodes(options[0]['url']):
+            for entry in options[0].get('episodes') or episodes(options[0]['url']):
+                entry = dict(entry)
                 if entry['episode'] == int(episode):
                     entry.update(source='sahid4u', poster=item['poster'],
                                  name=f"{item['name']} · S{options[0]['season_number']} E{int(episode)}")
@@ -171,6 +202,15 @@ def seasons(url):
     rows = _seasons(soup, url)
     if not rows and soup.select_one('.EpisodesList a[href]'):
         rows.append({'name': 'Season 1', 'season_number': 1, 'url': url})
+    # The selected tab's episodes are part of the same document. Return them
+    # with that tab so a browser can open it even on a different worker.
+    active = soup.select_one('.SeasonsList .active a[data-season]')
+    current = url + '#season-' + active['data-season'] if active else url
+    for row in rows:
+        if row['url'] == current:
+            entries = _episode_rows(soup.select_one('.EpisodesList'))
+            if entries:
+                row['episodes'] = entries
     return rows
 
 
@@ -192,11 +232,18 @@ def episodes(url):
                 response = httpx.post(SEASON_PAGE, data={'season': key, 'post_id': post[1]},
                                       headers={'Origin': BASE, 'Referer': str(httpx.URL(origin)),
                                                'X-Requested-With': 'XMLHttpRequest'},
-                                      follow_redirects=False, timeout=7)
+                                      follow_redirects=False, timeout=PAGE_TIMEOUT)
                 response.raise_for_status()
             except httpx.HTTPError as exc:
                 raise CatalogueUnavailable('Shahid4u season unavailable') from exc
             root = BeautifulSoup(response.content.decode('utf-8', 'replace'), 'html.parser')
+    entries = _episode_rows(root)
+    if fragment and not entries:
+        raise CatalogueUnavailable('Shahid4u returned no episodes for this season')
+    return entries
+
+
+def _episode_rows(root):
     results = {}
     for anchor in root.select('a[href]') if root else []:
         url = _title(anchor['href'])
@@ -205,8 +252,6 @@ def episodes(url):
         if match and url and '/series/' not in url:
             number = int(match[1])
             results[url] = {'episode': number, 'name': f'Episode {number}', 'type': 'episode', 'url': url}
-    if fragment and not results:
-        raise CatalogueUnavailable('Shahid4u returned no episodes for this season')
     return sorted(results.values(), key=lambda e: e['episode'])
 
 

@@ -1321,7 +1321,7 @@ async function sahid4uSearch(query) {
     let serverUnavailable = false;
     try {
         const res = await fetch(`/api/sahid4u/search?q=${encodeURIComponent(query)}`, {
-            signal: AbortSignal.timeout(26000),
+            signal: AbortSignal.timeout(33000),
         });
         if (res.ok) {
             const data = await readResponse(res);
@@ -1338,7 +1338,7 @@ async function sahid4uListing(path, url) {
     const response = await fetch('/api/sahid4u/' + path, {
         method: 'POST', headers: {'Content-Type':'application/json'},
         body: JSON.stringify({url}),
-        signal: AbortSignal.timeout(path === 'episodes' ? 24000 : 18000)
+        signal: AbortSignal.timeout(path === 'episodes' ? 51000 : 28000)
     });
     return readResponse(response);
 }
@@ -2657,7 +2657,7 @@ async function sahid4uShowSeasons(item, cached = null) {
 
     dom.modalTitle.innerText = `${item.name} — Seasons`;
     renderSeasons(seasons, () => sahid4uShowSeasons(item, data),
-        season => sahid4uShowEpisodes(season));
+        season => sahid4uShowEpisodes(season, season.episodes?.length ? season : null));
 }
 
 async function sahid4uShowEpisodes(seasonItem, cached = null) {

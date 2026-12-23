@@ -384,6 +384,8 @@ def test_shahid4u_live_fallback_groups_episodes_and_opens_exact_season(pages, mo
         <script>var args = {season: $(this).data('season'), post_id: '9'};</script>"""
     first, second = asyncio.run(index.sahid4u_seasons_ep(index.LinkRequest(url=series["url"])))["seasons"]
     assert [first["season_number"], second["season_number"]] == [1, 2]
+    assert [e["episode"] for e in first["episodes"]] == [1, 2]
+    assert "episodes" not in second
     assert [e["episode"] for e in sh.episodes(first["url"])] == [1, 2]
     with pytest.raises(catalog.CatalogueUnavailable):
         sh.episodes(series["url"] + "#season-43")
@@ -412,6 +414,19 @@ def test_shahid4u_live_fallback_groups_episodes_and_opens_exact_season(pages, mo
                                       "url": "https://mycima-my.com/?secure_stream=file"}]
     for path in ("/series/..", "/مشاهدة-title%2Fevil", "/wp-admin/"):
         assert sh.search(fans.BASE + path) == []
+
+
+def test_shahid4u_picks_exact_season_and_episode_from_result_cards(pages):
+    pages[fans.BASE + "/filtering/?keywords=Example"] = """
+        <div id="MainFiltar"><div class="Thumb--GridItem">
+        <a href="/مشاهدة-old/" title="مسلسل Example الموسم الأول الحلقة 3"></a>
+        <a href="/مشاهدة-next/" title="مسلسل Example الموسم الثاني الحلقة 30"></a>
+        <a href="/مشاهدة-match/" title="مشاهدة مسلسل Example الموسم الثاني الحلقة 3 مترجمة شاهد فور يو"></a>
+        <a href="/مشاهدة-other/" title="مسلسل Example Again الموسم الثاني الحلقة 3"></a>
+        </div></div>"""
+    match, = fans.search("Example S02E03")
+    assert match["url"] == fans.BASE + "/مشاهدة-match/"
+    assert match["type"] == "episode" and match["episode"] == 3
 
 
 def test_shahid4u_direct_mp4_editions_are_playable(pages):
@@ -444,6 +459,30 @@ def test_shahid4u_read_retries_transient_errors_and_reuses_the_public_page(monke
     with pytest.raises(catalog.VerificationRequired):
         fans.seasons(fans.BASE + "/مشاهدة-another/")
     assert get.call_count == 3
+
+
+def test_shahid4u_slow_read_lifetime_starts_at_completion(monkeypatch):
+    fans._public_page.cache_clear()
+    clock = [89]
+    calls = []
+
+    def get(url, **kwargs):
+        assert kwargs['timeout'].read >= 20
+        clock[0] += 16
+        calls.append(url)
+        return httpx.Response(200, text='<div class="EpisodesList">'
+                             '<a href="/مشاهدة-episode-11/">الحلقة 11</a></div>')
+
+    monkeypatch.setattr(fans, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(httpx, 'get', get)
+    url = fans.BASE + '/مشاهدة-fixture/'
+    current, = fans.seasons(url)
+    clock[0] += 119
+    assert fans.episodes(url) == current['episodes']
+    assert calls == [url]
+    clock[0] += 2
+    assert fans.episodes(url) == current['episodes']
+    assert calls == [url, url]
 
 
 def test_reject_unknown_redirects_and_non_title_paths(pages):
