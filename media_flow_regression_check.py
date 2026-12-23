@@ -306,6 +306,39 @@ def verify_akwam_recovery(page):
         page.unroute(pattern, unavailable)
 
 
+def verify_akwam_download(page, path):
+    """Exercise a dropped request and a same-sized replacement behind the real UI."""
+    button = page.get_by_role('button', name='Download 720p', exact=True)
+    get_video = index.akwam.stream_video
+    first = 'bytes=0-65535'
+    rest = f'bytes=65536-{path.stat().st_size - 1}'
+    attempts = []
+
+    def upstream(url, requested, *args):
+        attempts.append(requested)
+        if not changed and len(attempts) == 2:
+            return None, None
+        response, info = get_video(url, requested, *args)
+        info['etag'] = '"changed"' if changed and len(attempts) > 1 else '"original"'
+        return response, info
+
+    for changed in (False, True):
+        attempts.clear()
+        with patch.object(index.akwam, 'stream_video', side_effect=upstream):
+            with page.expect_download() as event:
+                button.click()
+            download = event.value
+            if changed:
+                assert download.failure(), 'A changed version must never be appended'
+                assert attempts == [first, rest], attempts
+            else:
+                assert download.failure() is None
+                assert attempts == [first, rest, rest], attempts
+                assert download.path().read_bytes() == path.read_bytes()
+                verify_saved(download.path())
+    print('Interrupted Akwam download recovered and changed file rejected', flush=True)
+
+
 def run():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         root = Path(folder)
@@ -396,9 +429,7 @@ def run():
                     assert len(page.context.pages) == 1
                 else:
                     page.get_by_role('button', name='Change quality').click()
-                    with page.expect_download() as direct:
-                        page.get_by_role('button', name='Download 720p', exact=True).click()
-                    assert direct.value.path().read_bytes() == path.read_bytes()
+                    verify_akwam_download(page, path)
                 page.keyboard.press('Escape')
                 expect(page.locator('#overlay')).to_be_hidden()
                 print(provider, 'search, playback, seek and decoded download OK', path.stat().st_size, flush=True)

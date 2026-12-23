@@ -4,8 +4,9 @@ The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Third-part
 
 ## Akwam release checks · 23 December 2026
 
-- [x] Play every edition of all 22 featured movies through Akwam. The 22 files marked 480p, 22 marked 720p and 17 marked 1080p all advanced after seeking to 1:25. File sizes matched between playback and downloads. Each download check requested the first 64 KiB and validated the attachment, byte range and MP4 header.
-- [x] Resolve older titles beyond the first results page. The Dark Knight, Fight Club and The Matrix played from live search and advanced after a seek to 1:32. You can also paste an Akwam movie, series or episode link in the search field.
+- [x] Play every edition of all 22 featured movies through Akwam. The 22 files marked 480p, 22 marked 720p and 17 marked 1080p all advanced after seeking to 1:25. File sizes matched between playback and downloads. Each attachment returned a valid MP4 header in the first 64 KiB and its final 8 KiB at the expected offset.
+- [x] Simulate a failed quality lookup. The browser recovered the same 61 editions from the provider listings, including the matching download buttons.
+- [x] Resolve older titles beyond the first results page. The Dark Knight, Fight Club and The Matrix played from live search and advanced after a seek to 1:32. Pasting the Akwam links for Joker and Severance episode 1 opened the right titles and both played past 1:52.
 - [x] Check all 12 featured episode lists. The nine links exported from the first season of Severance each returned a 720p video attachment.
 - [x] Confirm that a temporary failure triggers one retry of the same file at the saved position, and closing the player cancels the retry. Inception initially returned HTTP 502. Avatar at 1080p exceeded 45 seconds on two seek attempts before a successful retry took 34 seconds. A slow upstream connection can still cause buffering.
 
@@ -32,6 +33,7 @@ For a release check, open the homepage with a fresh browser session. Use **Watch
 
 - Each card identifies its catalogue. Grouped search results show how many additional providers offer the title. The selected player can use a different source when a viewer chooses **Stream on EgyDead**.
 - On an Akwam quality row, press the play icon or resolution to watch. The separate download icon saves that edition. Other players expose **Download options** and a quality selector where the server or adaptive playlist supplies multiple resolutions.
+- On supported browsers the Akwam download starts with 64 KiB and continues in blocks of up to 4 MiB. Each block can retry once. A changed total size or a changed strong file identifier stops the transfer. The browser still saves a single video. Browsers without service workers and external download managers can use the ordinary file URL and byte ranges.
 - **Download season** checks episodes in order with three checks in flight. Select a preferred quality or **Best available**. A missing resolution is marked in the episode row. The nearest lower quality is suggested first, then the nearest higher one. **Original** means no resolution was provided.
 - Review individual selections and the range before downloading. **Copy links** and **Save TXT** include one selected file per line. **Stop queue** cancels the remaining requests. A browser can require permission to save several files.
 - File availability depends on each provider. Protected streams, live playlists and separate audio tracks are excluded from direct saving. Playback and file downloads use the same quality where a specific rendition has been selected.

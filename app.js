@@ -537,8 +537,12 @@ function loadHlsLibrary() {
 
 // Let the browser stream the attachment to disk. A failed API request loads
 // JSON in a same-origin frame so the player can display the error in place.
-function requestVideoDownload(path, status, wrap, title = dom.modalTitle.textContent.trim()) {
+async function requestVideoDownload(path, status, wrap, title = dom.modalTitle.textContent.trim()) {
     const url = Downloads.fileLink(path, title, wrap._selectedHeight);
+    if (new URL(url).pathname === '/api/akwam-stream') {
+        status.textContent = 'Preparing download…';
+        await Promise.race([Downloads.prepareAkwam(), new Promise(resolve => setTimeout(resolve, 1800))]);
+    }
     const target = document.createElement('iframe');
     target.hidden = true;
     target.title = 'Video download';
@@ -2058,6 +2062,7 @@ async function offerMovieStream(movie, stream, onSelect) {
 }
 
 async function handleQualitySelect(url, autoPlay = false, cached = null, resumeAt = 0, stream = null) {
+    Downloads.prepareAkwam();
     openModal(state.activeItem?.name || 'Select quality', state.modalHistory.length > 0);
     const version = modalVersion;
     const item = state.activeItem;

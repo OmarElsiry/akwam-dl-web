@@ -10,13 +10,18 @@ from playwright.sync_api import sync_playwright
 
 
 def check_file(client, url, size):
-    with client.stream('GET', url, headers={'Range': 'bytes=0-65535'}) as response:
-        block = next(response.iter_bytes(65536), b'')
-        if (response.status_code != 206 or len(block) != 65536
-                or response.headers.get('content-range') != f'bytes 0-65535/{size}'
-                or not response.headers.get('content-disposition', '').startswith('attachment;')
-                or not (block[4:8] == b'ftyp' or block.startswith(b'\x1aE\xdf\xa3'))):
-            raise ValueError('Invalid attachment or file size')
+    for start, end in ((0, 65535), (size - 8192, size - 1)):
+        with client.stream('GET', url, headers={'Range': f'bytes={start}-{end}'}) as response:
+            if (response.status_code != 206
+                    or response.headers.get('content-range') != f'bytes {start}-{end}/{size}'
+                    or not response.headers.get('content-disposition', '').startswith('attachment;')):
+                raise ValueError('Invalid attachment or file size')
+            length = end - start + 1
+            block = next(response.iter_bytes(length), b'')
+            if len(block) != length:
+                raise ValueError('Incomplete file range')
+            if not start and not (block[4:8] == b'ftyp' or block.startswith(b'\x1aE\xdf\xa3')):
+                raise ValueError('Invalid video header')
 
 
 def play(page, client, movie, quality, seek, result):

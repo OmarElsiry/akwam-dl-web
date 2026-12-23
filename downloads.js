@@ -2,6 +2,32 @@
 // download manager can open them later, even on a different server instance.
 const Downloads = (() => {
     let active;
+    let workerReady;
+
+    // Start installing while the quality list loads. Direct attachments also
+    // work without a service worker, e.g. in a private or insecure context.
+    function prepareAkwam() {
+        if (!('serviceWorker' in navigator)) return;
+        if (!workerReady) workerReady = (async () => {
+            const registration = await navigator.serviceWorker.register('/download-worker.js', {
+                scope: '/api/akwam-stream'
+            });
+            if (registration.active) return;
+            const worker = registration.installing || registration.waiting;
+            if (!worker) return;
+            await new Promise(resolve => {
+                const changed = () => {
+                    if (worker.state === 'activated' || worker.state === 'redundant') {
+                        worker.removeEventListener('statechange', changed);
+                        resolve();
+                    }
+                };
+                worker.addEventListener('statechange', changed);
+                changed();
+            });
+        })().catch(() => {});
+        return workerReady;
+    }
 
     function cancel() {
         active?.abort();
@@ -233,6 +259,7 @@ const Downloads = (() => {
     }
 
     function showSeason(source, title, episodes, pagination) {
+        if (source === 'akwam') prepareAkwam();
         const signal = start();
         const root = document.createElement('div');
         root.className = 'season-files';
@@ -483,5 +510,5 @@ const Downloads = (() => {
         scan();
     }
 
-    return {attachPanel, akwamPath, cancel, copy, fileLink, qualityMenu, resolution, seasonButton, titlePath};
+    return {attachPanel, akwamPath, cancel, copy, fileLink, prepareAkwam, qualityMenu, resolution, seasonButton, titlePath};
 })();

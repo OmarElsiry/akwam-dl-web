@@ -457,6 +457,9 @@ class AkwamAPI:
                 'content_range': resp.headers.get('content-range'),
                 'accept_ranges': resp.headers.get('accept-ranges', 'bytes'),
             }
+            etag = resp.headers.get('etag', '')
+            if re.fullmatch(r'"[!-~]{1,128}"', etag):
+                info['etag'] = etag
             if window and resp.status_code == 206:
                 reported = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', info['content_range'] or '')
                 if reported:

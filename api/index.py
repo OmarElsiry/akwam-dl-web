@@ -76,6 +76,11 @@ async def get_js():
 async def get_downloads_js():
     return FileResponse(os.path.join(PROJECT_ROOT, "downloads.js"), headers={"Cache-Control": "no-cache"})
 
+@app.get("/download-worker.js")
+async def get_download_worker():
+    return FileResponse(os.path.join(PROJECT_ROOT, "download-worker.js"), media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/api/akwam-stream"})
+
 @app.get("/catalog.js")
 async def get_catalog():
     return FileResponse(os.path.join(PROJECT_ROOT, "catalog.js"))
@@ -247,9 +252,15 @@ async def akwam_stream(url: str, request: Request, download: str = "", quality: 
             watch = ''  # No matching backup published for this file.
 
     requested = request.headers.get('range')
+    # The download worker requests explicit, bounded ranges. Only use the
+    # parallel reader for these small transfers, preserving normal file GETs
+    # and the exact requested boundaries for external download managers.
+    chunk = re.fullmatch(r'bytes=(\d{1,19})-(\d{1,19})', requested or '', re.I)
+    read_ahead = (bool(chunk and 0 < int(chunk[2]) - int(chunk[1]) < PLAYBACK_WINDOW)
+                  if download else bool(re.fullmatch(r'bytes=\d{1,19}-', requested or '', re.I)))
     upstream, info = await asyncio.to_thread(
         akwam.stream_video, url, requested if download else _playback_range(requested),
-        quality, watch, not download and bool(re.fullmatch(r'bytes=\d{1,19}-', requested or '', re.I)))
+        quality, watch, read_ahead)
     # ``requests.Response`` is falsey for 4xx/5xx statuses.  Keep a real
     # upstream response so range errors such as 416 reach the browser with
     # their Content-Range metadata instead of being collapsed into a 502.
@@ -284,6 +295,8 @@ async def akwam_stream(url: str, request: Request, download: str = "", quality: 
                     upstream.close()
                     raise HTTPException(502, 'Invalid video response')
             response_headers['Content-Disposition'] = attachment(download, ext)
+            if info.get('etag'):
+                response_headers['ETag'] = info['etag']
 
     def stream_body():
         try:
