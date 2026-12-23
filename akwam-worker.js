@@ -73,8 +73,35 @@ const AkwamWorker = (() => {
 
     async function search(query, type = 'movie') {
         const base = await resolveBaseUrl();
-        const url = `${base}/search?q=${encodeURIComponent(query)}&section=${type}&page=1`;
-        return cards(await corsFetch(url), base, type);
+        const listing = async (term, page) => {
+            const url = `${base}/search?q=${encodeURIComponent(term)}&section=${type}&page=${page}`;
+            return cards(await corsFetch(url), base, type);
+        };
+        const start = Date.now();
+        const rows = await listing(query, 1);
+        const key = query.toLowerCase().trim();
+        const words = key.match(/[a-z0-9_\u0600-\u06ff]+/g) || [];
+        const exact = item => Number(item.name.toLowerCase() === key);
+        const ranked = items => items.sort((a, b) => exact(b) - exact(a));
+        if (words.length < 2) return ranked(rows);
+        const relevant = items => ranked(items.filter(item => {
+            const text = item.name.toLowerCase() + ' ' + (item.year || '');
+            return words.every(word => text.includes(word));
+        }));
+        const matches = relevant(rows);
+        if (matches.length) return matches;
+        if (rows.length && rows.length < 20) return rows;
+        const term = words.sort((a, b) => b.length - a.length)[0];
+        let previous = '';
+        for (let page = 1; page <= 4 && Date.now() - start < 12000; page++) {
+            let items;
+            try { items = await listing(term, page); }
+            catch { return page === 1 ? rows : []; }
+            const found = relevant(items);
+            if (found.length || items.length < 20 || items[0].url === previous) return found;
+            previous = items[0].url;
+        }
+        return [];
     }
 
     async function getEpisodes(seriesUrl) {

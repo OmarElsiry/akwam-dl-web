@@ -104,6 +104,31 @@ def test_download_choice_refreshes_title_retries_only_matching_resolution(cdn, m
         asyncio.run(index.download_title("royaldrama", **params))
 
 
+def test_unlabelled_hosts_are_checked_separately_and_never_swapped(cdn, monkeypatch):
+    mirrors = ["https://movies.example/embed/" + str(n) for n in range(6)]
+    mirrors.extend(["https://mp4plus.org/a", "https://www.mp4upload.com/b"])
+
+    async def detail(url):
+        return {"servers": mirrors}
+
+    async def resolve(target, page):
+        assert page == TITLE
+        name = {"mp4plus.org": "small", "www.mp4upload.com": "large"}[urlsplit(target).hostname]
+        return BASE + name + ".mp4", {}, [], "480p" if name == "small" else "720p"
+
+    monkeypatch.setattr(index, "royaldrama_detail_ep", detail)
+    monkeypatch.setattr(index, "_file_source", resolve)
+    cdn.update({"large.mp4": TEST_MP4 + b"large", "small.mp4": TEST_MP4 + b"small"})
+    result = asyncio.run(index.download_options("royaldrama", index.FileRequest(url=TITLE)))
+    assert [file["quality"] for file in result["qualities"]] == ["720p", "480p"]
+    link = urlsplit(result["qualities"][0]["url"])
+    params = {k: v[0] for k, v in parse_qs(link.query).items()}
+    assert read(asyncio.run(index.download_title("royaldrama", **params))) == cdn["large.mp4"]
+    mirrors.pop()
+    with pytest.raises(HTTPException, match="no longer available"):
+        asyncio.run(index.download_title("royaldrama", **params))
+
+
 def test_copied_playlist_uses_exact_variant(cdn, monkeypatch):
     async def detail(url):
         return {"direct_urls": [BASE + "master.m3u8?temporary=sensitive"]}

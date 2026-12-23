@@ -64,6 +64,22 @@ class AkwamMediaTests(unittest.TestCase):
         with patch('api.akwam_api.safe_get'), patch.object(AkwamAPI, '_links', side_effect=[partial, [exact]]):
             self.assertEqual(AkwamAPI().search('Breaking Bad', 'series'), [exact])
 
+    def test_older_exact_match_on_second_page_and_year_filter(self):
+        recent = [{'name': f'Knight {i}'} for i in range(24)]
+        exact = {'name': 'The Dark Knight', 'year': '2008'}
+        sequel = {'name': 'The Dark Knight Rises', 'year': '2012'}
+        for query, expected in [('The Dark Knight', [exact, sequel]), ('The Dark Knight 2008', [exact])]:
+            with patch('api.akwam_api.safe_get') as fetch, patch.object(
+                    AkwamAPI, '_links', side_effect=[recent, recent, [sequel, exact]]):
+                self.assertEqual(AkwamAPI().search(query), expected)
+                self.assertIn('q=knight&section=movie&page=2', fetch.call_args.args[0])
+
+    def test_repeated_search_page_stops_without_unrelated_movies(self):
+        items = [{'name': f'Knight {i}'} for i in range(24)]
+        with patch('api.akwam_api.safe_get') as fetch, patch.object(AkwamAPI, '_links', return_value=items):
+            self.assertEqual(AkwamAPI().search('Dark Knight'), [])
+            self.assertEqual(fetch.call_count, 3)
+
     def test_quality_resolution_prefers_quality_specific_download_page(self):
         page = '''
         <a href="#tab-1">480p</a>

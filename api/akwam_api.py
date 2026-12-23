@@ -4,6 +4,7 @@ import warnings
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from time import monotonic
 
 from bs4 import BeautifulSoup
 from .provider_links import card_poster, web_link
@@ -102,7 +103,9 @@ def _media_request(session, url, headers, timeout):
 # bounded number of contiguous blocks while sending the first block immediately.
 # Pool and memory bounds apply independently of the duration of the movie.
 _READERS = ThreadPoolExecutor(max_workers=12, thread_name_prefix='akwam-range')
-_BLOCK = 1536 * 1024
+# Four equal 1 MiB blocks per round keep the first seek responsive and
+# avoid a partial last block on the player's 8 MiB requests.
+_BLOCK = 1024 * 1024
 
 
 class _PlaybackWindow:
@@ -172,6 +175,9 @@ class _PlaybackWindow:
             if received < _BLOCK:
                 rest = self._read(self.start + received, self.start + _BLOCK - 1)
                 yield bytes(rest)
+            # Replace the completed first read immediately, even when the
+            # next block in playback order is the slowest one.
+            schedule()
             while self.pending:
                 block = self.pending.popleft().result()
                 schedule()
@@ -242,21 +248,54 @@ class AkwamAPI:
     def search(self, query, type='movie', page=1):
         if type not in ('movie', 'series'):
             raise ValueError('Unknown content type')
-        url = f'{self.base_url}/search?q={quote_plus(query)}&section={type}&page={page}'
-        results = self._links(safe_get(url, timeout=12), type)
-        # Some searches match individual words, pushing complete matches off page one.
+
+        deadline = monotonic() + 12
+
+        def listing(term, number):
+            url = f'{self.base_url}/search?q={quote_plus(term)}&section={type}&page={number}'
+            timeout = 12 if term == query else max(.1, min(4, deadline - monotonic()))
+            return self._links(safe_get(url, timeout=timeout), type)
+
+        results = listing(query, page)
         words = re.findall(r'\w+', query.casefold())
-        if len(words) > 1 and page == 1 and len(results) >= 20:
-            def relevant(items):
-                return [item for item in items if all(w in item['name'].casefold() for w in words)]
-            matches = relevant(results)
-            if not matches:
-                try:
-                    return relevant(self.search(max(words, key=len), type))
-                except Exception:
-                    return results  # Keep the original page if the extra request failed.
+        if page != 1 or not words:
+            return results
+
+        def exact_first(items):
+            return sorted(items, key=lambda item: item['name'].casefold() != query.casefold())
+
+        if len(words) == 1:
+            return exact_first(results)
+
+        def relevant(items):
+            matches = []
+            for item in items:
+                text = item['name'].casefold() + ' ' + str(item.get('year') or '')
+                if all(word in text for word in words):
+                    matches.append(item)
+            return exact_first(matches)
+
+        matches = relevant(results)
+        if matches:
             return matches
-        return results
+        if 0 < len(results) < 20:
+            return results
+        # Akwam can match any word. Even the most specific word may have
+        # multiple pages of newer releases ahead of the requested movie.
+        term = max(words, key=len)
+        previous = None
+        for number in range(1, 5):
+            if monotonic() >= deadline:
+                break
+            try:
+                items = listing(term, number)
+            except (RequestException, RuntimeError):
+                return results if number == 1 else []
+            matches = relevant(items)
+            if matches or len(items) < 20 or items == previous:
+                return matches
+            previous = items
+        return []
 
     def get_episodes(self, series_url):
         episodes = self._links(safe_get(series_url), 'episode')

@@ -89,13 +89,17 @@ def _priority(url):
     host = urlsplit(url).hostname or ''
     if media_extension(url) or host == 'egybestvid.com':
         return 0
-    if host.split('.')[0] in ('uqload', 'govid'):
+    # These mirrors expose seekable files without a rendered player. They can
+    # have different resolutions even if the catalogue gives neither a label.
+    if host in ('www.mp4upload.com', 'mp4upload.com', 'mp4plus.org'):
         return 1
-    if host in ('voe.sx', 'vidara.to') or host.startswith('vidmoly.'):
+    if host.split('.')[0] in ('uqload', 'govid'):
         return 2
-    if host == 'ok.ru':
+    if host in ('voe.sx', 'vidara.to') or host.startswith('vidmoly.'):
         return 3
-    return 4
+    if host == 'ok.ru':
+        return 4
+    return 5
 
 
 def file_groups(detail, page_url):
@@ -146,30 +150,40 @@ async def inspect_choices(provider, page, post_id, groups, resolve):
     deadline = asyncio.get_running_loop().time() + 38
     slots = asyncio.Semaphore(2)
 
+    async def inspect_target(label, target, size):
+        async with slots:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                return []
+            try:
+                async with asyncio.timeout(min(remaining, 23)):
+                    media, headers, cookies, hint = await resolve(target, page)
+                    files = await inspect_media(media, headers, cookies)
+            except (HTTPException, httpx.HTTPError, httpx.InvalidURL, TimeoutError, ValueError):
+                return []
+        choices = []
+        for file in files:
+            # A published 720p widescreen file can be cropped to 1280×536.
+            # Adaptive renditions always use their actual playlist height.
+            quality = (quality_label(file.get('variant')) or label or quality_label(hint)
+                       or quality_label(file.get('height')) or 'Original')
+            choices.append({
+                'quality': quality, 'size': size, 'bytes': file.get('bytes'),
+                'url': link(provider, page, post_id, urlsplit(target).hostname, label, file.get('variant'))
+            })
+        return choices
+
     async def inspect_group(label):
-        for target, size in groups[label][:4]:
-            async with slots:
-                remaining = deadline - asyncio.get_running_loop().time()
-                if remaining <= 0:
-                    break
-                try:
-                    async with asyncio.timeout(min(remaining, 23)):
-                        media, headers, cookies, hint = await resolve(target, page)
-                        files = await inspect_media(media, headers, cookies)
-                except (HTTPException, httpx.HTTPError, httpx.InvalidURL, TimeoutError, ValueError):
-                    continue
-                choices = []
-                for file in files:
-                    # A published 720p widescreen file can be cropped to 1280×536.
-                    # Adaptive renditions always use their actual playlist height.
-                    quality = (quality_label(file.get('variant')) or label or quality_label(hint)
-                               or quality_label(file.get('height')) or 'Original')
-                    choices.append({
-                        'quality': quality, 'size': size, 'bytes': file.get('bytes'),
-                        'url': link(provider, page, post_id, urlsplit(target).hostname, label, file.get('variant'))
-                    })
-                if choices:
-                    return choices
+        mirrors = groups[label][:4]
+        if not label and len(mirrors) >= 2 and _priority(mirrors[1][0]) <= 1:
+            first, second = await asyncio.gather(*(inspect_target(label, *m) for m in mirrors[:2]))
+            if first or second:
+                return first + second
+            mirrors = mirrors[2:]
+        for mirror in mirrors:
+            choices = await inspect_target(label, *mirror)
+            if choices:
+                return choices
         return []
 
     # A broken file host must not starve the other labelled editions. Include the

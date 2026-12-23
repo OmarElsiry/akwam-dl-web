@@ -206,6 +206,10 @@ function isMediaFile(url) {
     return /(?:\.(?:mp4|webm|mkv|mov|m4v|m3u8?)|\/master\.txt)$/i.test(new URL(url).pathname);
 }
 
+function isFileMirror(url) {
+    return ['www.mp4upload.com', 'mp4upload.com', 'mp4plus.org'].includes(new URL(url).hostname);
+}
+
 function playableServers(data, pageUrl) {
     const seen = new Set();
     const entries = [
@@ -219,6 +223,7 @@ function playableServers(data, pageUrl) {
         // Prefer a native, seekable stream with prompt failover over a stalled
         // cross-origin frame. An OK embed also works without a separate resolver.
         if (wecima && /(^|\.)vidmoly\./i.test(host)) return 0.5;
+        if (isFileMirror(url)) return host === 'mp4plus.org' ? 0.8 : 0.7;
         if (wecima && /(^|\.)ok\.ru$/i.test(host)) return 1.5;
         if (/(^|\.)uqload\./i.test(host)) return 1;
         if (needsHostPage(url)) return 2;
@@ -247,7 +252,7 @@ function needsHostPage(url) {
 }
 
 function renderPlayerFrame(id, url, title, referer, serverName = 'Selected server', nativeFile = false) {
-    const direct = nativeFile || isMediaFile(url) || needsHostPage(url);
+    const direct = nativeFile || isMediaFile(url) || isFileMirror(url) || needsHostPage(url);
     const src = direct ? 'about:blank' : url;
     const subText = direct
         ? 'Preparing video…'
@@ -426,7 +431,7 @@ function fallbackBeforePlayback(wrap) {
 }
 
 function prefersDirect(url) {
-    return isMediaFile(url) || needsHostPage(url) || /(^|\.)vidmoly\.\w+$/i.test(new URL(url).hostname);
+    return isMediaFile(url) || isFileMirror(url) || needsHostPage(url) || /(^|\.)vidmoly\.\w+$/i.test(new URL(url).hostname);
 }
 
 function teardownPlayerVideo(video) {
@@ -479,7 +484,7 @@ function switchPlayerServer(wrap, {name, url}) {
     // Replacing the frame immediately stops the old picture and sound, even
     // if the next host takes a long time to start loading.
     const replacement = frame.cloneNode(false);
-    const direct = isMediaFile(url) || needsHostPage(url);
+    const direct = isMediaFile(url) || isFileMirror(url) || needsHostPage(url);
     replacement.style.display = '';
     replacement.src = direct ? 'about:blank' : url;
     frame.replaceWith(replacement);

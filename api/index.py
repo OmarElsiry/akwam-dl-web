@@ -1027,8 +1027,11 @@ async def download_title(provider: str, url: str = '', post_id: int = 0, quality
         raise HTTPException(400, 'Invalid quality')
     page, groups = await _published_files(provider, url, post_id)
     candidates = groups.get(quality, [])
-    # A host name only ranks entries from the publisher. It is never fetched directly.
+    # Unlabelled hosts can carry different resolutions. Do not replace the
+    # selected file with another host unless the publisher confirms its quality.
     ordered = sorted(candidates, key=lambda item: _up.urlsplit(item[0]).hostname != host)
+    if host and not quality:
+        ordered = [item for item in ordered if _up.urlsplit(item[0]).hostname == host]
     if not ordered:
         raise HTTPException(404, 'This quality is no longer available')
     deadline = asyncio.get_running_loop().time() + 40
