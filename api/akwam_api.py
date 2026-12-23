@@ -351,10 +351,13 @@ class AkwamAPI:
                 url = web_link(anchor['href'], page_url)
                 if not re.match(r'^/(?:link|download)/[0-9]+', urlparse(url).path):
                     continue
-                label = anchor.get('data-quality') or anchor.get_text(' ', strip=True)
+                published = anchor.get('data-quality', '').strip()
+                resolution = re.search(r'(?<!\d)(\d{3,4}\s*p|4K)\b', anchor.get_text(' ', strip=True), re.I)
+                label = published or (resolution[1] if resolution else 'Original')
+                size = anchor.select_one('.mr-auto')
                 choices[url] = {
-                    'quality': label or 'Original', 'link_id': url, 'watch_url': '',
-                    'download_url': url, 'size': '',
+                    'quality': label, 'link_id': url, 'watch_url': '',
+                    'download_url': url, 'size': size.get_text(' ', strip=True) if size else '',
                 }
         return list(choices.values())
 

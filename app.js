@@ -1011,7 +1011,8 @@ function showRecent() {
 
 function selectSource(source) {
     state.provider = Object.hasOwn(sourceLabels, source) ? source : 'all';
-    dom.searchInput.placeholder = state.provider === 'egydead' ? 'Title or EgyDead link' : 'Search titles';
+    dom.searchInput.placeholder = state.provider === 'egydead' ? 'Title or EgyDead link' :
+        state.provider === 'akwam' ? 'Title or Akwam link' : 'Search titles';
     dom.providerOpts.forEach(option => {
         const selected = state.provider === option.dataset.value;
         option.classList.toggle('active', selected);
@@ -1131,6 +1132,8 @@ async function requestProviderPage(url) {
 }
 
 async function apiSearch(query, type) {
+    const link = AkwamWorker.titleLink(query);
+    if (link) return {results: await AkwamWorker.title(link)};
     try {
         const response = await fetch(`/api/search?q=${encodeURIComponent(query)}&type=${type}`, {
             signal: AbortSignal.timeout(15000)
@@ -2743,7 +2746,7 @@ function egyDeadLink(query) {
 function sourceSearchUrl(source, query, type) {
     const q = encodeURIComponent(query);
     return {
-        akwam: `https://akwam.ss/search?q=${q}&section=${type}`,
+        akwam: AkwamWorker.titleLink(query) || `https://akwam.ss/search?q=${q}&section=${type}`,
         egydead: egyDeadLink(query) || `https://egydead.ca/search/${q}`,
         sahid4u: `https://shfu.cam/?s=${q}`,
         wecima: `https://${wecimaSites[0]}/search.php?keywords=${q}`,
@@ -2807,7 +2810,7 @@ function catalogMatches(source, query, type) {
 
 function showEmptyResults(all, failed) {
     const source = state.provider;
-    const link = egyDeadLink(state.query);
+    const link = AkwamWorker.titleLink(state.query) || egyDeadLink(state.query);
     const text = failed ? (all ? 'Couldn’t reach the selected sources.' :
         sourceLabels[source] + ' search is unavailable here.') : 'No matching titles found.';
     const hint = link ? 'Check the link or search by title.' :
@@ -2840,23 +2843,25 @@ function showEmptyResults(all, failed) {
 
 async function doSearch(push = true) {
     const raw = dom.searchInput.value.trim();
-    const link = egyDeadLink(raw);
+    const akwamLink = AkwamWorker.titleLink(raw);
+    const link = akwamLink || egyDeadLink(raw);
     const query = link || raw.slice(0,140);
     if (!query) {
         dom.searchInput.focus();
         return;
     }
     const version = ++searchVersion;
-    if (link) selectSource('egydead');
+    if (link) selectSource(akwamLink ? 'akwam' : 'egydead');
     else saveRecentSearch(query);
     dom.searchInput.value = query;
     state.query = query;
     const all = state.provider === 'all';
     setView('search');
     if (push) rememberView(all ? {q:query} : {q:query, source:state.provider});
-    dom.resultsTitle.textContent = link ? 'EgyDead title' : `Results for “${query}”`;
+    dom.resultsTitle.textContent = link ? sourceLabels[state.provider] + ' title' : `Results for “${query}”`;
     const providers = all ? Object.keys(searches) : [state.provider];
-    const jobs = providers.flatMap(p => p === 'akwam' ? [[p, 'movie'], [p, 'series']] : [[p, 'movie']]);
+    const jobs = akwamLink ? [['akwam', new URL(akwamLink).pathname.split('/')[1]]] :
+        providers.flatMap(p => p === 'akwam' ? [[p, 'movie'], [p, 'series']] : [[p, 'movie']]);
     const failed = [];
     let remaining = jobs.length;
     showLoading(true);

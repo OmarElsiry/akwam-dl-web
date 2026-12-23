@@ -110,6 +110,15 @@ class AkwamMediaTests(unittest.TestCase):
             'https://akwam.it/media/video.mp4?x=1&y=2',
         )
 
+    def test_legacy_files_keep_sizes_without_treating_the_size_as_quality(self):
+        response = Mock(content=b"""
+            <a href="/link/1">Download <span class="mr-auto">720 MB</span></a>
+            <a href="/link/2">Watch 480p <span class="mr-auto">512 MB</span></a>
+            <a href="/link/3" class="link-torrent">Download 1080p</a>""")
+        with patch('api.akwam_api.safe_get', return_value=response):
+            files = AkwamAPI().get_qualities('https://akwam.ss/movie/1/film')
+        self.assertEqual([(f['quality'], f['size']) for f in files], [('Original', '720 MB'), ('480p', '512 MB')])
+
     def test_torrent_after_movie_download_does_not_replace_video(self):
         response = Mock(content=b"""
             <a href="#tab-2">720p</a><div id="tab-2">

@@ -110,105 +110,86 @@ const AkwamWorker = (() => {
     }
 
 
-    // ── Qualities ─────────────────────────────────────────────
+    function providerPage(raw, base, route) {
+        try {
+            const url = new URL(raw, base);
+            if (!/^https?:$/.test(url.protocol) || url.username || url.password ||
+                !/^(?:ak\.sv|akwam\.(?:to|it|ss))$/i.test(url.host) || !route.test(url.pathname)) return '';
+            url.hash = '';
+            url.search = '';
+            url.protocol = 'https:';
+            return url.href;
+        } catch { return ''; }
+    }
+
+    function titleLink(query) {
+        if (!/^https?:\/\//i.test(query) || query.length > 2048) return '';
+        return providerPage(query, undefined, /^\/(?:movie|series|episode)\/\d+(?:\/|$)/);
+    }
+
+    async function title(link) {
+        const template = document.createElement('template');
+        template.innerHTML = await corsFetch(link);
+        const root = template.content;
+        const heading = root.querySelector('h1.entry-title');
+        const name = heading?.textContent.replace(/\s+/g, ' ').trim();
+        if (!name) return [];
+        const canonical = titleLink(root.querySelector('link[rel="canonical"]')?.getAttribute('href') || '');
+        const path = value => new URL(value).pathname.split('/').slice(1, 3).join('/');
+        if (canonical && path(canonical) !== path(link)) return [];
+        const item = {name, url:canonical || link, source:'akwam', type:path(link).split('/')[0]};
+        const year = heading.parentElement?.textContent.match(/السنة\s*[:：]?\s*((?:19|20)\d{2})\b/);
+        if (year) item.year = year[1];
+        const img = heading.closest('.row')?.querySelector('img');
+        const src = img?.dataset.src || img?.getAttribute('src') ||
+            root.querySelector('meta[property="og:image"]')?.content;
+        if (src) {
+            try {
+                const poster = new URL(src, item.url);
+                if (/^https?:$/.test(poster.protocol)) item.poster = poster.href;
+            } catch { /* A missing poster should not hide the video. */ }
+        }
+        return [item];
+    }
+
     async function getQualities(contentUrl) {
-        const html = await corsFetch(contentUrl);
-
-        // New Akwam structure: quality tabs with watch/download URLs
-        //   <li><a href="#tab-4" class="selected">720p</a></li>
-        //   <div class="tab-content quality" id="tab-4">
-        //     <a href="https://akwam.it/watch/{id}/{movie_id}/{slug}" class="link-btn link-show">مشاهدة</a>
-        //     <a href="https://akwam.it/download/{id}/{movie_id}/{slug}" class="link-btn link-download">
-        //       <span class="font-size-14 mr-auto">863.1 MB</span>
-        //     </a>
-        //   </div>
-
-        const tabPattern = /<a\s+href="#(tab-\d+)"[^>]*>\s*(\d+p)\s*<\/a>/g;
-        const tabMatches = [...html.matchAll(tabPattern)];
-
-        const qualities = [];
-
-        for (const tabMatch of tabMatches) {
-            const tabId = tabMatch[1];
-            const qualityLabel = tabMatch[2];
-
-            // Find the tab content div
-            const tabContentRegex = new RegExp(
-                `<div\\s+class="tab-content\\s+quality"[^>]*?id="${tabId}"[^>]*>(.*?)</div>\\s*</div>`,
-                's'
-            );
-            const tabContentMatch = html.match(tabContentRegex);
-            if (!tabContentMatch) continue;
-
-            const tabHtml = tabContentMatch[1];
-
-            // Extract watch URL
-            const watchMatch = tabHtml.match(
-                /<a\s+href="(https?:\/\/[^"]+\/watch\/\d+\/[^"]+)"[^>]*class="[^"]*link-show[^"]*"/
-            );
-            const watchUrl = watchMatch ? watchMatch[1] : null;
-
-            // Extract download URL and size
-            const dlMatch = tabHtml.match(
-                /<a\s+href="(https?:\/\/[^"]+\/download\/\d+\/[^"]+)"[^>]*class="[^"]*link-download[^"]*">[\s\S]*?<span\s+class="font-size-14\s+mr-auto">([^<]+)<\/span>/
-            );
-            const dlUrl = dlMatch ? dlMatch[1] : null;
-            const size = dlMatch ? dlMatch[2].trim() : 'Unknown';
-
-            // Watch pages list all qualities with 1080p first. The matching
-            // download page is scoped to the selected quality, so resolve it
-            // first to avoid returning 1080p for 720p/480p selections.
-            const link_id = dlUrl || watchUrl || '';
-
-            qualities.push({
-                quality: qualityLabel,
-                link_id: link_id,
-                watch_url: watchUrl || '',
-                download_url: dlUrl || '',
-                size: size,
+        const template = document.createElement('template');
+        template.innerHTML = await corsFetch(contentUrl);
+        const root = template.content;
+        const options = new Map();
+        const read = (link, type) => providerPage(link.getAttribute('href'), contentUrl, type);
+        const file = /^\/(?:download|link)\/\d+(?:\/|$)/;
+        const watch = /^\/watch\/\d+(?:\/|$)/;
+        function add(label, download, player) {
+            const download_url = download && read(download, file) || '';
+            const link_id = download_url || player;
+            if (!link_id || options.has(link_id)) return;
+            options.set(link_id, {
+                quality:label.trim() || 'Original', link_id,
+                watch_url:player, download_url,
+                size:download?.querySelector('.mr-auto')?.textContent.trim() || ''
             });
         }
-
-        // Fallback for old-style /link/ pages (if no tabs found)
-        if (qualities.length === 0) {
-            const singleLine = html.replace(/\n/g, '');
-            const linkPattern = /href="https?:\/\/([^"]+\/link\/\d+)"/g;
-            const linkMatches = [...singleLine.matchAll(linkPattern)];
-            const uniqueLinks = [...new Set(linkMatches.map(m => m[1]))];
-
-            if (uniqueLinks.length > 0) {
-                const sizePattern = /font-size-14 mr-auto">([0-9.MGB ]+)<\//g;
-                const sizeMatches = [...singleLine.matchAll(sizePattern)];
-                const qLabels = ['1080p', '720p', '480p', '360p', '240p'];
-                let idx = 0;
-                for (const q of qLabels) {
-                    if (html.includes(`>${q}</`) && idx < uniqueLinks.length) {
-                        const sz = idx < sizeMatches.length ? sizeMatches[idx][1] : 'Unknown';
-                        qualities.push({
-                            quality: q,
-                            link_id: uniqueLinks[idx],
-                            watch_url: '',
-                            download_url: '',
-                            size: sz,
-                        });
-                        idx++;
-                    }
-                }
-                if (qualities.length === 0) {
-                    uniqueLinks.forEach((link, i) => {
-                        qualities.push({
-                            quality: '720p',
-                            link_id: link,
-                            watch_url: '',
-                            download_url: '',
-                            size: i < sizeMatches.length ? sizeMatches[i][1] : 'Unknown',
-                        });
-                    });
-                }
+        // Tabs may contain a torrent alongside the video. HTML nesting and
+        // attribute order differ between recent pages and older releases.
+        for (const tab of root.querySelectorAll('a[href^="#tab-"]')) {
+            const block = root.getElementById(tab.getAttribute('href').slice(1));
+            if (!block) continue;
+            let download;
+            let player = '';
+            for (const a of block.querySelectorAll('a[href]:not(.link-torrent)')) {
+                if (read(a, file) && (!download || a.classList.contains('link-download'))) download = a;
+                if (!player) player = read(a, watch);
+            }
+            add(tab.textContent, download, player);
+        }
+        if (!options.size) {
+            for (const a of root.querySelectorAll('a[href]:not(.link-torrent)')) {
+                const label = a.dataset.quality || a.textContent.match(/\b(?:\d{3,4}\s*p|4k)\b/i)?.[0] || '';
+                add(label, a, '');
             }
         }
-
-        return qualities;
+        return [...options.values()];
     }
 
     // ── Resolve Direct URL ────────────────────────────────────
@@ -251,12 +232,10 @@ const AkwamWorker = (() => {
         return { url: null, referer: null };
     }
 
-    function escapeRegex(str) {
-        return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    }
-
     return {
         search,
+        titleLink,
+        title,
         getEpisodes,
         getQualities,
         resolveDirectUrl,

@@ -5,6 +5,51 @@ from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import sync_playwright, expect
 
 
+def verify_akwam_link(page):
+    title = 'https://akwam.ss/movie/1234/' + 'long-title-' * 14 + 'movie'
+    pages = []
+
+    def catalogue(route):
+        url = parse_qs(urlsplit(route.request.url).query)['url'][0]
+        pages.append(url)
+        if url.endswith('/movie/1'):
+            return route.fulfill(body="""<a href="/link/812">File</a>""")
+        return route.fulfill(body=f"""
+            <link rel="canonical" href="{title}">
+            <div class="row"><h1 class="entry-title">Example Movie</h1>السنة : 2023</div>
+            <a class="tab" href="#tab-123"><strong>720p</strong></a>
+            <div id="tab-123" class="tab-content quality"><div>
+              <a class="link-show" href="/watch/70/1234/movie">Watch</a>
+              <a class="link-download" href="/download/70/1234/movie"><span class="mr-auto">1.3 GB</span></a>
+            </div><a class="link-torrent" href="/download/71/1234/movie">Torrent</a></div>
+            <a href="#tab-4">480p</a><div id="tab-4"><a href="/watch/40/1234/movie">Watch</a></div>
+            <a href="#tab-5">1080p</a><div id="tab-5"><a href="https://outside.example/download/55">Ad</a></div>
+        """)
+
+    page.route('**/api/cors-proxy?*', catalogue)
+    page.route('**/api/qualities', lambda route: route.fulfill(status=502, json={}))
+    page.locator('#searchInput').fill(title + '?ref=example#trailer')
+    page.locator('#searchInput').press('Enter')
+    expect(page.locator('#resultsTitle')).to_have_text('Akwam title')
+    card = page.locator('#resultsGrid .result-item')
+    expect(card).to_contain_text('Example Movie')
+    expect(card).to_contain_text('2023')
+    expect(page.locator('#sourceToggle')).to_contain_text('Akwam')
+    card.click()
+    expect(page.locator('.quality-play')).to_have_count(2)
+    expect(page.locator('.quality-play').first).to_contain_text('1.3 GB')
+    assert pages == [title, title]
+    rows = page.evaluate("url => AkwamWorker.getQualities(url)", title)
+    assert rows[0]['link_id'] == 'https://akwam.ss/download/70/1234/movie'
+    assert rows[1]['link_id'] == 'https://akwam.ss/watch/40/1234/movie'
+    old = page.evaluate("() => AkwamWorker.getQualities('https://akwam.ss/movie/1')")
+    assert old[0]['quality'] == 'Original'
+    for link in ('https://akwam.ss.example/movie/1', 'https://akwam.ss@other.example/movie/42',
+                 'https://akwam.ss/download/4', 'https://akwam.ss/episode/abc'):
+        assert not page.evaluate('url => AkwamWorker.titleLink(url)', link)
+    page.keyboard.press('Escape')
+
+
 def run():
     root = Path(__file__).parent
     errors = []
@@ -579,6 +624,7 @@ def run():
         expect(page.locator('#modalList')).to_be_empty()
         for route in waiting_for_video + held_requests:
             route.abort()
+        verify_akwam_link(page)
         assert not errors, errors
         browser.close()
 

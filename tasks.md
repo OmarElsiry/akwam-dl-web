@@ -1,6 +1,21 @@
 # Lazyus production checks
 
-The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). The provider table records the checks on 20 December 2026. Third-party files and speeds can change.
+The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Third-party files and speeds can change. The latest production checks are listed first.
+
+## Akwam release checks · 23 December 2026
+
+- [x] Play every edition of all 22 featured movies through Akwam. The 22 files marked 480p, 22 marked 720p and 17 marked 1080p all advanced after seeking to 1:25. File sizes matched between playback and downloads. Each download check requested the first 64 KiB and validated the attachment, byte range and MP4 header.
+- [x] Resolve older titles beyond the first results page. The Dark Knight, Fight Club and The Matrix played from live search and advanced after a seek to 1:32. You can also paste an Akwam movie, series or episode link in the search field.
+- [x] Check all 12 featured episode lists. The nine links exported from the first season of Severance each returned a 720p video attachment.
+- [x] Confirm that a temporary failure triggers one retry of the same file at the saved position, and closing the player cancels the retry. Inception initially returned HTTP 502. Avatar at 1080p exceeded 45 seconds on two seek attempts before a successful retry took 34 seconds. A slow upstream connection can still cause buffering.
+
+The check below opens Chromium and uses real video data. Omit both filters to test every edition of every featured film. Each output line records a result without signed media links. A failed check returns a nonzero exit code.
+
+```sh
+python -m scripts.check_akwam https://lazyus.vercel.app/ --movie 'The Batman' --quality 720p --width 390 --seek 185
+```
+
+Production file samples also passed for EgyDead, Wecima, Royal Drama and FaselHD. Some mirrors had no direct file, including The Boys S5 E8 on FaselHD. Sahid4u returned a verification page during the latest search check.
 
 ## Homepage playback · 23 December 2026
 
@@ -21,7 +36,7 @@ For a release check, open the homepage with a fresh browser session. Use **Watch
 - Review individual selections and the range before downloading. **Copy links** and **Save TXT** include one selected file per line. **Stop queue** cancels the remaining requests. A browser can require permission to save several files.
 - File availability depends on each provider. Protected streams, live playlists and separate audio tracks are excluded from direct saving. Playback and file downloads use the same quality where a specific rendition has been selected.
 
-## Playback and provider results
+## Earlier playback and provider results · 20 December 2026
 
 | Source | Live production result | Remaining limitation |
 | --- | --- | --- |
