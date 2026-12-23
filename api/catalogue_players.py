@@ -7,7 +7,6 @@ import httpx
 from bs4 import BeautifulSoup
 from yt_dlp.utils import PACKED_CODES_RE, decode_packed_codes
 
-from .media_files import file_type, media_client
 from .public_catalogue import CatalogueUnavailable
 from .shahid4u_fans import BASE as SHAHID_CATALOGUE, PLAYER
 
@@ -32,20 +31,6 @@ def _read(response):
     if response.status_code != 200 or response.headers.get('cf-mitigated') == 'challenge':
         raise CatalogueUnavailable('Player unavailable')
     return BeautifulSoup(response.content.decode('utf-8', 'replace'), 'html.parser')
-
-
-async def shahid_file(url):
-    """Follow the published file link and check the video header before playback."""
-    if not is_shahid_link(url, {'secure_stream'}):
-        raise CatalogueUnavailable('Invalid file link')
-    ref = SHAHID_CATALOGUE + '/'
-    async with media_client({'Referer': ref, 'Origin': SHAHID_CATALOGUE}, []) as client:
-        async with client.stream('GET', url, headers={'Range': 'bytes=0-4095'}) as response:
-            if response.status_code in (200, 206):
-                first = await anext(response.aiter_bytes(4096), b'')
-                if file_type(first) == 'mp4':
-                    return str(response.url), ref
-    raise CatalogueUnavailable('No published MP4')
 
 
 def shahid_media(url):

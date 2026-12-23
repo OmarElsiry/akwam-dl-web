@@ -835,8 +835,10 @@ async def _resolve_video(req: ResolveEmbedRequest):
         if not embed_hostname or _up.urlsplit(req.url).scheme not in ('http', 'https'):
             raise HTTPException(400, 'Invalid player URL')
         if catalogue_players.is_shahid_link(req.url, {'secure_stream'}):
-            media, ref = await catalogue_players.shahid_file(req.url)
-            return ResolvedVideo(url=media, ext='mp4', media_referer=ref), True
+            # Follow the file redirect in the same request as the range read.
+            # A CDN URL obtained on another worker may already be unusable.
+            ref = catalogue_players.SHAHID_CATALOGUE + '/'
+            return ResolvedVideo(url=req.url, ext='mp4', media_referer=ref), True
         lookup = catalogue_players.resolver(req.url)
         if lookup:
             media, ref = await asyncio.to_thread(lookup, req.url)
@@ -1120,7 +1122,9 @@ async def _player_response(client, url, headers):
     value = headers.get('Range')
     bounded = _playback_range(value)
     match = re.fullmatch(r'bytes=([0-9]{1,19})-([0-9]{1,20})', bounded or '', re.I)
-    if _up.urlsplit(url).hostname != 'ednlink.cddn.space' or not match:
+    shahid = (_up.urlsplit(url).hostname == 'ednlink.cddn.space'
+              or catalogue_players.is_shahid_link(url, {'secure_stream'}))
+    if not shahid or not match:
         return await client.send(client.build_request('GET', url, headers=headers), stream=True)
 
     # This CDN intermittently answers a seek with HTTP 200 and the entire film.
