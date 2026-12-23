@@ -277,6 +277,35 @@ def verify_featured_playback(page, origin, requested):
         print('Featured movie, HLS playback, seeking and resume on Akwam OK', flush=True)
 
 
+def verify_akwam_recovery(page):
+    attempts = []
+
+    def unavailable(route):
+        attempts.append(route.request.url)
+        route.fulfill(status=502, content_type='application/json', body='{}')
+
+    pattern = '**/api/akwam-stream?*'
+    page.route(pattern, unavailable)
+    try:
+        def select_movie():
+            page.get_by_role('button', name='Open Dune: Part Two', exact=True).first.click()
+            page.locator('.quality-play').filter(has_text='720p').first.click()
+            expect(page.locator('.player-resolve-status')).to_have_text('Reconnecting to Akwam…')
+
+        select_movie()
+        expect(page.get_by_role('button', name='Retry direct')).to_be_visible()
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        page.keyboard.press('Escape')
+        select_movie()
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(950)
+        assert len(attempts) == 3
+        expect(page.locator('#overlay')).to_be_hidden()
+        print('Akwam retries only once and cancels on close OK', flush=True)
+    finally:
+        page.unroute(pattern, unavailable)
+
+
 def run():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         root = Path(folder)
@@ -319,11 +348,21 @@ def run():
                 if provider == 'akwam':
                     page.get_by_role('button', name='Change quality').click()
                     expect(page.locator('.panel-label')).to_contain_text('Resume at 0:0')
+                    # A cold serverless request can fail after listing a valid
+                    # file. Reopen the same rendition once, at the saved time.
+                    failures = []
+
+                    def unavailable(route):
+                        failures.append(route.request.url)
+                        route.fulfill(status=502, content_type='application/json', body='{}')
+
+                    page.route('**/api/akwam-stream?*', unavailable, times=1)
                     page.get_by_text('720p', exact=True).first.click()
                     page.wait_for_function("""() => {
                         const v = document.querySelector('video');
                         return v && v.videoWidth && v.currentTime > 3 && !v.paused && !v.seeking;
-                    }""", timeout=2800)
+                    }""", timeout=4800)
+                    assert failures == [page.locator('video').evaluate('v => v.currentSrc')]
                 assert page.locator('#mainModal').evaluate('(m) => m.scrollWidth <= m.clientWidth + 1')
                 if provider == 'egydead':
                     # A single click must survive a different worker handling the
@@ -368,6 +407,7 @@ def run():
             assert '/akwam-stream' in requested and '/redirected/stream.m3u8' in requested
             assert '/redirected/fragmented.m3u8' in requested
             verify_featured_playback(page, origin, requested)
+            verify_akwam_recovery(page)
             assert not errors, errors
             browser.close()
 

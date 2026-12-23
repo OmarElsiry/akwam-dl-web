@@ -434,6 +434,7 @@ function teardownPlayerVideo(video) {
     video._tearingDown = true;
     clearTimeout(video._playbackTimer);
     clearTimeout(video._slowTimer);
+    clearTimeout(video._reconnectTimer);
     video._playbackTimer = null;
     if (video._hls) {
         try { video._hls.destroy(); } catch (_) { /* Best-effort player cleanup. */ }
@@ -718,25 +719,51 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         suggestLowerQuality();
         // Large MP4 indexes can take several requests to load on a slow connection.
         // Keep the timeout for a stalled connection, not a steadily arriving file.
-        const start = performance.now();
-        const checkProgress = () => {
-            if (video._tearingDown || video.readyState >= 3) return;
+        let start = performance.now();
+        let resumeAt = wrap._resumeAt || 0;
+        let reconnected = false;
+        // A dropped MP4 range can end the media element even though the file
+        // is still available. Refresh the same edition once, including on seek.
+        const reconnect = message => {
+            if (video._tearingDown || video._reconnectTimer) return;
+            if (!video.error && video.paused && started) return;
+            if (!wrap._filePath || reconnected || video.error?.code === 3 || video.error?.code === 1) {
+                return fail(message);
+            }
+            const entries = performance.getEntriesByName?.(video.currentSrc || video.src) || [];
+            const code = entries[entries.length - 1]?.responseStatus;
+            if (code >= 400 && code < 500) return fail(message);
             clearTimeout(video._playbackTimer);
-            video._playbackTimer = setTimeout(() => fail('Direct playback timed out'), 30000);
+            reconnected = true;
+            resumeAt = video.currentTime || resumeAt;
+            status.textContent = 'Reconnecting to Akwam…';
+            video._reconnectTimer = setTimeout(() => {
+                video._reconnectTimer = null;
+                if (video._tearingDown || !video.isConnected) return;
+                start = performance.now();
+                video.load();
+                checkProgress();
+            }, 700);
+        };
+        const checkProgress = () => {
+            if (video._tearingDown || video._reconnectTimer || video.readyState >= 3) return;
+            clearTimeout(video._playbackTimer);
+            video._playbackTimer = setTimeout(() => reconnect('Direct playback timed out'), 30000);
             if (performance.now() - start > 8000) status.textContent = 'Buffering video…';
         };
         video.addEventListener('progress', checkProgress);
         checkProgress();
 
-        if (wrap._resumeAt) {
-            video.addEventListener('loadedmetadata', () => {
-                if (!video._tearingDown && wrap._resumeAt < video.duration) {
-                    video.currentTime = wrap._resumeAt;
-                }
-            }, { once: true });
-        }
+        video.addEventListener('loadedmetadata', () => {
+            if (!video._tearingDown && resumeAt > 0 && resumeAt < video.duration) {
+                video.currentTime = resumeAt;
+                resumeAt = 0;
+            }
+        });
         video.addEventListener('playing', () => {
             if (video._tearingDown) return;
+            clearTimeout(video._reconnectTimer);
+            video._reconnectTimer = null;
             clearStartupFallback(wrap);
             started = true;
             clearSuggestionTimer();
@@ -747,6 +774,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             if (started && !video._tearingDown) {
                 status.textContent = 'Buffering video…';
                 suggestLowerQuality();
+                if (wrap._filePath && !video.paused) checkProgress();
             }
         });
         video.addEventListener('canplay', () => {
@@ -759,7 +787,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
                 if (!video._tearingDown) status.textContent = 'Press play to start.';
             });
         }, { once: true });
-        video.addEventListener('error', () => fail('Direct playback failed'), { once: true });
+        video.addEventListener('error', () => reconnect('Direct playback failed'));
 
         // Desktop Chromium reports "maybe" for HLS even on builds that cannot
         // load these playlists natively. Prefer hls.js when MSE is available.
