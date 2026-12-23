@@ -2,12 +2,12 @@
 import asyncio
 import re
 from collections import defaultdict
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 from fastapi import HTTPException
 
-from . import mywecima
+from . import catalogue_players, mywecima, shahid4u_fans
 from .egydead_api import ARCHIVE_HOSTS
 from .media_files import inspect_media
 from .provider_links import web_link
@@ -17,7 +17,8 @@ from .video_resolver import media_extension
 TITLE_HOSTS = {
     'akwam': {'ak.sv', 'akwam.it', 'akwam.to', 'akwam.ss'},
     'egydead': ARCHIVE_HOSTS | {'egydead.ca', 'www.egydead.ca', 'tv11.egydead.live'},
-    'sahid4u': {'shfu.cam', 'shahied4u.info', 'shahid4u2.net', 'sahid4u.com'},
+    'sahid4u': {'shfu.cam', 'shahied4u.info', 'shahid4u2.net', 'sahid4u.com',
+                urlsplit(shahid4u_fans.BASE).hostname},
     'wecima': {'wecima.tips', 'wecima.cx', 'wecima.click'} |
               {urlsplit(origin).hostname for origin in (*mywecima.ORIGINS, *mywecima.PREVIOUS)},
     'faselhd': {'faselhd.rip', 'faselhd.online'},
@@ -87,15 +88,18 @@ def akwam_choices(rows):
 
 def _priority(url):
     host = urlsplit(url).hostname or ''
-    if media_extension(url) or host == 'egybestvid.com':
+    if media_extension(url) or host == 'egybestvid.com' or catalogue_players.is_shahid_link(
+            url, {'edn_player', 'secure_stream'}):
         return 0
     # These mirrors expose seekable files without a rendered player. They can
     # have different resolutions even if the catalogue gives neither a label.
-    if host in ('www.mp4upload.com', 'mp4upload.com', 'mp4plus.org'):
+    if (host in ('www.mp4upload.com', 'mp4upload.com', 'mp4plus.org')
+            or catalogue_players.resolver(url) == catalogue_players.hg_media
+            or (host in catalogue_players.UQLOAD and urlsplit(url).path.startswith('/embed-'))):
         return 1
-    if host.split('.')[0] in ('uqload', 'govid'):
+    if host.split('.')[0] in ('uqload', 'govid') or host in {'vidara.to', catalogue_players.PLAYER}:
         return 2
-    if host in ('voe.sx', 'vidara.to') or host.startswith('vidmoly.'):
+    if host == 'voe.sx' or host.startswith('vidmoly.'):
         return 3
     if host == 'ok.ru':
         return 4
@@ -134,8 +138,13 @@ def file_groups(detail, page_url):
             for q, rows in groups.items() if rows}
 
 
-def link(provider, page, post_id, host, label, variant=None):
-    params = {'url': page, 'host': host}
+def link(provider, page, post_id, target, label, variant=None):
+    parts = urlsplit(target)
+    params = {'url': page, 'host': parts.hostname}
+    if catalogue_players.is_shahid_link(target, catalogue_players.SHAHID_PLAYERS):
+        # Several unrelated players share this domain. Keep just the player
+        # name so a refresh still selects the right one without retaining a token.
+        params['player'] = next(iter(parse_qs(parts.query)))
     if post_id:
         params['post_id'] = post_id
     if label:
@@ -169,12 +178,12 @@ async def inspect_choices(provider, page, post_id, groups, resolve):
                        or quality_label(file.get('height')) or 'Original')
             choices.append({
                 'quality': quality, 'size': size, 'bytes': file.get('bytes'),
-                'url': link(provider, page, post_id, urlsplit(target).hostname, label, file.get('variant'))
+                'url': link(provider, page, post_id, target, label, file.get('variant'))
             })
         return choices
 
     async def inspect_group(label):
-        mirrors = groups[label][:4]
+        mirrors = groups[label]
         if not label and len(mirrors) >= 2 and _priority(mirrors[1][0]) <= 1:
             first, second = await asyncio.gather(*(inspect_target(label, *m) for m in mirrors[:2]))
             if first or second:
@@ -195,7 +204,12 @@ async def inspect_choices(provider, page, post_id, groups, resolve):
         order.insert(1, '')
     results = dict(zip(order, await asyncio.gather(*(inspect_group(q) for q in order))))
     choices = {}
+    labelled_sizes = {row['bytes'] for label in labels if label for row in results[label] if row['bytes']}
     for label in labels:
         for file in results[label]:
+            # The Shahid4u player and the labelled download can point to the
+            # same cropped MP4 (e.g. 1280×532 published as 720p).
+            if provider == 'sahid4u' and not label and file['bytes'] in labelled_sizes:
+                continue
             choices.setdefault(file['quality'], file)
     return sorted(choices.values(), key=lambda row: -int(quality_label(row['quality'])[:-1] or '0'))

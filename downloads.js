@@ -71,7 +71,12 @@ const Downloads = (() => {
     }
 
     function titlePath(source, item, server) {
-        const query = new URLSearchParams({url:item.url || '', host:new URL(server.url).hostname});
+        const {hostname, searchParams} = new URL(server.url);
+        const query = new URLSearchParams({url:item.url || '', host:hostname});
+        if (source === 'sahid4u' && hostname === 'mycima-my.com') {
+            const player = ['edn_player', 'mycimafsd', 'vidoneplayer'].find(name => searchParams.has(name));
+            if (player) query.set('player', player);
+        }
         if (server.quality) query.set('quality', server.quality);
         if (source === 'faselhd' && (item.post_id || item.id)) query.set('post_id', item.post_id || item.id);
         return '/api/download/title/' + source.toLowerCase() + '?' + query;

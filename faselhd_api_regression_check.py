@@ -91,6 +91,11 @@ def check_catalog(api):
         assert result['type'] == 'movie'
         assert result['id'] == 1_000_000_041
         assert api.search('Missing') == []
+        assert not api.search(f'https://faselhd.online.example/{movie_slug}/')
+        assert not api.search(f'{CATALOG_URL}/{movie_slug}%2Fevil')
+        direct, = api.search(episode_url + '?ref=unused')
+        assert direct['type'] == 'episode' and direct['url'] == episode_url
+        assert direct['name'] == 'الحلقة 1' and direct['id'] == 2_000_000_043
         try:
             api.search('Blocked')
         except requests.HTTPError as error:

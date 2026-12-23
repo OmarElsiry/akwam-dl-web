@@ -674,6 +674,16 @@ def _catalog_cards(soup):
 
 class FaselhdAPI(_LegacyFaselhdAPI):
     def search(self, query, page=1):
+        if query.startswith(('https://', 'http://')):
+            parts = urlsplit(_catalog_url(query))
+            slug = _single_slug(parts.path.strip('/'))
+            if not slug or not re.match(r'^(?:مسلسل|فيلم|انمي|أنمي|برنامج)-', slug):
+                return []
+            item = self.get_post_detail(0, slug)
+            if not item:
+                return []
+            return [{key: item[key] for key in ('url', 'slug', 'type', 'thumbnail', 'id')} |
+                    {'name': item['title'], 'source': 'faselhd'}]
         url = f'{CATALOG_URL}/search?q={quote_plus(query)}&page={page or 1}'
         try:
             _, soup = _load_catalog(url)

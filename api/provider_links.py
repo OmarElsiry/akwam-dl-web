@@ -7,6 +7,21 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 
+TITLE_PREFIX = re.compile(r"^(?:مشاهدة\s+)?(فيلم|مسلسل|movie|series)\s+", re.I)
+SEASON_NAMES = {
+    "الأول": 1, "الاول": 1, "الثاني": 2, "الثانى": 2, "الثالث": 3, "الرابع": 4,
+    "الخامس": 5, "السادس": 6, "السابع": 7, "الثامن": 8, "التاسع": 9, "العاشر": 10,
+    "الحادي عشر": 11, "الثاني عشر": 12, "الثالث عشر": 13, "الرابع عشر": 14,
+    "الخامس عشر": 15, "السادس عشر": 16, "السابع عشر": 17, "الثامن عشر": 18,
+    "التاسع عشر": 19, "العشرون": 20,
+}
+SEASON_SUFFIX = re.compile(
+    r"\s+(?:season|s|الموسم|موسم)\s*(\d{1,5}|" + "|".join(SEASON_NAMES) + r")"
+    r"(?:\s*(?:episode|ep|e|الحلق[ةه]|حلق[ةه])\s*(\d{1,6}))?$", re.I
+)
+EPISODE_SUFFIX = re.compile(r"\s+(?:episode|ep|الحلق[ةه]|حلق[ةه])\s*(\d{1,6})$", re.I)
+
+
 def log_provider_failure(source, response=None, error=None):
     """Report upstream status without logging searches, signed URLs or cookies."""
     if response is None:

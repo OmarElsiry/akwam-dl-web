@@ -2,6 +2,7 @@
 import re
 from urllib.parse import quote_plus, urlsplit
 
+from . import shahid4u_fans as fans
 from .provider_links import card_poster, web_link
 from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
 
@@ -12,18 +13,27 @@ HOST_NAMES = {"uqload": "Uqload", "voe": "Voe", "vinovo": "Vinovo", "playmogo": 
 
 
 def owns(url):
-    return on_site(url, ORIGINS)
+    return on_site(url, ORIGINS) or fans.owns(url)
 
 
 def _title_link(raw, base=BASE):
     target = web_link(raw, base)
     parts = urlsplit(target)
-    if owns(target) and TITLE_PATH.fullmatch(parts.path) and not (parts.query or parts.fragment):
+    if on_site(target, ORIGINS) and TITLE_PATH.fullmatch(parts.path) and not (parts.query or parts.fragment):
         return target
     return ""
 
 
 def search(query):
+    if fans.owns(query):
+        return fans.search(query)
+    try:
+        return _search(query)
+    except CatalogueUnavailable:
+        return fans.search(query)
+
+
+def _search(query):
     url = f"{BASE}/?s={quote_plus(query)}"
     soup = page(url, ORIGINS)
     if not soup.select_one("main [data-archive-grid], main .ay-empty-state"):
@@ -52,6 +62,8 @@ def _series_page(url):
 
 
 def seasons(url):
+    if fans.owns(url):
+        return fans.seasons(url)
     soup = _series_page(url)
     items = []
     for a in soup.select(".shahid4u-series-seasons a[href]"):
@@ -66,6 +78,8 @@ def seasons(url):
 
 
 def episodes(url):
+    if fans.owns(url):
+        return fans.episodes(url)
     soup = _series_page(url)
     items = {}
     for a in soup.select(".shahid4u-series-episodes-panel a[href]"):
@@ -112,6 +126,8 @@ def _slug(url):
 
 
 def info(url):
+    if fans.owns(url):
+        return fans.info(url)
     if not _title_link(url):
         raise CatalogueUnavailable("Invalid Shahid4u title")
     soup = page(url, ORIGINS)
@@ -124,6 +140,8 @@ def info(url):
 
 
 def episode_series_info(url):
+    if fans.owns(url):
+        return fans.episode_series_info(url)
     _slug(url)
     soup = page(url, ORIGINS)
     current = soup.select_one(".shahid4u-single-seasons a.is-current[href]")
@@ -140,6 +158,8 @@ def servers(url):
 
 
 def watch(url):
+    if fans.owns(url):
+        return fans.watch(url)
     slug = _slug(url)
     target = f"{BASE}/watch/{slug}/servers/"
     soup = page(target, ORIGINS)

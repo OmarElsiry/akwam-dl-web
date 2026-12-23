@@ -104,7 +104,7 @@ function catalogueHost(item) {
     const url = remoteMediaUrl(item?.url);
     if (!url) return '';
     const host = new URL(url).hostname.replace(/^www\./, '');
-    return ['egydead.ca', 'shfu.cam', 'shahid4u2.net', ...wecimaSites].includes(host) ? host : '';
+    return ['egydead.ca', 'shfu.cam', 'shahid4u.fans', 'shahid4u2.net', ...wecimaSites].includes(host) ? host : '';
 }
 
 function titleMeta(item) {
@@ -210,6 +210,13 @@ function isFileMirror(url) {
     return ['www.mp4upload.com', 'mp4upload.com', 'mp4plus.org'].includes(new URL(url).hostname);
 }
 
+function hasNativePlayer(url) {
+    const {hostname, pathname} = new URL(url);
+    return hostname === 'mycima-my.com' || hostname === 'vidara.to' ||
+        (hostname === 'hgcloud.to' && /^\/e\/[a-zA-Z0-9]{12}\/?$/.test(pathname)) ||
+        (/^uqload\.(?:is|vc|bz|cx|com)$/.test(hostname) && /^\/(?:embed-|e\/)/.test(pathname));
+}
+
 function playableServers(data, pageUrl) {
     const seen = new Set();
     const entries = [
@@ -225,10 +232,13 @@ function playableServers(data, pageUrl) {
         if (wecima && /(^|\.)vidmoly\./i.test(host)) return 0.5;
         if (isFileMirror(url)) return host === 'mp4plus.org' ? 0.8 : 0.7;
         if (wecima && /(^|\.)ok\.ru$/i.test(host)) return 1.5;
-        if (/(^|\.)uqload\./i.test(host)) return 1;
+        if (host === 'mycima-my.com') return new URL(url).searchParams.has('edn_player') ? 0.5 : 1;
+        if (host === 'hgcloud.to' && hasNativePlayer(url)) return 1.05;
+        if (host === 'vidara.to') return 1.2;
+        if (/(^|\.)uqload\./i.test(host)) return new URL(url).pathname.startsWith('/e/') ? 1.4 : 1;
         if (needsHostPage(url)) return 2;
         if (/(^|\.)vidmoly\./i.test(host)) return 3;
-        if (/(^|\.)(?:vidara|hgcloud|morencius|bysezoxexe)\./i.test(host)) return 6;
+        if (/(^|\.)(?:hgcloud|morencius|bysezoxexe)\./i.test(host)) return 6;
         if (/(^|\.)ok\.ru$/i.test(host)) return 5;
         return 4;
     };
@@ -252,7 +262,7 @@ function needsHostPage(url) {
 }
 
 function renderPlayerFrame(id, url, title, referer, serverName = 'Selected server', nativeFile = false) {
-    const direct = nativeFile || isMediaFile(url) || isFileMirror(url) || needsHostPage(url);
+    const direct = nativeFile || isMediaFile(url) || isFileMirror(url) || needsHostPage(url) || hasNativePlayer(url);
     const src = direct ? 'about:blank' : url;
     const subText = direct
         ? 'Preparing video…'
@@ -374,7 +384,7 @@ function renderWatchPanel(source, item, data) {
         const edition = qualities.length > 1 && qualityPicker(row, 'Server quality', qualities,
             value => select(servers.findIndex(server => server.quality === value)));
         if (edition) edition.value = servers[0].quality;
-        const select = index => {
+        const select = (index, automatic = false) => {
             if (!servers[index]) return;
             selected = index;
             wrap._titleDownload = Downloads.titlePath(source, item, servers[index]);
@@ -387,7 +397,7 @@ function renderWatchPanel(source, item, data) {
                 button.classList.toggle('active', i === index);
                 button.setAttribute('aria-pressed', String(i === index));
             });
-            switchPlayerServer(wrap, servers[index]);
+            switchPlayerServer(wrap, servers[index], automatic);
         };
         if (picker) {
             position.textContent = `1 of ${servers.length}`;
@@ -395,6 +405,13 @@ function renderWatchPanel(source, item, data) {
         }
         buttons.forEach((button, i) => { button.onclick = () => select(i); });
         wrap._nextServer = () => select((selected + 1) % servers.length);
+        // Keep startup retries moving forward. Never wrap back to a failed
+        // host or change a server the viewer picked explicitly.
+        wrap._tryNextServer = () => {
+            if (selected + 1 >= servers.length) return false;
+            select(selected + 1, ['faselhd', 'sahid4u'].includes(source));
+            return true;
+        };
         const next = document.createElement('button');
         next.className = 'btn-secondary btn-sm next-server';
         next.textContent = 'Next server';
@@ -431,7 +448,8 @@ function fallbackBeforePlayback(wrap) {
 }
 
 function prefersDirect(url) {
-    return isMediaFile(url) || isFileMirror(url) || needsHostPage(url) || /(^|\.)vidmoly\.\w+$/i.test(new URL(url).hostname);
+    return isMediaFile(url) || isFileMirror(url) || needsHostPage(url) || hasNativePlayer(url) ||
+        /(^|\.)vidmoly\.\w+$/i.test(new URL(url).hostname);
 }
 
 function teardownPlayerVideo(video) {
@@ -466,7 +484,7 @@ function teardownPlayerContent(root = dom.mainModal) {
     root.querySelectorAll('iframe').forEach(frame => { frame.src = 'about:blank'; });
 }
 
-function switchPlayerServer(wrap, {name, url}) {
+function switchPlayerServer(wrap, {name, url}, automatic = false) {
     // Servers were validated and deduplicated by playableServers.
     clearStartupFallback(wrap);
     const frame = wrap.querySelector('iframe');
@@ -484,7 +502,7 @@ function switchPlayerServer(wrap, {name, url}) {
     // Replacing the frame immediately stops the old picture and sound, even
     // if the next host takes a long time to start loading.
     const replacement = frame.cloneNode(false);
-    const direct = isMediaFile(url) || isFileMirror(url) || needsHostPage(url);
+    const direct = isMediaFile(url) || isFileMirror(url) || needsHostPage(url) || hasNativePlayer(url);
     replacement.style.display = '';
     replacement.src = direct ? 'about:blank' : url;
     frame.replaceWith(replacement);
@@ -503,7 +521,7 @@ function switchPlayerServer(wrap, {name, url}) {
     play.disabled = false;
     play.hidden = false;
     play.textContent = 'Play direct';
-    if (prefersDirect(url)) window.vortexResolvePlayerStream(play);
+    if (prefersDirect(url)) window.vortexResolvePlayerStream(play, false, automatic);
 }
 
 let hlsLibraryPromise = null;
@@ -652,10 +670,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         }
         // Only the initial automatic selection may change servers. Never interrupt
         // a stream that has started, a download or a user's explicit selection.
-        if (initial && !started && wrap._nextServer) {
-            wrap._nextServer();
-            return;
-        }
+        if (initial && !started && wrap._tryNextServer?.()) return;
         button.hidden = false;
         button.textContent = 'Retry direct';
         const lower = wrap.querySelector('.lower-quality');
@@ -670,7 +685,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         if (sub) sub.textContent = 'Try another server or quality.';
         status.textContent = message;
     };
-    const quickFallback = initial && wrap._nextServer && /(^|\.)vidmoly\./i.test(new URL(embedUrl).hostname);
+    const quickFallback = initial && wrap._nextServer && (hasNativePlayer(embedUrl) ||
+        /(^|\.)vidmoly\./i.test(new URL(embedUrl).hostname));
     const timeout = setTimeout(() => controller.abort(), quickFallback ? 9000 : 35000);
     try {
         const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller);
@@ -1241,7 +1257,7 @@ async function sahid4uSearch(query) {
     let serverUnavailable = false;
     try {
         const res = await fetch(`/api/sahid4u/search?q=${encodeURIComponent(query)}`, {
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(18000),
         });
         if (res.ok) {
             const data = await readResponse(res);
@@ -2576,7 +2592,7 @@ async function sahid4uShowEpisodes(seasonItem, cached = null) {
     showModalLoading(false);
 
     const episodes = data.episodes || [];
-    dom.modalTitle.innerText = `${seasonItem.name} — Episodes`;
+    dom.modalTitle.innerText = [state.activeItem?.name, seasonItem.name].filter(Boolean).join(' · ');
 
     if (episodes.length === 0) {
         titleUnavailable('No episodes were available for this season.');
@@ -2748,12 +2764,29 @@ function egyDeadLink(query) {
     return '';
 }
 
+function catalogueLink(query) {
+    try {
+        const url = new URL(query);
+        if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+        const path = decodeURIComponent(url.pathname);
+        if (url.host === 'shahid4u.fans' && /^\/(?:series\/|مشاهدة-|فيلم-|مسلسل-)[^/]+\/?$/u.test(path)) {
+            return {source:'sahid4u', url:url.origin + url.pathname};
+        }
+        if (url.host === 'faselhd.online' && /^\/(?:مسلسل|فيلم|انمي|أنمي|برنامج)-[^/]+\/?$/u.test(path)) {
+            return {source:'faselhd', url:url.origin + url.pathname};
+        }
+    } catch { /* A normal text search. */ }
+    return null;
+}
+
 function sourceSearchUrl(source, query, type) {
+    const linked = catalogueLink(query);
+    if (linked?.source === source) return linked.url;
     const q = encodeURIComponent(query);
     return {
         akwam: AkwamWorker.titleLink(query) || `https://akwam.ss/search?q=${q}&section=${type}`,
         egydead: egyDeadLink(query) || `https://egydead.ca/search/${q}`,
-        sahid4u: `https://shfu.cam/?s=${q}`,
+        sahid4u: `https://shahid4u.fans/filtering/?keywords=${q}`,
         wecima: `https://${wecimaSites[0]}/search.php?keywords=${q}`,
         faselhd: `https://faselhd.online/search?q=${q}`,
         royaldrama: 'https://w13.royal-drama.com/home16'
@@ -2849,14 +2882,15 @@ function showEmptyResults(all, failed) {
 async function doSearch(push = true) {
     const raw = dom.searchInput.value.trim();
     const akwamLink = AkwamWorker.titleLink(raw);
-    const link = akwamLink || egyDeadLink(raw);
+    const linked = catalogueLink(raw);
+    const link = akwamLink || egyDeadLink(raw) || linked?.url;
     const query = link || raw.slice(0,140);
     if (!query) {
         dom.searchInput.focus();
         return;
     }
     const version = ++searchVersion;
-    if (link) selectSource(akwamLink ? 'akwam' : 'egydead');
+    if (link) selectSource(akwamLink ? 'akwam' : linked?.source || 'egydead');
     else saveRecentSearch(query);
     dom.searchInput.value = query;
     state.query = query;

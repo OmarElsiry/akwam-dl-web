@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from api import egydead_ca as egy, egydead_index, index, mywecima as we, public_catalogue as catalog
-from api import shahid4u_catalogue as sh
+from api import shahid4u_catalogue as sh, shahid4u_fans as fans
 
 
 @pytest.fixture
@@ -356,8 +356,59 @@ def test_empty_results_are_distinct_from_unavailable(pages):
     assert catalog.search("empty", sh.search, legacy) == []
     legacy.assert_not_called()
     pages[sh.BASE + "/?s=blocked"] = httpx.Response(403)
+    pages[fans.BASE + "/filtering/?keywords=blocked"] = httpx.Response(503)
     assert catalog.search("blocked", sh.search, legacy) == legacy.return_value
     legacy.assert_called_once_with("blocked")
+
+
+def test_shahid4u_live_fallback_groups_episodes_and_opens_exact_season(pages, monkeypatch):
+    for query in ("Example", "Example+S02E03"):
+        pages[sh.BASE + "/?s=" + query] = httpx.Response(403, headers={"cf-mitigated": "challenge"})
+    pages[fans.BASE + "/filtering/?keywords=Example"] = """
+        <div id="MainFiltar"><div class="Thumb--GridItem">
+        <a href="/مشاهدة-episode-1/" title="مسلسل Example الموسم الأول الحلقة 1">
+            <div data-lazy-style="background-image:url('/poster.jpg')"></div></a>
+        <a href="/مشاهدة-episode-2/" title="مسلسل Example الموسم الأول الحلقة 2"></a>
+        <a href="/فيلم-example/" title="فيلم Example 2025"></a>
+        <a href="https://other.example/فيلم-fake/" title="Wrong"></a></div></div>"""
+    series, film = asyncio.run(index.sahid4u_search_ep("Example"))["results"]
+    assert series["type"] == "series" and series["name"] == "Example"
+    assert series["poster"] == fans.BASE + "/poster.jpg"
+    assert film["type"] == "movie" and film["name"] == "Example 2025"
+    pages[series["url"]] = """
+        <div class="SeasonsList"><li><a data-season="42">الموسم الثاني</a></li>
+        <li class="active"><a data-season="17">الموسم الأول</a></li></div>
+        <section class="EpisodesList"><a href="/مشاهدة-episode-2/">الحلقة 2</a>
+        <a href="/مشاهدة-episode-1/">الحلقة 1</a></section>
+        <script>var args = {season: $(this).data('season'), post_id: '9'};</script>"""
+    first, second = asyncio.run(index.sahid4u_seasons_ep(index.LinkRequest(url=series["url"])))["seasons"]
+    assert [first["season_number"], second["season_number"]] == [1, 2]
+    assert [e["episode"] for e in sh.episodes(first["url"])] == [1, 2]
+    with pytest.raises(catalog.CatalogueUnavailable):
+        sh.episodes(series["url"] + "#season-43")
+
+    def select(url, **kwargs):
+        assert url == fans.SEASON_PAGE and not kwargs["follow_redirects"]
+        assert kwargs["data"] == {"season": "42", "post_id": "9"}
+        return httpx.Response(200, text='<a href="/مشاهدة-season-2-ep-3/">الحلقة 3</a>',
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", select)
+    ep, = asyncio.run(index.sahid4u_search_ep("Example S02E03"))["results"]
+    assert ep["name"] == "Example · S2 E3" and ep["episode"] == 3
+    assert ep["url"] == fans.BASE + "/مشاهدة-season-2-ep-3/"
+    pages[ep["url"]] = """
+        <meta property="og:title" content="مسلسل Example الموسم الثاني الحلقة 3">
+        <div class="WatchServersList"><li data-watch="https://mycima-my.com/?edn_player=video"></li>
+        <iframe src="https://mycima-my.com/?edn_player=video"></iframe><li data-watch="javascript:x"></li></div>
+        <div class="List--Download--Wecima--Single"><a href="https://mycima-my.com/?secure_stream=file">
+        Download 720p</a></div>"""
+    assert sh.search(ep["url"] + "?tracking=x")[0]["type"] == "episode"
+    result = asyncio.run(index.sahid4u_watch_ep(index.LinkRequest(url=ep["url"])))
+    assert result["servers"] == [{"name": "Server 1", "url": "https://mycima-my.com/?edn_player=video"}]
+    assert result["downloads"][0]["quality"] == "720p"
+    for path in ("/series/..", "/مشاهدة-title%2Fevil", "/wp-admin/"):
+        assert sh.search(fans.BASE + path) == []
 
 
 def test_reject_unknown_redirects_and_non_title_paths(pages):

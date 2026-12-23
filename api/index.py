@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
-from . import file_choices
+from . import catalogue_players, file_choices
 from . import egydead_ca, egydead_index, mywecima, public_catalogue, shahid4u_catalogue
 from .egydead_api import EgyDeadAPI, EgyDeadUnavailable
 from .faselhd_api import FaselhdAPI
@@ -834,6 +834,13 @@ async def _resolve_video(req: ResolveEmbedRequest):
         embed_hostname = (_up.urlparse(req.url).hostname or '').lower()
         if not embed_hostname or _up.urlsplit(req.url).scheme not in ('http', 'https'):
             raise HTTPException(400, 'Invalid player URL')
+        lookup = catalogue_players.resolver(req.url)
+        if lookup:
+            media, ref = await asyncio.to_thread(lookup, req.url)
+            extension = media_extension(media)
+            if not extension:
+                raise HTTPException(502, 'Unsupported player source')
+            return ResolvedVideo(url=media, ext=extension, media_referer=ref), True
         if embed_hostname == 'egybestvid.com':
             embed = egydead_ca.EMBED_URL.fullmatch(req.url)
             if not embed:
@@ -1004,7 +1011,7 @@ def _file_headers(referer, origin):
 
 
 async def _file_source(target, page):
-    if media_extension(target):
+    if media_extension(target) or catalogue_players.is_shahid_link(target, {'secure_stream'}):
         parts = _up.urlsplit(page)
         return target, _file_headers(page, f'{parts.scheme}://{parts.netloc}'), [], None
     req = ResolveEmbedRequest(url=target, referer=page)
@@ -1034,10 +1041,13 @@ async def download_options(provider: str, req: FileRequest):
 
 @app.get('/api/download/title/{provider}')
 async def download_title(provider: str, url: str = '', post_id: int = 0, quality: str = '',
-                         height: int = 0, host: str = '', filename: str = 'video'):
+                         height: int = 0, host: str = '', filename: str = 'video', player: str = ''):
     """Refresh the title on this worker. A copied link contains no temporary player session."""
     if (quality and quality != file_choices.quality_label(quality)) or not 0 <= height <= 8640:
         raise HTTPException(400, 'Invalid quality')
+    if player and (provider != 'sahid4u' or host != catalogue_players.PLAYER or
+                   player not in catalogue_players.SHAHID_PLAYERS):
+        raise HTTPException(400, 'Invalid player')
     page, groups = await _published_files(provider, url, post_id)
     candidates = groups.get(quality, [])
     # Unlabelled hosts can carry different resolutions. Do not replace the
@@ -1045,10 +1055,12 @@ async def download_title(provider: str, url: str = '', post_id: int = 0, quality
     ordered = sorted(candidates, key=lambda item: _up.urlsplit(item[0]).hostname != host)
     if host and not quality:
         ordered = [item for item in ordered if _up.urlsplit(item[0]).hostname == host]
+    if player:
+        ordered = [item for item in ordered if catalogue_players.is_shahid_link(item[0], {player})]
     if not ordered:
         raise HTTPException(404, 'This quality is no longer available')
     deadline = asyncio.get_running_loop().time() + 40
-    for target, _ in ordered[:4]:
+    for target, _ in ordered:
         remaining = deadline - asyncio.get_running_loop().time()
         if remaining <= 0:
             break
@@ -1100,6 +1112,34 @@ async def egydead_download(req: DownloadRequest):
 #  preventing ad redirects and enabling server-side caching.
 # ------------------------------------------------------------------ #
 
+async def _player_response(client, url, headers):
+    """Request small, validated ranges from Shahid4u's progressive video host."""
+    value = headers.get('Range')
+    bounded = _playback_range(value)
+    match = re.fullmatch(r'bytes=([0-9]{1,19})-([0-9]{1,20})', bounded or '', re.I)
+    if _up.urlsplit(url).hostname != 'ednlink.cddn.space' or not match:
+        return await client.send(client.build_request('GET', url, headers=headers), stream=True)
+
+    # This CDN intermittently answers a seek with HTTP 200 and the entire film.
+    # Close the incorrect response before reading it. Never send byte zero as
+    # the beginning of a later range or buffer a whole movie in the function.
+    start, end = map(int, match.groups())
+    for _ in range(3):
+        req = client.build_request('GET', url, headers={**headers, 'Range': bounded})
+        response = await client.send(req, stream=True)
+        if response.status_code not in (200, 206):
+            return response
+        returned = re.fullmatch(r'bytes (\d{1,20})-(\d{1,20})/(\d{1,20})',
+                                response.headers.get('content-range', ''), re.I)
+        if response.status_code == 206 and returned:
+            first, last, size = map(int, returned.groups())
+            if (start == first <= last <= min(end, size - 1)
+                    and response.headers.get('content-length', str(last - first + 1)) == str(last - first + 1)):
+                return response
+        await response.aclose()
+    raise HTTPException(502, 'Video host did not return the requested range')
+
+
 @app.get("/api/proxy-stream")
 async def proxy_stream(url: str, request: Request, referer: str = ""):
     """Proxy a video stream through the server.
@@ -1150,8 +1190,7 @@ async def proxy_stream(url: str, request: Request, referer: str = ""):
                                    event_hooks={'request': [check_public_request]})
 
         # Stream the response
-        req = client.build_request('GET', url, headers=headers)
-        response = await client.send(req, stream=True)
+        response = await _player_response(client, url, headers)
 
         # Determine content type
         content_type = response.headers.get('content-type', 'video/mp4')
