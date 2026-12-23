@@ -224,50 +224,6 @@ const AkwamWorker = (() => {
         return { url: null, referer: null };
     }
 
-    // ── Get Download Links ────────────────────────────────────
-    async function getDownloadLinks(contentUrl) {
-        const qualities = await getQualities(contentUrl);
-        return qualities
-            .map(q => q.download_url)
-            .filter(url => url !== '');
-    }
-
-    // ── Bulk Resolve ──────────────────────────────────────────
-    async function bulkResolve(episodes) {
-        const allQualities = await Promise.all(
-            episodes.map(ep => getQualities(ep.url).catch(() => []))
-        );
-        const tasks = [];
-        for (let i = 0; i < allQualities.length; i++) {
-            const qualities = allQualities[i];
-            let bestQ = qualities.find(q => q.quality === '720p');
-            if (!bestQ && qualities.length > 0) bestQ = qualities[0];
-            if (bestQ) {
-                tasks.push({
-                    name: episodes[i].name,
-                    quality: bestQ,
-                    resolvePromise: resolveDirectUrl(bestQ.link_id).catch(() => null),
-                    dlLinksPromise: getDownloadLinks(episodes[i].url).catch(() => []),
-                });
-            }
-        }
-        const resolvedUrls = await Promise.all(tasks.map(t => t.resolvePromise));
-        const allDlLinks = await Promise.all(tasks.map(t => t.dlLinksPromise));
-        const results = [];
-        for (let i = 0; i < tasks.length; i++) {
-            if (resolvedUrls[i]) {
-                results.push({
-                    name: tasks[i].name,
-                    url: resolvedUrls[i],
-                    quality: tasks[i].quality.quality || '720p',
-                    size: tasks[i].quality.size || '',
-                    download_links: allDlLinks[i],
-                });
-            }
-        }
-        return results;
-    }
-
     function escapeRegex(str) {
         return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
@@ -278,8 +234,6 @@ const AkwamWorker = (() => {
         getQualities,
         resolveDirectUrl,
         resolveStream,
-        getDownloadLinks,
-        bulkResolve,
         resolveBaseUrl,
         corsFetch,
     };

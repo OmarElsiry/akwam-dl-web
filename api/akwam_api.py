@@ -1,13 +1,16 @@
 import html as html_lib
 import re
 import warnings
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 from bs4 import BeautifulSoup
 from .provider_links import card_poster, web_link
 from urllib.parse import urljoin, urlparse, quote_plus, unquote
 
-from requests import get
-from requests.exceptions import SSLError
+from requests import Session, get
+from requests.exceptions import RequestException, SSLError
 from urllib3.exceptions import InsecureRequestWarning
 
 HTTP = 'https://'
@@ -27,12 +30,27 @@ _AKWAM_CDN_DOMAINS = ('downet.net', 'dl365s.com')
 
 def _is_downet_url(url):
     """Return True only for Akwam's known media CDNs, never lookalike hosts."""
-    hostname = (urlparse(url).hostname or '').lower().rstrip('.')
+    parts = urlparse(url)
+    if parts.scheme not in ('http', 'https') or parts.username or parts.password:
+        return False
+    hostname = (parts.hostname or '').lower().rstrip('.')
     return any(hostname == d or hostname.endswith('.' + d) for d in _AKWAM_CDN_DOMAINS)
 
 
-def _extract_media_url(page_html, page_url):
+def _extract_media_url(page_html, page_url, quality=None):
     """Extract an MP4/MKV URL from an Akwam watch or download page."""
+    if quality and '/watch/' in urlparse(page_url).path:
+        # A watch tab can include every rendition with the largest first.
+        sources = BeautifulSoup(page_html, 'html.parser').select('video source[src], video[src]')
+        for source in sources:
+            label = source.get('size') or source.get('res') or source.get('label') or ''
+            match = re.search(r'(?<!\d)(\d{3,4})p?\b', label, re.I)
+            if not match:
+                match = re.search(r'(?<!\d)(\d{3,4})p\b', unquote(urlparse(source['src']).path), re.I)
+            if match and match[1] == quality.rstrip('p'):
+                return web_link(source['src'], page_url)
+        if sources:
+            return None
     media_url = r'([^"\']+\.(?:mp4|mkv)(?:\?[^"\']*)?)'
     patterns = (
         rf'<source\b[^>]*\bsrc=["\']{media_url}["\']',
@@ -60,6 +78,117 @@ def _get_downet_media(session, media_url, **kwargs):
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', InsecureRequestWarning)
             return session.get(media_url, verify=False, **kwargs)
+
+
+def _retryable(response):
+    return (response.status_code in (500, 502, 503, 504)
+            and 'retry-after' not in response.headers and 'cf-mitigated' not in response.headers)
+
+
+def _media_request(session, url, headers, timeout):
+    for attempt in range(2):
+        try:
+            response = _get_downet_media(session, url, headers=headers, stream=True, timeout=timeout)
+        except RequestException:
+            if attempt:
+                raise
+            continue
+        if attempt or not _retryable(response):
+            return response
+        response.close()
+
+
+# MP4 sample tables at the front of a film can exceed 6 MB. Read ahead a
+# bounded number of contiguous blocks while sending the first block immediately.
+# Pool and memory bounds apply independently of the duration of the movie.
+_READERS = ThreadPoolExecutor(max_workers=12, thread_name_prefix='akwam-range')
+_BLOCK = 1536 * 1024
+
+
+class _PlaybackWindow:
+    def __init__(self, first, session, media, headers, start, end, total):
+        self.first, self.session, self.media = first, session, media
+        self.headers = headers.copy()
+        self.start, self.end, self.total = start, end, total
+        self.cancelled = Event()
+        self.pending = deque()
+        etag = first.headers.get('etag', '')
+        if etag and not etag.startswith('W/'):
+            self.headers['If-Range'] = etag
+
+    def _read(self, start, end):
+        if self.cancelled.is_set():
+            return b''
+        headers = self.headers.copy()
+        with Session() as session:
+            session.headers.update(self.session.headers)
+            session.cookies.update(self.session.cookies)
+            data = bytearray()
+            for attempt in range(2):
+                if self.cancelled.is_set():
+                    return b''
+                offset = start + len(data)
+                headers['Range'] = f'bytes={offset}-{end}'
+                try:
+                    with _media_request(session, self.media, headers, (6, 18)) as response:
+                        if (response.status_code != 206 or
+                                response.headers.get('content-range') != f'bytes {offset}-{end}/{self.total}' or
+                                response.headers.get('content-type', '').startswith(('text/', 'application/json'))):
+                            raise IOError('Invalid Akwam playback range')
+                        for block in response.iter_content(chunk_size=65536):
+                            if self.cancelled.is_set():
+                                return b''
+                            if len(data) + len(block) > end - start + 1:
+                                raise IOError('Akwam sent more than the requested range')
+                            data.extend(block)
+                except RequestException:
+                    if attempt:
+                        raise
+                if len(data) == end - start + 1:
+                    return data
+            raise IOError('Incomplete Akwam playback range')
+
+    def iter_content(self, chunk_size):
+        def schedule():
+            nonlocal offset
+            if offset <= self.end and not self.cancelled.is_set():
+                last = min(self.end, offset + _BLOCK - 1)
+                self.pending.append(_READERS.submit(self._read, offset, last))
+                offset = last + 1
+
+        offset = self.start + _BLOCK
+        try:
+            for _ in range(3):
+                schedule()
+            received = 0
+            try:
+                for data in self.first.iter_content(chunk_size=chunk_size):
+                    received += len(data)
+                    if received > _BLOCK:
+                        raise IOError('Akwam sent more than the requested range')
+                    yield data
+            except RequestException:
+                pass  # Resume at the first unread byte, preserving the original range.
+            if received < _BLOCK:
+                rest = self._read(self.start + received, self.start + _BLOCK - 1)
+                yield bytes(rest)
+            while self.pending:
+                block = self.pending.popleft().result()
+                schedule()
+                for pos in range(0, len(block), chunk_size):
+                    yield bytes(block[pos:pos + chunk_size])
+        finally:
+            self.close()
+
+    def close(self):
+        if self.cancelled.is_set():
+            return
+        self.cancelled.set()
+        for future in self.pending:
+            future.cancel()
+        self.first.close()
+        self.session.close()
+
 
 class AkwamAPI:
     def __init__(self, base_url="https://akwam.ss/"):
@@ -163,7 +292,9 @@ class AkwamAPI:
                 path = urlparse(url).path
                 if path.startswith('/watch/'):
                     watch = url
-                elif path.startswith(('/download/', '/link/')):
+                elif (path.startswith(('/download/', '/link/')) and
+                      'link-torrent' not in a.get('class', []) and
+                      (not download or 'link-download' in a.get('class', []))):
                     download = url
                     label = a.select_one('.mr-auto')
                     size = label.get_text(' ', strip=True) if label else ''
@@ -176,6 +307,8 @@ class AkwamAPI:
                 }
         if not choices:
             for anchor in soup.select('a[href]'):
+                if 'link-torrent' in anchor.get('class', []):
+                    continue
                 url = web_link(anchor['href'], page_url)
                 if not re.match(r'^/(?:link|download)/[0-9]+', urlparse(url).path):
                     continue
@@ -213,29 +346,39 @@ class AkwamAPI:
         except Exception:
             return None
 
-    def get_fresh_stream_url(self, target_url):
+    def get_fresh_stream_url(self, target_url, quality=None):
         """Fetch direct mp4 URL preserving cookies for CDN access."""
-        import requests as _req
         if not target_url.startswith('http'):
             target_url = HTTP + target_url
 
-        session = _req.Session()
+        session = Session()
         session.headers.update(HEADERS)
         try:
-            r = session.get(target_url, timeout=30)
+            r = session.get(target_url, timeout=12)
+            r.raise_for_status()
             html = r.content.decode('utf-8', errors='replace')
 
-            media_url = _extract_media_url(html, r.url)
+            media_url = _extract_media_url(html, r.url, quality)
             if media_url and _is_downet_url(media_url):
                 return session, media_url, r.url
 
-            return None, None, None
         except Exception:
-            return None, None, None
+            pass
+        session.close()
+        return None, None, None
 
-    def stream_video(self, target_url, range_header=None):
-        """Resolve and stream from a watch/download page."""
-        session, mp4_url, page_url = self.get_fresh_stream_url(target_url)
+    def stream_video(self, target_url, range_header=None, quality=None, watch=None, playback=False):
+        """Retry a failed edition using the publisher's matching watch source."""
+        response, info = self._stream_page(target_url, range_header, quality, playback)
+        if (watch and quality and watch != target_url and
+                (response is None or (info['status_code'] >= 500 and _retryable(response)))):
+            if response is not None:
+                response.close()
+            return self._stream_page(watch, range_header, quality, playback)
+        return response, info
+
+    def _stream_page(self, target_url, range_header, quality, playback):
+        session, mp4_url, page_url = self.get_fresh_stream_url(target_url, quality)
         if not mp4_url:
             return None, None
 
@@ -244,20 +387,18 @@ class AkwamAPI:
             'Accept': '*/*',
             'Accept-Encoding': 'identity',
         }
+        window = re.fullmatch(r'bytes=(\d{1,19})-(\d{1,19})', range_header or '') if playback else None
+        if window:
+            start, end = map(int, window.groups())
+            if end - start + 1 > _BLOCK:
+                range_header = f'bytes={start}-{start + _BLOCK - 1}'
+            else:
+                window = None
         if range_header:
             headers['Range'] = range_header
 
         try:
-            # Some shards intermittently return an error for a valid range.
-            # Retry the same GET once, only before handing any bytes to the client.
-            for attempt in range(2):
-                resp = _get_downet_media(
-                    session, mp4_url, headers=headers, stream=True, timeout=(15, 300)
-                )
-                if (attempt or resp.status_code not in (500, 502, 503, 504)
-                        or 'retry-after' in resp.headers or 'cf-mitigated' in resp.headers):
-                    break
-                resp.close()
+            resp = _media_request(session, mp4_url, headers, (6, 18) if playback else (15, 300))
             content_type = resp.headers.get('content-type', '').split(';', 1)[0].lower()
             if not content_type or content_type == 'application/octet-stream':
                 media_path = urlparse(mp4_url).path.lower()
@@ -274,6 +415,17 @@ class AkwamAPI:
                 'content_range': resp.headers.get('content-range'),
                 'accept_ranges': resp.headers.get('accept-ranges', 'bytes'),
             }
+            if window and resp.status_code == 206:
+                reported = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', info['content_range'] or '')
+                if reported:
+                    actual, last, total = map(int, reported.groups())
+                    end = min(end, total - 1)
+                    if (actual == start and last == start + _BLOCK - 1 and last < end and
+                            content_type.startswith('video/') and
+                            info['content_length'] in (None, str(_BLOCK))):
+                        info.update(content_length=str(end - start + 1), content_range=f'bytes {start}-{end}/{total}')
+                        return _PlaybackWindow(resp, session, mp4_url, headers, start, end, total), info
             return resp, info
         except Exception:
+            session.close()
             return None, None

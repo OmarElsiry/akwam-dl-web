@@ -1,6 +1,8 @@
+import re
 import unittest
 from unittest.mock import Mock, patch
 
+from requests import Response, Session
 from requests.exceptions import SSLError
 
 from api.akwam_api import (
@@ -91,6 +93,27 @@ class AkwamMediaTests(unittest.TestCase):
             _extract_media_url(page, 'https://akwam.it/watch/1'),
             'https://akwam.it/media/video.mp4?x=1&y=2',
         )
+
+    def test_torrent_after_movie_download_does_not_replace_video(self):
+        response = Mock(content=b"""
+            <a href="#tab-2">720p</a><div id="tab-2">
+            <a href="/watch/7811/642/example">Watch</a>
+            <a class="link-download" href="/download/7811/642/example">
+              <span class="mr-auto">835.0 MB</span></a>
+            <a class="link-btn link-torrent" href="/download/7812/642/example"></a></div>""")
+        with patch('api.akwam_api.safe_get', return_value=response):
+            item, = AkwamAPI().get_qualities('https://akwam.ss/movie/642/example')
+        self.assertEqual(item['size'], '835.0 MB')
+        self.assertEqual(item['download_url'], 'https://akwam.ss/download/7811/642/example')
+
+    def test_matching_watch_source_is_selected_by_quality(self):
+        html = """<video><source size="1080" src="https://s1.dl365s.com/high.mp4">
+            <source src="https://s2.dl365s.com/mid.mp4" size="720">
+            <source src="https://s2.dl365s.com/film.480p.mp4"></video>"""
+        url = 'https://akwam.ss/watch/7811/642/example'
+        self.assertEqual(_extract_media_url(html, url, '720p'), 'https://s2.dl365s.com/mid.mp4')
+        self.assertEqual(_extract_media_url(html, url, '480p'), 'https://s2.dl365s.com/film.480p.mp4')
+        self.assertIsNone(_extract_media_url(html, url, '360p'))
 
     def test_downet_host_check_rejects_lookalikes(self):
         self.assertTrue(_is_downet_url('https://s205d1.downet.net/video.mp4'))
@@ -188,6 +211,74 @@ class AkwamMediaTests(unittest.TestCase):
                 self.assertEqual(info['status_code'], status)
                 response.close.assert_not_called()
                 session.get.assert_called_once()
+
+    def test_retries_failed_download_only_on_same_edition_watch_page(self):
+        api = AkwamAPI()
+        url = 'https://akwam.ss/download/7/10/film'
+        watch = 'https://akwam.ss/watch/7/10/film'
+        for status in (500, 403, 429):
+            with self.subTest(status=status):
+                first = Mock(status_code=status, headers={})
+                api._stream_page = Mock(side_effect=[
+                    (first, {'status_code': status}), (Mock(), {'status_code': 206})])
+                _, info = api.stream_video(url, 'bytes=400-499', '720p', watch, True)
+                if status == 500:
+                    self.assertEqual(info['status_code'], 206)
+                    api._stream_page.assert_called_with(watch, 'bytes=400-499', '720p', True)
+                    first.close.assert_called_once()
+                else:
+                    self.assertEqual(info['status_code'], status)
+                    api._stream_page.assert_called_once()
+
+    def test_range_read_ahead_is_ordered_clipped_and_resumes_short_reads(self):
+        url = 'https://akwam.ss/download/12'
+        payload = bytes(range(180))
+        fetched = []
+
+        def cdn(session, media, headers, **kwargs):
+            start, end = map(int, re.fullmatch(r'bytes=(\d+)-(\d+)', headers['Range']).groups())
+            end = min(end, len(payload) - 1)
+            fetched.append((start, end))
+            res = Response()
+            res.status_code = 206
+            res.headers.update({'content-type': 'video/mp4', 'content-length': str(end - start + 1),
+                                'content-range': f'bytes {start}-{end}/{len(payload)}'})
+            res._content = payload[start:min(start + 12, end + 1) if start in (13, 77) else end + 1]
+            res._content_consumed = True
+            return res
+
+        api = AkwamAPI()
+        api.get_fresh_stream_url = Mock(return_value=(Session(), 'https://s1.dl365s.com/film.mp4', url))
+        with patch('api.akwam_api._BLOCK', 32), patch('api.akwam_api._get_downet_media', cdn):
+            response, info = api.stream_video(url, 'bytes=13-255', playback=True)
+            self.assertEqual(info['content_range'], 'bytes 13-179/180')
+            self.assertEqual(info['content_length'], '167')
+            self.assertEqual(b''.join(response.iter_content(9)), payload[13:])
+            self.assertIn((25, 44), fetched)
+            self.assertIn((89, 108), fetched)
+            self.assertTrue(response.cancelled.is_set())
+
+    def test_range_read_ahead_does_not_append_html_or_bytes_from_another_file(self):
+        api = AkwamAPI()
+        url = 'https://akwam.ss/download/12'
+        for kind, extent in [('text/html', 'bytes 32-63/100'), ('video/mp4', 'bytes 32-63/200')]:
+            with self.subTest(content=kind), patch('api.akwam_api._BLOCK', 32):
+                first = Response()
+                first.headers.update({'content-type': 'video/mp4', 'content-range': 'bytes 0-31/100'})
+                first.status_code = 206
+                first._content, first._content_consumed = b'A' * 32, True
+                second = Response()
+                second.status_code = 206
+                second.headers.update({'content-type': kind, 'content-range': extent})
+                second._content, second._content_consumed = b'B' * 32, True
+                api.get_fresh_stream_url = Mock(return_value=(Session(), 'https://s1.dl365s.com/film.mp4', url))
+                with patch('api.akwam_api._get_downet_media', side_effect=[first, second]):
+                    response, _ = api.stream_video(url, 'bytes=0-63', playback=True)
+                    chunks = response.iter_content(32)
+                    self.assertEqual(next(chunks), b'A' * 32)
+                    with self.assertRaisesRegex(IOError, 'Invalid Akwam'):
+                        next(chunks)
+                    self.assertTrue(response.cancelled.is_set())
 
 
 if __name__ == '__main__':

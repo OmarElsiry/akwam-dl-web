@@ -7,11 +7,19 @@ The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). The provid
 Dune Part Two's original 720p file required a 5.1 MB MP4 index before the first frame. Reading it through the app or directly from the video host took most of a minute.
 
 - **Watch now** looks up a segmented stream for the featured movie. A unique movie title and release year must match, and the player page must confirm the title. Data Saver keeps the smaller Akwam file.
-- A lookup has four seconds to finish. A failed stream or twelve seconds without playable video returns the viewer to Akwam automatically. A manual choice stays selected.
+- A lookup has 7.5 seconds to finish. A failed stream or twelve seconds without playable video returns the viewer to Akwam automatically. A manual choice stays selected.
 - Movie posters and **Change quality** offer **Stream on EgyDead** when available. Akwam file sizes and downloads remain accessible. Switching preserves the playback position.
-- Akwam gets one retry for a temporary server error before sending any video bytes. On a slow or failed high-resolution file, **Switch to 480p** appears when a smaller file is available.
+- Akwam skips torrent links and uses the matching watch rendition if the file server fails. The player reads adjacent byte ranges ahead of time and preserves the order of the video data. On a slow or failed high-resolution file, **Switch to 480p** appears when a smaller file is available.
 
 For a release check, open the homepage with a fresh browser session. Use **Watch now**, confirm the video clock and decoded frame count increase, seek several minutes forward and confirm both continue. Repeat at a phone width. Use **Change quality** to check the resume time and close the player to check that media requests stop.
+
+## Quality and downloads · 23 December 2026
+
+- Each card identifies its catalogue. Grouped search results show how many additional providers offer the title. The selected player can use a different source when a viewer chooses **Stream on EgyDead**.
+- On an Akwam quality row, press the play icon or resolution to watch. The separate download icon saves that edition. Other players expose **Download options** and a quality selector where the server or adaptive playlist supplies multiple resolutions.
+- **Download season** checks episodes in order with three checks in flight. Select a preferred quality or **Best available**. A missing resolution is marked in the episode row. The nearest lower quality is suggested first, then the nearest higher one. **Original** means no resolution was provided.
+- Review individual selections and the range before downloading. **Copy links** and **Save TXT** include one selected file per line. **Stop queue** cancels the remaining requests. A browser can require permission to save several files.
+- File availability depends on each provider. Protected streams, live playlists and separate audio tracks are excluded from direct saving. Playback and file downloads use the same quality where a specific rendition has been selected.
 
 ## Playback and provider results
 
@@ -70,11 +78,11 @@ With the Python environment active, Chromium installed for Playwright and FFmpeg
 ```sh
 python -m pytest -q *_api_regression_check.py
 node --test workers/egydead.test.mjs
-for check in wecima_api faselhd_api egydead_api sahid4u_api provider playback search_ui media_flow
+for check in wecima_api faselhd_api egydead_api sahid4u_api provider playback search_ui downloads_ui media_flow
 do
     python "${check}_regression_check.py" || exit 1
 done
-for file in app.js catalog.js *-worker.js
+for file in app.js downloads.js catalog.js *-worker.js
 do
     node --check "$file" || exit 1
 done

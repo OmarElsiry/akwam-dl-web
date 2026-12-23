@@ -167,6 +167,17 @@ def upstream_fixtures(root):
         <strong>MP4</strong></btn><li data-href="{MIRROR}" class="openLinkDown download-item">
         <span class="resolution">720p</span></li>'''
     with ExitStack() as stack:
+        # The fixture's off-site landing page is not a file. Avoid real network
+        # access even when a downloader tries it as an alternate source.
+        resolve_file = index._file_source
+
+        async def fixture_file(target, page):
+            if target == MIRROR:
+                raise index.HTTPException(502, 'Unavailable mirror')
+            assert urlsplit(target).hostname == 'cdn.example', target
+            return await resolve_file(target, page)
+
+        stack.enter_context(patch.object(index, '_file_source', fixture_file))
         # Exercise range continuation and seek across boundaries in a tiny file.
         stack.enter_context(patch('api.index.PLAYBACK_WINDOW', 65536))
         for key, function in [
@@ -294,7 +305,8 @@ def run():
                 if provider == 'egydead':
                     expect(page.get_by_role('button', name='MP4', exact=True)).to_have_attribute('aria-pressed', 'true')
                     assert '/error.mp4' in requested, 'The failed first server must actually be exercised'
-                expect(page.locator('.dl-server-chip').first).to_be_visible()
+                expect(page.get_by_role('button', name='Download video')).to_be_visible()
+                expect(page.locator('.downloads-section a')).to_have_count(0)
                 page.wait_for_function("""() => {
                     const v = document.querySelector('video');
                     return v && v.videoWidth === 320 && v.currentTime > .15 && !v.paused;
@@ -314,21 +326,40 @@ def run():
                     }""", timeout=2800)
                 assert page.locator('#mainModal').evaluate('(m) => m.scrollWidth <= m.clientWidth + 1')
                 if provider == 'egydead':
-                    # The selected URL has expired since playback began. The next
-                    # click must get a new session, with the video left in place.
+                    # A single click must survive a different worker handling the
+                    # download, while the original player stays in place.
                     index.SESSION_STORE.clear()
-                    page.get_by_role('button', name='Download video').click()
-                    expect(page.locator('.player-resolve-status')).to_contain_text('expired')
-                    expect(page.locator('video')).to_be_visible()
                 with page.expect_download() as pending:
                     page.get_by_role('button', name='Download video').click()
                 download = pending.value
+                expect(page.locator('video')).to_be_visible()
                 assert download.failure() is None
                 path = root / (provider + '-' + download.suggested_filename)
                 download.save_as(path)
                 verify_saved(path)
                 if provider not in ('royaldrama', 'faselhd'):
                     assert path.read_bytes() == (root / 'film.mp4').read_bytes()
+                if provider != 'akwam':
+                    with page.expect_response('**/api/download-options/' + provider) as checked:
+                        page.locator('.downloads-section summary').click()
+                    options = checked.value.json()
+                    assert checked.value.ok and options['qualities'], (provider, options)
+                    assert all(file['url'].startswith('/api/download/title/' + provider + '?')
+                               and 'token' not in file['url'] for file in options['qualities'])
+                    index.SESSION_STORE.clear()
+                    with page.expect_download() as direct:
+                        page.locator('.file-save').first.click()
+                    assert direct.value.failure() is None
+                    via_title = root / ('title-' + provider + '-' + direct.value.suggested_filename)
+                    direct.value.save_as(via_title)
+                    verify_saved(via_title)
+                    assert via_title.read_bytes() == path.read_bytes()
+                    assert len(page.context.pages) == 1
+                else:
+                    page.get_by_role('button', name='Change quality').click()
+                    with page.expect_download() as direct:
+                        page.get_by_role('button', name='Download 720p', exact=True).click()
+                    assert direct.value.path().read_bytes() == path.read_bytes()
                 page.keyboard.press('Escape')
                 expect(page.locator('#overlay')).to_be_hidden()
                 print(provider, 'search, playback, seek and decoded download OK', path.stat().st_size, flush=True)

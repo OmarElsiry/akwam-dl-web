@@ -34,6 +34,11 @@ def run():
         if not url.path.startswith('/api/'):
             return route.fulfill(path=root / (url.path[1:] or 'index.html'))
         params = parse_qs(url.query)
+        if url.path.startswith('/api/download-options/'):
+            source = url.path.rsplit('/', 1)[1]
+            return route.fulfill(json={'qualities': [
+                {'quality': '720p', 'url': f'/api/download/title/{source}?quality=720p'}
+            ]})
         if url.path == '/api/egydead/search' and params.get('q') == ['dune part two']:
             featured_requests.append('search')
             if featured_mode == 'slow-search':
@@ -226,7 +231,7 @@ def run():
         field.fill('partial')
         field.press('Enter')
         expect(cards).to_have_count(6)
-        expect(page.locator('#searchStatus a')).to_have_attribute('href', 'https://myweecima.boats/search.php?keywords=partial')
+        expect(page.locator('#searchStatus a')).to_have_attribute('href', 'https://myweciima.cam/search.php?keywords=partial')
         page.locator('#sourceToggle').click()
         page.locator('#providerEgydead').click()
         field.fill('slow')
@@ -331,12 +336,18 @@ def run():
         expect(picker).to_have_value('0')
         expect(frame).to_have_attribute('src', 'https://otherhost.example/embed/1')
         expect(page.locator('.player-open-link')).to_have_attribute('href', 'https://otherhost.example/embed/1')
-        expect(page.locator('.dl-server-chip').first).to_be_hidden()
+        expect(page.locator('.file-save')).to_be_hidden()
         page.locator('details.downloads-section summary').click()
-        expect(page.locator('.dl-server-chip').first).to_be_visible()
+        expect(page.get_by_role('button', name='Download 720p', exact=True)).to_be_visible()
+        expect(page.locator('.downloads-section a')).to_have_count(0)
         assert page.locator('#mainModal').evaluate('(m) => m.scrollWidth <= m.clientWidth + 1')
         page.locator('.episode-nav').get_by_text('Previous').click()
         expect(page.locator('.ep-nav-title')).to_have_text('Episode 4')
+        page.locator('#modalBackBtn').click()
+        expect(page.locator('.choice')).to_have_count(30)
+        with page.expect_request('**/api/download-options/royaldrama'):
+            page.get_by_role('button', name='Download season').click()
+        expect(page.locator('.season-progress')).to_contain_text('30 of 30 available')
         page.locator('#modalBackBtn').click()
         expect(page.locator('.choice')).to_have_count(30)
         expect(page.locator('.choice').first).to_have_text('Episode 1')
@@ -448,6 +459,12 @@ def run():
                 season = page.get_by_role('button', name='Season 1')
                 season.press('Enter')
             expect(page.locator('.episode-item')).to_have_count(3)
+            with page.expect_request('**/api/download-options/' + provider):
+                page.get_by_role('button', name='Download season').click()
+            expect(page.locator('.season-progress')).to_contain_text('3 of 3 available')
+            expect(page.locator('.season-row select')).to_have_count(3)
+            page.get_by_role('button', name='Go back', exact=True).click()
+            expect(page.locator('.episode-item')).to_have_count(3)
             page.locator('.episode-item').first.click()
             if provider == 'akwam':
                 page.get_by_text('480p', exact=True).click()
@@ -530,7 +547,7 @@ def run():
         with page.expect_request('**/api/egydead/search?*'):
             watch.click()
         with page.expect_request('**/api/akwam-stream?*'):
-            page.clock.fast_forward(4100)
+            page.clock.fast_forward(7600)
         page.keyboard.press('Escape')
         for featured_mode, path in [('slow-search', '**/api/egydead/search?*'), ('stuck', '**/api/stuck.mp4')]:
             count = len(waiting_for_video)

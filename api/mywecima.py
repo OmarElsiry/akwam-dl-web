@@ -7,7 +7,12 @@ from bs4 import BeautifulSoup
 from .provider_links import card_poster, web_link
 from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
 
-ORIGINS = ("https://myweecima.boats", "https://wemycimaa.lifestyle")
+ORIGINS = ("https://myweciima.cam", "https://wemycima1.cam")
+# Saved titles use the same video IDs at the new catalogue addresses.
+PREVIOUS = {
+    "https://myweecima.boats": ORIGINS[0], "https://myweecima.site": ORIGINS[0],
+    "https://wemycimaa.lifestyle": ORIGINS[1], "https://wemycimaa.pics": ORIGINS[1],
+}
 TABS = {"new": "newvideos", "movies": "movies", "series": "all-series",
         "episodes": "episodes", "trends": "topvideos"}
 CATEGORIES = {
@@ -21,7 +26,7 @@ CATEGORIES = {
 
 
 def owns(url):
-    return on_site(url, ORIGINS)
+    return on_site(url, ORIGINS) or on_site(url, PREVIOUS)
 
 
 def _watch_link(raw, base):
@@ -29,7 +34,8 @@ def _watch_link(raw, base):
     parts = urlsplit(link)
     if (owns(link) and parts.path == "/watch.php" and not parts.fragment
             and re.fullmatch(r"vid=[a-zA-Z0-9_-]{1,64}", parts.query)):
-        return link
+        origin = f"https://{parts.netloc}"
+        return PREVIOUS.get(origin, origin) + "/watch.php?" + parts.query
     return ""
 
 
@@ -113,7 +119,8 @@ def _seasons(soup, url):
 
 
 def series(url):
-    if not _watch_link(url, url):
+    url = _watch_link(url, url)
+    if not url:
         raise CatalogueUnavailable("Invalid Wecima series")
     seasons = _seasons(page(url, ORIGINS), url)
     return {"post_id": url, "seasons": seasons, "episodes": seasons[0]["episodes"] if len(seasons) == 1 else []}
@@ -147,7 +154,8 @@ def _downloads(soup, url):
 
 
 def watch(url):
-    if not _watch_link(url, url):
+    url = _watch_link(url, url)
+    if not url:
         raise CatalogueUnavailable("Invalid Wecima title")
     soup = page(url.replace("/watch.php?", "/play.php?"), ORIGINS)
     title = soup.select_one('meta[property="og:title"][content]')

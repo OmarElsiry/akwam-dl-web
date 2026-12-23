@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
+from . import file_choices
 from . import egydead_ca, egydead_index, mywecima, public_catalogue, shahid4u_catalogue
 from .egydead_api import EgyDeadAPI, EgyDeadUnavailable
 from .faselhd_api import FaselhdAPI
@@ -70,6 +71,10 @@ async def get_css():
 @app.get("/app.js")
 async def get_js():
     return FileResponse(os.path.join(PROJECT_ROOT, "app.js"), headers={"Cache-Control": "no-cache"})
+
+@app.get("/downloads.js")
+async def get_downloads_js():
+    return FileResponse(os.path.join(PROJECT_ROOT, "downloads.js"), headers={"Cache-Control": "no-cache"})
 
 @app.get("/catalog.js")
 async def get_catalog():
@@ -215,7 +220,7 @@ def _playback_range(value):
 
 
 @app.get("/api/akwam-stream")
-async def akwam_stream(url: str, request: Request, download: str = ""):
+async def akwam_stream(url: str, request: Request, download: str = "", quality: str = "", watch: str = ""):
     """Resolve an Akwam page and proxy its media with byte-range support.
 
     Some Downet shards currently present an incomplete TLS chain, which makes
@@ -229,14 +234,22 @@ async def akwam_stream(url: str, request: Request, download: str = ""):
     hostname = (parsed.hostname or '').lower().rstrip('.')
     if parsed.scheme not in ('http', 'https') or not hostname:
         raise HTTPException(status_code=400, detail="Invalid Akwam URL")
-    allowed_akwam_hosts = {'ak.sv', 'akwam.it', 'akwam.to', 'akwam.ss'}
-    if hostname not in allowed_akwam_hosts:
+    if (parsed.netloc not in file_choices.TITLE_HOSTS['akwam']
+            or not re.match(r'^/(?:watch|link|download)/\d+(?:/|$)', parsed.path)):
         raise HTTPException(status_code=403, detail="Only Akwam pages are allowed")
+    if quality and quality != file_choices.quality_label(quality):
+        raise HTTPException(400, "Invalid quality")
+    if watch:
+        other = urlparse(watch)
+        if (other.netloc not in file_choices.TITLE_HOSTS['akwam'] or other.scheme not in ('http', 'https')
+                or not parsed.path.startswith('/download/')
+                or other.path != '/watch/' + parsed.path.removeprefix('/download/')):
+            watch = ''  # No matching backup published for this file.
 
-    loop = asyncio.get_event_loop()
     requested = request.headers.get('range')
-    upstream, info = await loop.run_in_executor(
-        None, akwam.stream_video, url, requested if download else _playback_range(requested))
+    upstream, info = await asyncio.to_thread(
+        akwam.stream_video, url, requested if download else _playback_range(requested),
+        quality, watch, not download and bool(re.fullmatch(r'bytes=\d{1,19}-', requested or '', re.I)))
     # ``requests.Response`` is falsey for 4xx/5xx statuses.  Keep a real
     # upstream response so range errors such as 416 reach the browser with
     # their Content-Range metadata instead of being collapsed into a 502.
@@ -253,6 +266,9 @@ async def akwam_stream(url: str, request: Request, download: str = ""):
     if info.get('content_range'):
         response_headers['Content-Range'] = info['content_range']
 
+    if download and info['status_code'] not in (200, 206):
+        upstream.close()
+        raise HTTPException(502, 'This file is unavailable. Try another quality.')
     chunks = upstream.iter_content(chunk_size=65536)
     first = None
     if info['status_code'] in (200, 206):
@@ -290,72 +306,25 @@ class BulkResolveRequest(BaseModel):
 
 @app.post("/api/bulk-resolve")
 async def bulk_resolve(req: BulkResolveRequest):
-    """
-    Bulk-resolve episode download links.
+    """Compatibility API. Retain missing episodes and every published file choice."""
+    limit = asyncio.Semaphore(3)
 
-    For each episode URL:
-      1. Fetch available qualities from the episode page.
-      2. Pick the best quality (720p preferred, else first available).
-      3. Call resolve_direct_url on the link_id — this now returns either:
-         - A direct .mp4 URL (if the CDN server redirects directly), OR
-         - The akwam /download/ countdown page URL (JS-gated fallback).
-      4. Also fetch all available download server links via get_download_links.
+    async def episode(item):
+        name = item.get('name') or 'Episode'
+        try:
+            async with limit:
+                url = item['url']
+                file_choices.check_title('akwam', url)
+                choices = file_choices.akwam_choices(await asyncio.to_thread(akwam.get_qualities, url))
+        except Exception:
+            choices = []
+        for choice in choices:
+            choice['url'] += '&' + _up.urlencode({'download': name + ' ' + choice['quality']})
+        best = next((q for q in choices if q['quality'] == '720p'), choices[0] if choices else {})
+        return {'name': name, **best, 'qualities': choices, 'available': bool(choices),
+                'download_links': [q['url'] for q in choices]}
 
-    Returns a list of {name, url, quality, size, download_links}.
-    """
-    try:
-        loop = asyncio.get_event_loop()
-
-        # Step 1: Get qualities for all episodes in parallel
-        quality_tasks = [
-            loop.run_in_executor(None, akwam.get_qualities, item['url'])
-            for item in req.urls
-        ]
-        all_qualities = await asyncio.gather(*quality_tasks)
-
-        # Step 2: Build resolve + download-links tasks for episodes that have qualities
-        resolve_tasks = []
-        dl_links_tasks = []
-        episode_names = []
-        episode_qualities = []
-
-        for i, qualities in enumerate(all_qualities):
-            best_q = next((q for q in qualities if q['quality'] == '720p'), None)
-            if not best_q and qualities:
-                best_q = qualities[0]
-            if best_q:
-                episode_names.append(req.urls[i]['name'])
-                episode_qualities.append(best_q)
-                resolve_tasks.append(
-                    loop.run_in_executor(None, akwam.resolve_direct_url, best_q['link_id'])
-                )
-                dl_links_tasks.append(
-                    loop.run_in_executor(None, akwam.get_download_links, best_q['link_id'])
-                )
-
-        # Step 3: Resolve all in parallel
-        direct_urls, all_dl_links = await asyncio.gather(
-            asyncio.gather(*resolve_tasks),
-            asyncio.gather(*dl_links_tasks),
-        )
-
-        # Step 4: Build results
-        results = []
-        for name, url, quality, dl_links in zip(
-            episode_names, direct_urls, episode_qualities, all_dl_links
-        ):
-            if url:
-                results.append({
-                    "name": name,
-                    "url": url,                            # primary URL (direct or download page)
-                    "quality": quality.get('quality', '720p'),
-                    "size": quality.get('size', ''),
-                    "download_links": dl_links,            # all available CDN servers
-                })
-
-        return {"results": results}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return {'results': await asyncio.gather(*(episode(item) for item in req.urls))}
 
 
 # ------------------------------------------------------------------ #
@@ -841,16 +810,8 @@ async def _egybestvid_playlist(embed_url: str):
         raise HTTPException(502, 'No public playlist available') from exc
 
 
-@app.post("/api/resolve-embed")
-async def resolve_embed(req: ResolveEmbedRequest):
-    """
-    Resolve an embed player URL to a direct video URL.
-    
-    Uses yt-dlp to extract the direct video URL from embed players
-    like uqload, doodstream, streamtape, etc.
-    
-    This bypasses the ad-heavy embed page entirely.
-    """
+async def _resolve_video(req: ResolveEmbedRequest):
+    """Resolve one published player without creating a playback session."""
     if not req.url:
         raise HTTPException(status_code=400, detail="Missing 'url' parameter")
 
@@ -888,6 +849,25 @@ async def resolve_embed(req: ResolveEmbedRequest):
                 detail="Could not resolve video URL from embed"
             )
         
+        return result, used_specific_resolver
+    except TimeoutError as exc:
+        raise HTTPException(504, 'The video host timed out') from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, 'Video host unavailable') from exc
+
+
+def _media_ref(req, result, specific):
+    parts = _up.urlsplit(req.url)
+    return result.media_referer or (req.url if specific else f'{parts.scheme}://{parts.netloc}/')
+
+
+@app.post("/api/resolve-embed")
+async def resolve_embed(req: ResolveEmbedRequest):
+    try:
+        result, used_specific_resolver = await _resolve_video(req)
+        embed = egydead_ca.EMBED_URL.fullmatch(req.url)
         response = {
             "url": result.url,
             "title": result.title,
@@ -897,7 +877,7 @@ async def resolve_embed(req: ResolveEmbedRequest):
             "formats": result.formats,
         }
         from urllib.parse import quote
-        if embed_hostname == 'egybestvid.com':
+        if embed:
             # A download can land on a different serverless instance. This
             # public player needs only its ID to obtain a fresh playlist.
             response['download_url'] = f'/api/download/egybestvid/{embed[1]}'
@@ -909,7 +889,7 @@ async def resolve_embed(req: ResolveEmbedRequest):
         # Cookie-backed results need the session proxy.  Media CDNs generally
         # validate the embed origin, while req.referer is only the partner page
         # used to unlock the embed itself.
-        media_ref = result.media_referer or (req.url if used_specific_resolver else embed_host + '/')
+        media_ref = _media_ref(req, result, used_specific_resolver)
         ref_parts = _up.urlsplit(media_ref)
         origin = f'{ref_parts.scheme}://{ref_parts.netloc}'
         cookies = result.media_cookies or req.cookies or []
@@ -966,32 +946,125 @@ async def resolve_embed(req: ResolveEmbedRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 # ------------------------------------------------------------------ #
-#  EgyDead Download endpoint
-#  Resolves embed URL and streams video directly as a file download.
+#  Download choices and file delivery for all providers
 # ------------------------------------------------------------------ #
 
+class FileRequest(BaseModel):
+    url: str = ''
+    post_id: int = 0
+
+
+async def _published_files(provider, url, post_id):
+    file_choices.check_title(provider, url, post_id)
+    req = LinkRequest(url=url)
+    try:
+        if provider == 'faselhd':
+            parts = _up.urlsplit(url)
+            slug = parts.path.strip('/') if parts.hostname == 'faselhd.online' else None
+            if not slug and not 0 < post_id <= 9999999999:
+                raise HTTPException(400, 'Invalid FaselHD post')
+            detail = await faselhd_post_detail(post_id, slug or None)
+            url = detail.get('url') or url
+        elif provider == 'royaldrama':
+            detail = await royaldrama_detail_ep(url)
+        elif provider == 'sahid4u':
+            detail = await sahid4u_watch_ep(req)
+        elif provider == 'wecima':
+            detail = await wecima_content_detail(req)
+        elif provider == 'egydead':
+            detail = await egydead_watch(req)
+        else:
+            raise HTTPException(400, 'Unsupported provider')
+        return url, file_choices.file_groups(detail, url)
+    except HTTPException as exc:
+        if exc.status_code in (400, 404):
+            raise
+        raise HTTPException(502, 'Could not read this title. Try again.') from exc
+
+
+def _file_headers(referer, origin):
+    return {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                      '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Referer': referer, 'Origin': origin,
+    }
+
+
+async def _file_source(target, page):
+    if media_extension(target):
+        parts = _up.urlsplit(page)
+        return target, _file_headers(page, f'{parts.scheme}://{parts.netloc}'), [], None
+    req = ResolveEmbedRequest(url=target, referer=page)
+    result, specific = await _resolve_video(req)
+    ref = _media_ref(req, result, specific)
+    parts = _up.urlsplit(ref)
+    headers = _file_headers(ref, f'{parts.scheme}://{parts.netloc}')
+    if egydead_ca.is_playlist_host(result.url) or egydead_ca.EMBED_URL.fullmatch(target):
+        headers = {}
+    return result.url, headers, result.media_cookies or [], result.quality
+
+
+@app.post('/api/download-options/{provider}')
+async def download_options(provider: str, req: FileRequest):
+    """Check one title at a time so large seasons can report results incrementally."""
+    if provider == 'akwam':
+        file_choices.check_title(provider, req.url)
+        try:
+            rows = await asyncio.to_thread(akwam.get_qualities, req.url)
+        except Exception as exc:
+            raise HTTPException(502, 'Could not check the Akwam files') from exc
+        return {'qualities': file_choices.akwam_choices(rows)}
+    page, groups = await _published_files(provider, req.url, req.post_id)
+    choices = await file_choices.inspect_choices(provider, page, req.post_id, groups, _file_source)
+    return {'qualities': choices}
+
+
+@app.get('/api/download/title/{provider}')
+async def download_title(provider: str, url: str = '', post_id: int = 0, quality: str = '',
+                         height: int = 0, host: str = '', filename: str = 'video'):
+    """Refresh the title on this worker. A copied link contains no temporary player session."""
+    if (quality and quality != file_choices.quality_label(quality)) or not 0 <= height <= 8640:
+        raise HTTPException(400, 'Invalid quality')
+    page, groups = await _published_files(provider, url, post_id)
+    candidates = groups.get(quality, [])
+    # A host name only ranks entries from the publisher. It is never fetched directly.
+    ordered = sorted(candidates, key=lambda item: _up.urlsplit(item[0]).hostname != host)
+    if not ordered:
+        raise HTTPException(404, 'This quality is no longer available')
+    deadline = asyncio.get_running_loop().time() + 40
+    for target, _ in ordered[:4]:
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            break
+        try:
+            async with asyncio.timeout(remaining):
+                media, headers, cookies, _ = await _file_source(target, page)
+                return await download_media(media, filename, headers, cookies, height=height or None)
+        except (HTTPException, TimeoutError, ValueError):
+            continue
+    raise HTTPException(502, 'No file from this host. Try another quality or source.')
+
+
 @app.get("/api/download/egybestvid/{video_id}")
-async def download_egybestvid(video_id: str, filename: str = "video"):
+async def download_egybestvid(video_id: str, filename: str = "video", height: int = 0):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", video_id):
         raise HTTPException(400, 'Invalid player ID')
     manifest = await _egybestvid_playlist(f'https://egybestvid.com/embed-{video_id}.html')
+    if height:
+        return await download_media(manifest, filename, {}, [], height=height)
     return await download_media(manifest, filename, {}, [])
 
 
 @app.get("/api/download/{sid}")
-async def download_video(sid: str, filename: str = "video"):
+async def download_video(sid: str, filename: str = "video", height: int = 0):
     """Use the same resolved file, referrer and session as the selected player."""
     session = _get_session(sid)
     if not session or not session.get('media_url'):
         raise HTTPException(410, 'Link expired. Select the server again.')
-    if egydead_ca.is_playlist_host(session['media_url']):
-        return await download_media(session['media_url'], filename, {}, [])
-    return await download_media(session['media_url'], filename, {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-                      '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Referer': session['referer'],
-        'Origin': session['host'],
-    }, session['cookies'])
+    public = egydead_ca.is_playlist_host(session['media_url'])
+    headers = {} if public else _file_headers(session['referer'], session['host'])
+    return await download_media(session['media_url'], filename, headers,
+                                [] if public else session['cookies'], height=height or None)
 
 
 @app.post("/api/egydead/download")

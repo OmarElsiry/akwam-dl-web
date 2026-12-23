@@ -120,26 +120,44 @@ async def _playlist(response, first, chunks):
         raise HTTPException(502, 'Invalid video playlist') from exc
 
 
-async def _vod_parts(client, playlist):
+def _variants(playlist):
+    # Separate audio tracks would produce a silent download.
+    external = {m.group_id for m in playlist.media if m.type == 'AUDIO' and m.uri}
+    variants = [v for v in playlist.playlists if v.stream_info.audio not in external]
+    if not variants:
+        raise HTTPException(422, 'This stream has separate audio tracks')
+    return variants
+
+
+def _height(variant):
+    dimensions = variant.stream_info.resolution
+    return dimensions[1] if dimensions else None
+
+
+async def _vod_parts(client, playlist, height=None):
     # Follow a bounded number of nested masters. Only use variants with
     # embedded audio, since concatenating a video-only track loses sound.
     for _ in range(3):
         if not playlist.is_variant:
             break
-        external = {m.group_id for m in playlist.media if m.type == 'AUDIO' and m.uri}
-        variants = [v for v in playlist.playlists if v.stream_info.audio not in external]
-        if not variants:
-            raise HTTPException(422, 'This stream has separate audio. Use a provider download.')
+        variants = _variants(playlist)
+        if height:
+            variants = [v for v in variants if _height(v) == height]
+            if not variants:
+                raise HTTPException(422, 'This quality is no longer available')
+            height = None
         best = max(variants, key=lambda v: v.stream_info.bandwidth or 0)
         response = await _open(client, best.absolute_uri)
         try:
             playlist = await _playlist(response, b'', _read_chunks(response))
         finally:
             await response.aclose()
+    if height:
+        raise HTTPException(422, 'This quality is no longer available')
     if not playlist.is_endlist or not playlist.segments or len(playlist.segments) > 20000:
         raise HTTPException(422, 'Only complete on-demand playlists can be saved')
     if any(key and key.method != 'NONE' for key in playlist.keys):
-        raise HTTPException(422, 'This stream requires a provider download')
+        raise HTTPException(422, 'This stream is available for playback only')
     init = playlist.segments[0].init_section
     resources = [init] if init else []
     for segment in playlist.segments:
@@ -167,7 +185,73 @@ async def _vod_parts(client, playlist):
     return parts
 
 
-async def download_media(url, title, headers, cookies=None):
+def _mp4_height(first):
+    """Read only complete track headers in the first chunk. Some files store them at the end."""
+    for match in re.finditer(b'tkhd', first):
+        start = match.start() - 4
+        if start < 0 or start + 92 > len(first):
+            continue
+        length = int.from_bytes(first[start:start + 4], 'big')
+        if length != {0: 92, 1: 104}.get(first[start + 8]) or start + length > len(first):
+            continue
+        end = start + length
+        width = int.from_bytes(first[end - 8:end - 6], 'big')
+        height = int.from_bytes(first[end - 4:end - 2], 'big')
+        if 100 <= width <= 16384 and 100 <= height <= 8640:
+            return height
+    return None
+
+
+async def _check_variant(client, playlist, height):
+    """A master alone does not guarantee a complete, downloadable rendition."""
+    try:
+        parts = await _vod_parts(client, playlist, height)
+        first_part = await _open(client, *parts[0])
+        try:
+            block = await anext(_read_chunks(first_part), b'')
+            kind = file_type(block, str(first_part.url))
+            if not kind:
+                return None
+            if height:
+                return {'height': height, 'variant': height}
+            return {'height': _mp4_height(block)} if kind == 'mp4' else {}
+        finally:
+            await first_part.aclose()
+    except (HTTPException, httpx.HTTPError, ValueError):
+        return None
+
+
+async def inspect_media(url, headers, cookies=None):
+    """Find file dimensions or selectable HLS variants without downloading a movie."""
+    async with media_client(headers, cookies) as client:
+        response = await _open(client, url)
+        try:
+            chunks = _read_chunks(response)
+            first = await anext(chunks, b'')
+            if first.lstrip(b'\xef\xbb\xbf \t\r\n').startswith(b'#EXTM3U'):
+                playlist = await _playlist(response, first, chunks)
+                heights = set()
+                if playlist.is_variant:
+                    heights = {_height(v) for v in _variants(playlist) if 0 < (_height(v) or 0) <= 8640}
+                candidates = sorted(heights, reverse=True)[:10] or [None]
+                files = []
+                for i in range(0, len(candidates), 2):
+                    checked = await asyncio.gather(*(
+                        _check_variant(client, playlist, h) for h in candidates[i:i+2]))
+                    files.extend(x for x in checked if x is not None)
+                if not files:
+                    raise HTTPException(422, 'No downloadable quality on this host')
+                return files
+            kind = file_type(first, str(response.url))
+            if not kind:
+                raise HTTPException(502, 'No downloadable video on this host')
+            return [{'height': _mp4_height(first) if kind == 'mp4' else None,
+                     'bytes': response.headers.get('content-length')}]
+        finally:
+            await response.aclose()
+
+
+async def download_media(url, title, headers, cookies=None, *, height=None):
     """Validate the first bytes before committing a successful file response."""
     client = media_client(headers, cookies)
     response = None
@@ -179,10 +263,12 @@ async def download_media(url, title, headers, cookies=None):
         if first.lstrip(b'\xef\xbb\xbf \t\r\n').startswith(b'#EXTM3U'):
             playlist = await _playlist(response, first, chunks)
             await response.aclose()
-            parts = await _vod_parts(client, playlist)
+            parts = await _vod_parts(client, playlist, height)
             response = await _open(client, *parts[0])
             chunks = _read_chunks(response)
             first = await anext(chunks, b'')
+        elif height:
+            raise HTTPException(422, 'This stream quality is no longer available')
         ext = file_type(first, str(response.url))
         if not ext:
             raise HTTPException(502, 'Host returned a page or unsupported file instead of video')
