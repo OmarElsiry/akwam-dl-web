@@ -1,6 +1,8 @@
 """Unpack the browser built by scripts/build_browser.py once per serverless worker."""
 import io
+import logging
 import os
+import shutil
 import tarfile
 import tempfile
 import threading
@@ -39,14 +41,22 @@ def launch_options():
     with _lock:
         if _runtime is None:
             runtime = tempfile.TemporaryDirectory(prefix='fasel-player-')
-            _unpack(Path(runtime.name))
+            free = shutil.disk_usage(runtime.name).free
+            try:
+                _unpack(Path(runtime.name))
+            except Exception:
+                # A partial browser must not consume space on subsequent requests.
+                runtime.cleanup()
+                logging.getLogger(__name__).warning(
+                    'FaselHD browser extraction failed (available %d MiB)', free // 1024**2)
+                raise
             _runtime = runtime
         root = Path(_runtime.name)
     return {
         'executable_path': str(root / 'chromium'),
         'env': {
             'HOME': str(root), 'PATH': os.defpath,
-            'LD_LIBRARY_PATH': str(root / 'lib') + os.pathsep + os.environ.get('LD_LIBRARY_PATH', ''),
+            'LD_LIBRARY_PATH': os.pathsep.join(filter(None, [str(root / 'lib'), os.environ.get('LD_LIBRARY_PATH')])),
             'FONTCONFIG_PATH': str(root),
         },
         'args': ['--disable-dev-shm-usage', '--disable-gpu', '--no-zygote'],

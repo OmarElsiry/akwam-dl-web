@@ -207,7 +207,12 @@ async def playlist(page):
             source = await _capture(player, page)
         except Exception as exc:
             # Do not put the signed playlist or player parameters into logs.
-            logging.getLogger(__name__).warning('FaselHD %s failed (%s)', stage, type(exc).__name__)
+            reason = type(exc).__name__
+            if isinstance(exc, OSError) and exc.errno:
+                reason += f' errno {exc.errno}'
+            if isinstance(exc, httpx.HTTPStatusError):
+                reason += f' status {exc.response.status_code}'
+            logging.getLogger(__name__).warning('FaselHD %s failed (%s)', stage, reason)
             raise
         if (source.ref not in (player, player.replace('://vidcore.io/', '://vidcore.to/'))
                 or not source.text.startswith('#EXTM3U') or len(source.text) > MAX_PLAYLIST):
