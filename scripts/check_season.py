@@ -35,6 +35,11 @@ def open_season(page, args, season):
 
 def check_player(page, number, seek, row, play_for=1):
     expect(page.locator('.ep-nav-title')).to_have_text(f'Episode {number}', timeout=60000)
+    check_playback(page, seek, row, play_for)
+
+
+def check_playback(page, seek, row, play_for=1):
+    """Require moving, decoded frames after seeking in the current native player."""
     row['stage'] = 'play'
     page.wait_for_function("""() => {
         const v = document.querySelector('video.player-direct-video');
@@ -48,7 +53,7 @@ def check_player(page, number, seek, row, play_for=1):
     }""", seek)
     page.wait_for_function("""t => {
         const v = document.querySelector('video.player-direct-video');
-        return v && !v.seeking && !v.paused && v.currentTime >= t;
+        return v && !v.seeking && !v.paused && v.currentTime >= t && v.currentTime < t + 8;
     }""", arg=seek, timeout=60000)
     # Count only frames presented after the seek. Queued frames before it
     # and a successful playlist or media response are insufficient.

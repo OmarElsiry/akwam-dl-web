@@ -837,9 +837,12 @@ def test_streamtape_requires_matching_player_and_media(monkeypatch):
     link = 'https://streamtape.cc/get_video?id=' + file_id
     redirect = source
     content = b'\x00\x00\x00\x18ftypisom'
+    opened = []
 
     async def read(url):
         assert url == embed
+        opened.append(url)
+        await asyncio.sleep(0)
         return link
 
     async def check(request):
@@ -861,6 +864,17 @@ def test_streamtape_requires_matching_player_and_media(monkeypatch):
     assert parse_qs(urlsplit(decoded['proxy_url']).query) == {'url': [embed]}
     assert decoded['download_url'].startswith('/api/download/faselhd/streamtape?')
     assert parse_qs(urlsplit(decoded['download_url']).query) == {'page': [embed]}
+    assert not opened
+
+    async def simultaneous():
+        return await asyncio.gather(streamtape.media(embed), streamtape.media(embed))
+
+    assert asyncio.run(simultaneous()) == [source, source]
+    assert opened == [embed]
+    streamtape.expire(embed, 'older')
+    assert asyncio.run(streamtape.media(embed)) == source and opened == [embed]
+    streamtape.expire(embed, source)
+    assert embed not in streamtape._sources
     streamtape._sources.clear()
     for invalid in (source.replace('123.', 'bad.'), source.replace('.net', '.net.other.example'),
                     source.replace('https:', 'http:'), source.replace(file_id, 'another')):
@@ -900,6 +914,41 @@ def test_fasel_vidara_published_embed_uses_its_own_origin(host, monkeypatch):
         for invalid in (page + '?file=123', page + '/more', page.replace('https:', 'http:')):
             assert resolver._resolve_vidara(invalid) is None
     assert calls == [f'https://{host}/api/stream']
+
+
+@pytest.mark.parametrize('problem', ['initial_timeout', 'expired', 'still_offline'])
+def test_streamtape_download_renews_before_starting_an_attachment(monkeypatch, problem):
+    page = 'https://streamtape.cc/e/example123456'
+    opened = []
+    monkeypatch.setattr(streamtape, '_sources', streamtape.OrderedDict())
+
+    async def resolve(player):
+        opened.append(player)
+        if problem == 'still_offline' or (problem == 'initial_timeout' and len(opened) == 1):
+            raise TimeoutError()
+        return 'media-' + str(len(opened))
+
+    async def validate(player, file_id, link):
+        assert player == page and file_id == 'example123456'
+        return 'https://cdn.example/' + link
+
+    async def download(media, filename, headers, cookies, *, height=None):
+        assert headers['Referer'] == page and not height and filename == 'Movie'
+        if media.endswith('media-1'):
+            raise HTTPException(502, 'Expired file')
+        return media
+
+    monkeypatch.setattr(streamtape, '_source', resolve)
+    monkeypatch.setattr(streamtape, '_video_url', validate)
+    monkeypatch.setattr(index, 'download_media', download)
+    result = index.faselhd_streamtape_file(page, 'Movie')
+    if problem == 'still_offline':
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(result)
+        assert error.value.status_code == 504
+    else:
+        assert asyncio.run(result) == 'https://cdn.example/media-2'
+    assert opened == [page, page]
 
 
 def test_streamtape_seek_reopens_the_same_file_on_expiry(monkeypatch):

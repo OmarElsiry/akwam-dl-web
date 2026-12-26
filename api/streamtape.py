@@ -5,6 +5,7 @@ import re
 import time
 from collections import OrderedDict
 from urllib.parse import parse_qs, urlsplit
+from weakref import WeakValueDictionary
 
 import httpx
 
@@ -18,6 +19,7 @@ _CDN = re.compile(r'[0-9]{1,20}\.tapecontent\.net')
 _slots = asyncio.Semaphore(2)
 _log = logging.getLogger(__name__)
 _sources = OrderedDict()
+_opening = WeakValueDictionary()
 
 
 async def _video_url(page, file_id, source):
@@ -86,6 +88,12 @@ async def _source(url):
             await browser.close()
 
 
+def expire(url, target):
+    current = _sources.get(url)
+    if current and current[1] == target:
+        _sources.pop(url, None)
+
+
 async def media(url, *, expired=None):
     """Reuse a file only on the worker which opened it, including after a seek."""
     match = EMBED.fullmatch(url)
@@ -93,11 +101,15 @@ async def media(url, *, expired=None):
         raise CatalogueUnavailable('Invalid Streamtape player')
     stage = 'player'
     try:
-        async with asyncio.timeout(22), _slots:
+        # Metadata, range and attachment requests can arrive at once. Wait
+        # for this file's opener before reserving another browser slot.
+        lock = _opening.setdefault(url, asyncio.Lock())
+        async with asyncio.timeout(22), lock:
             cached = _sources.get(url)
             if cached and cached[0] > time.monotonic() and cached[1] != expired:
                 return cached[1]
-            source = await _source(url)
+            async with _slots:
+                source = await _source(url)
             stage = 'file'
             target = await _video_url(url, match[1], source)
             _sources[url] = time.monotonic() + 90, target

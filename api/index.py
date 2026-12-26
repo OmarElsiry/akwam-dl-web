@@ -904,6 +904,13 @@ def _media_ref(req, result, specific):
 
 @app.post("/api/resolve-embed")
 async def resolve_embed(req: ResolveEmbedRequest):
+    if streamtape.EMBED.fullmatch(req.url):
+        # The CDN session cannot move between workers. Validate the player
+        # and its file in the range/download request, where it will be used.
+        proxy = '/api/proxy-stream?' + _up.urlencode({'url': req.url})
+        return {'url': proxy, 'proxy_url': proxy, 'ext': 'mp4', 'title': None, 'quality': None,
+                'filesize': None, 'formats': None,
+                'download_url': '/api/download/faselhd/streamtape?' + _up.urlencode({'page': req.url})}
     try:
         result, used_specific_resolver = await _resolve_video(req)
         embed = egydead_ca.EMBED_URL.fullmatch(req.url)
@@ -916,13 +923,6 @@ async def resolve_embed(req: ResolveEmbedRequest):
             "formats": result.formats,
         }
         from urllib.parse import quote
-        if streamtape.EMBED.fullmatch(req.url):
-            # The file is issued to the worker that opened the player.
-            # Send only the stable page to the browser for playback and seeking.
-            response['proxy_url'] = '/api/proxy-stream?' + _up.urlencode({'url': req.url})
-            response['url'] = response['proxy_url']
-            response['download_url'] = '/api/download/faselhd/streamtape?' + _up.urlencode({'page': req.url})
-            return response
         if faselhd_si.is_player(req.url):
             # Playlist URLs are tied to the worker that opened the player. A
             # later request can reach a different worker, even within a region.
@@ -1069,18 +1069,22 @@ async def _file_source(target, page):
 
 
 async def _download_source(target, page, filename, height):
-    """Reopen a rejected movie playlist once, before sending attachment headers."""
+    """Reopen a failed movie player once, before sending attachment headers."""
     started = time.monotonic()
     media = None
     try:
         media, headers, cookies, _ = await _file_source(target, page)
         return await download_media(media, filename, headers, cookies, height=height or None)
     except HTTPException as exc:
-        if (exc.status_code != 502 or not faselhd_si.WATCH.fullmatch(target)
-                or time.monotonic() - started > 12):
+        elapsed = time.monotonic() - started
+        if exc.status_code not in (502, 504):
             raise
-    if media:
-        faselhd_si.expire_playlist(target, media)
+        if streamtape.EMBED.fullmatch(target) and elapsed <= 23:
+            streamtape.expire(target, media)
+        elif faselhd_si.WATCH.fullmatch(target) and elapsed <= 12:
+            faselhd_si.expire_playlist(target, media)
+        else:
+            raise
     media, headers, cookies, _ = await _file_source(target, page)
     return await download_media(media, filename, headers, cookies, height=height or None)
 
@@ -1527,8 +1531,7 @@ async def faselhd_file(page: str, filename: str = 'video', height: int = 0):
 async def faselhd_streamtape_file(page: str, filename: str = 'video'):
     if not streamtape.EMBED.fullmatch(page):
         raise HTTPException(400, 'Invalid movie player')
-    media, headers, cookies, _ = await _file_source(page, page)
-    return await download_media(media, filename, headers, cookies)
+    return await _download_source(page, page, filename, 0)
 
 
 @app.get('/api/download/faselhd/movie')
