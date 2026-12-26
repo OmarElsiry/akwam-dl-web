@@ -15,7 +15,7 @@ MINUTE = 60_000
 
 
 class Catalogue:
-    def __init__(self, browser):
+    def __init__(self, browser, *, different_years=False):
         self.page = browser.new_page()
         self.page.clock.install(time=datetime(2026, 6, 1, 0, 5, tzinfo=timezone.utc))
         self.page.set_default_timeout(4500)
@@ -23,6 +23,7 @@ class Catalogue:
         self.calls = Counter()
         self.hold, self.down, self.partial = set(), set(), set()
         self.edition = 'First'
+        self.different_years = different_years
         self.page.on('pageerror', lambda error: self.errors.append(str(error)))
         self.page.route('**/*', self.respond)
 
@@ -42,7 +43,9 @@ class Catalogue:
                 record.update(url=f'https://faselhd.online/{slug}/', slug=slug, post_id=1000 + n)
             if section == 'movies' and n == 0:
                 record['name'] = 'Shared Title'
-                if source == 'egydead':
+                if self.different_years and source == 'egydead':
+                    record.update(name='Shared: Title', year='2025')
+                elif source == 'egydead':
                     record.pop('year')
             if section == 'movies' and source == 'akwam' and n in [6, 7]:
                 record['name'] = 'Shared Title مدبلج' if n == 6 else 'Shared Title'
@@ -177,6 +180,26 @@ def live_pages(browser):
     site.close()
 
 
+def daily_rotation(browser):
+    # A change in punctuation or conflicting provider years should not
+    # schedule two identical headlines.
+    site = Catalogue(browser, different_years=True)
+    page = site.page
+    page.goto(SITE)
+    expect(page.locator('.steps button')).to_have_count(6)
+    providers = Counter()
+    titles = set()
+    for hour in range(24):
+        if hour:
+            previous = page.locator('.feature h1').text_content()
+            page.clock.fast_forward(60 * MINUTE)
+            expect(page.locator('.feature h1')).not_to_have_text(previous)
+        providers[page.locator('.feature .provider-badge').text_content()] += 1
+        titles.add(page.evaluate("movieKey(document.querySelector('.feature h1').textContent)"))
+    assert len(titles) == 24 and sorted(providers.values()) == [4] * 6
+    site.close()
+
+
 def refresh_and_recover(browser):
     site = Catalogue(browser)
     page = site.page
@@ -285,6 +308,7 @@ def run():
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         live_pages(browser)
+        daily_rotation(browser)
         refresh_and_recover(browser)
         search_isolation(browser)
         shared_title(browser)

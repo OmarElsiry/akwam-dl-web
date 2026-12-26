@@ -147,7 +147,7 @@ function createDiscovery(sources, onChange) {
                     const name = movieKey(title).replace(/[أإآ]/g, 'ا') || item.url;
                     const key = JSON.stringify([item.type, name, /مدبلج/.test(item.name)]);
                     if (year && !years.has(key)) years.set(key, year);
-                    identities.set(item, {key, year});
+                    identities.set(item.url, {key, name, year});
                     if (year && item.type === 'movie' && ['akwam', 'egydead', 'faselhd', 'sahid4u'].includes(source)) {
                         covers.set(key + year, item.poster);
                     }
@@ -155,32 +155,29 @@ function createDiscovery(sources, onChange) {
             }
         }
         const release = item => {
-            const {key, year} = identities.get(item);
+            const {key, year} = identities.get(item.url);
             return key + (year || years.get(key) || '');
         };
-        const mix = (section, limit, seen = new Set(), rotate = false) => {
-            const queues = order.map(source => {
-                const list = rows(source, section).slice();
-                if (rotate && list.length) {
-                    const index = (hour + Math.floor(hour / order.length)) % Math.min(3, list.length);
-                    list.unshift(...list.splice(index, 1));
-                }
-                return list;
-            });
+        const mix = (section, limit, seen = new Set(), forBanner = false) => {
+            const queues = (forBanner ? sources : order).map(source => rows(source, section).slice());
             const result = [];
             for (let round = 0; round < limit; round++) {
                 for (const queue of queues) {
                     while (queue.length) {
                         const item = queue.shift();
                         const key = release(item);
-                        if (seen.has(key) || seen.has(item.url)) continue;
-                        seen.add(key);
+                        const {name, year} = identities.get(item.url);
+                        // Keep remakes and dubs in the galleries but avoid putting
+                        // the same headline on the banner twice in a day.
+                        const identity = forBanner ? name : key;
+                        if (seen.has(identity) || seen.has(item.url)) continue;
+                        seen.add(identity);
                         seen.add(item.url);
                         // Some catalogues publish only landscape thumbnails. Use a
                         // portrait from an exact edition for the card, retaining
                         // the original artwork for the banner and all title links.
                         const wide = ['wecima', 'royaldrama'].includes(item.source);
-                        const cover = wide && identities.get(item).year && covers.get(key);
+                        const cover = wide && year && covers.get(key);
                         result.push(cover ? {...item, poster:cover, backdrop:item.poster} : item);
                         break;
                     }
@@ -194,8 +191,20 @@ function createDiscovery(sources, onChange) {
         const series = mix('series', 12);
         const arabic = mix('arabic', 12);
         if (firstVisit && !movies.length && !series.length && !arabic.length) return null;
+        // Allocate a full day's distinct releases in stable provider order first.
+        // Every six hours the lead returns to a provider with its next movie.
+        const slots = mix(movies.length ? 'movies' : 'arabic', 4, new Set(), true);
+        const turn = Math.floor(hour / sources.length) + offset;
+        const featured = [];
         const shown = new Set();
-        const featured = mix(movies.length ? 'movies' : 'arabic', 1, shown, true);
+        for (const source of order) {
+            const choices = slots.filter(item => item.source === source);
+            if (!choices.length) continue;
+            const item = choices[turn % choices.length];
+            featured.push(item);
+            shown.add(release(item));
+            shown.add(item.url);
+        }
         const local = mix('arabic', 6, shown);
         const picks = mix('movies', 3, shown);
         const shows = mix('series', 3);
