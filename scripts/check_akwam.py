@@ -99,6 +99,9 @@ def main():
     with sync_playwright() as pw, httpx.Client(timeout=50) as client:
         browser = pw.chromium.launch(args=['--autoplay-policy=no-user-gesture-required', '--mute-audio'])
         page = browser.new_page(viewport={'width': args.width, 'height': 840})
+        # Exercise the stable outage catalogue of 22 releases even as the
+        # homepage changes. Quality, playback and attachment calls remain live.
+        page.route('**/api/discover/*', lambda route: route.fulfill(status=503, json={}))
         page.goto(args.site, wait_until='domcontentloaded')
         names = page.evaluate("allPicks.filter(i=>i.source==='akwam' && i.type==='movie').map(i=>i.name)")
         if not names or (args.movie and set(args.movie) - set(names)):

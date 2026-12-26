@@ -8,6 +8,7 @@ function requestPage(input) {
     let path;
     try { path = decodeURIComponent(input.path); } catch { return null; }
     if (/[\u0000-\u001f\u007f]/.test(path)) return null;
+    if (input.path === '/') return {kind:'channel', path:'/'};
     if (path.startsWith('/search/')) {
         const query = path.slice(8).trim();
         if (!query || query === '.' || query === '..' || query.length > 300) return null;
@@ -62,6 +63,19 @@ function catalogueData(html, route) {
     if (end < 0) throw new Error('Incomplete catalogue');
     const json = html.slice(offset, end).trim().replace(/;$/, '');
     const data = JSON.parse(json)?.loaders?.[route.kind + 'Page'];
+    if (route.kind === 'channel') {
+        const sections = data?.channel?.content?.data;
+        if (!Array.isArray(sections)) throw new Error('Invalid homepage');
+        const fields = [...titleFields, 'backdrop', 'description', 'runtime'];
+        const rows = sections.filter(s => ['trending', 'Movies', 'series'].includes(s?.slug) &&
+            Array.isArray(s.content?.data)).map(s => ({
+            slug:s.slug,
+            content:{data:s.content.data.filter(t => t?.model_type === 'title')
+                .slice(0, 20).map(t => pick(t, fields))},
+        }));
+        if (!rows.some(s => s.content.data.length)) throw new Error('Empty homepage');
+        return {channel:{content:{data:rows}}};
+    }
     if (route.kind === 'search') {
         if (!Array.isArray(data?.results)) throw new Error('Invalid search');
         return {results:data.results.filter(t => t?.model_type === 'title').map(t => pick(t, titleFields))};

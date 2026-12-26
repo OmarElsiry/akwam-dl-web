@@ -28,12 +28,32 @@ test('requires authorization and only reads catalogue routes', async t => {
     assert.equal((await get('/search/Example', '')).status, 404);
     assert.equal((await get('/search/Example', 'Bearer invalid')).status, 404);
     for (const path of [
-        'https://other.example/', '/search/%2e%2e', '/login', '/titles/42/../example',
+        'https://other.example/', '/search/%2e%2e', '/login', '/titles/42/../example', '%2F', '/?q=anything',
         '/titles/42/%2Fother', '/titles/42/example?token=1', '/titles/42/example/episode/7',
         '/titles/42/example/season/1/episode/2/other', '/search/%00', '/search/%ZZ',
     ]) assert.equal((await get(path)).status, 400, path);
     assert.equal((await get('/search/Test', undefined, {url:'https://other.example'})).status, 400);
     assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('the homepage exposes only title metadata for the three discovery sections', async t => {
+    const title = {...series, runtime:60, backdrop:'https://image.tmdb.org/t/p/w1280/test.jpg'};
+    const record = {...title, primary_video:video, user:'private', videos:[video]};
+    const section = slug => ({slug, private:true, content:{data:[record, {model_type:'person'}]}});
+    const fetch = t.mock.method(globalThis, 'fetch', url => {
+        assert.equal(url, 'https://egydead.ca/');
+        return listing({channelPage:{channel:{content:{data:[
+            section('trending'), section('Movies'), section('series'), section('other'),
+        ]}}}});
+    });
+    assert.equal((await get('/', '')).status, 404);
+    const result = await get('/');
+    assert.equal(result.status, 200);
+    assert.deepEqual((await result.json()).channel.content.data, ['trending','Movies','series']
+        .map(slug => ({slug, content:{data:[title]}})));
+    assert.equal(fetch.mock.callCount(), 1);
+    fetch.mock.mockImplementation(() => listing({channelPage:{channel:{content:{data:[]}}}}));
+    assert.equal((await get('/')).status, 502);
 });
 
 test('projects only public search metadata and authenticates even on cache hits', async t => {

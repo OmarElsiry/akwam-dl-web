@@ -1,0 +1,204 @@
+// The API caches public metadata per provider. Keep the last good copy of each
+// section on this device so a slow page, a reload or a short outage costs no blank rows.
+function createDiscovery(sources, onChange) {
+    const MINUTE = 60000;
+    const FRESH = 15 * MINUTE;
+    const RETRY = 2 * MINUTE;
+    const MAX_AGE = 24 * 60 * MINUTE;
+    const STORAGE = 'vortexDiscovery.v1.';
+    const feeds = new Map();
+    const due = new Map();
+    let timer, loading = false, active = false, restored = false, firstVisit = true;
+
+    function validFeed(source, data) {
+        if (data?.source !== source) return {};
+        const sections = {};
+        for (const name of ['movies', 'series', 'arabic']) {
+            const section = data.sections?.[name];
+            const updated = section?.updated * 1000;
+            if (!Number.isFinite(updated) || updated > Date.now() + 5 * MINUTE ||
+                Date.now() - updated >= MAX_AGE || !Array.isArray(section.items)) continue;
+            const items = section.items.filter(item => item?.source === source &&
+                item.type === (name === 'series' ? 'series' : 'movie') &&
+                typeof item.name === 'string' && item.name.trim() && !item.catalogue_only &&
+                remoteMediaUrl(item.url).startsWith('https://') && remoteMediaUrl(item.poster).startsWith('https://')
+            ).slice(0, 12);
+            if (items.length) sections[name] = {updated:section.updated, items};
+        }
+        return sections;
+    }
+
+    function nextCheck(sections) {
+        return Math.min(...Object.values(sections).map(s => s.updated * 1000 + FRESH));
+    }
+
+    function restore() {
+        for (const source of sources) {
+            try {
+                const data = JSON.parse(localStorage.getItem(STORAGE + source));
+                const sections = validFeed(source, data);
+                if (!Object.keys(sections).length) continue;
+                feeds.set(source, sections);
+                due.set(source, Math.min(nextCheck(sections), data.retryAt || Infinity));
+            } catch { /* Storage may be disabled or full. */ }
+        }
+        restored = true;
+        if (feeds.size) firstVisit = false;
+    }
+
+    async function load(source) {
+        try {
+            const timeout = source === 'sahid4u' ? 27000 : 16000;
+            const response = await fetch('/api/discover/' + source, {signal:AbortSignal.timeout(timeout)});
+            if (!response.ok) throw new Error();
+            const data = await response.json();
+            const incoming = validFeed(source, data);
+            if (!Object.keys(incoming).length) throw new Error();
+            const sections = validFeed(source, {source, sections:feeds.get(source)});
+            for (const [key, row] of Object.entries(incoming)) {
+                if (!sections[key] || row.updated >= sections[key].updated) sections[key] = row;
+            }
+            feeds.set(source, sections);
+            const next = nextCheck(sections);
+            const retryAt = data.partial || next <= Date.now() ? Date.now() + RETRY : undefined;
+            due.set(source, retryAt || next);
+            try { localStorage.setItem(STORAGE + source, JSON.stringify({source, sections, retryAt})); } catch {}
+        } catch {
+            // An unavailable source must not renew or erase its earlier result.
+            due.set(source, Date.now() + RETRY);
+        }
+    }
+
+    function schedule() {
+        clearTimeout(timer);
+        if (!active || document.hidden || loading) return;
+        const hour = 60 * MINUTE;
+        const delay = Math.min(hour - Date.now() % hour, ...sources.map(s => (due.get(s) || 0) - Date.now()));
+        timer = setTimeout(refresh, Math.max(100, delay));
+    }
+
+    async function refresh() {
+        clearTimeout(timer);
+        if (!active || document.hidden || loading) return;
+        const pending = sources.filter(source => !(due.get(source) > Date.now()));
+        if (pending.length) {
+            loading = true;
+            // Coalesce fast answers into one paint. Don't make a cold visit wait
+            // for a provider that takes the entire timeout to answer.
+            let batch;
+            const notify = () => { if (active && !document.hidden) onChange(); };
+            const fallback = firstVisit && setTimeout(() => { firstVisit = false; notify(); }, 2500);
+            await Promise.all(pending.map(async source => {
+                await load(source);
+                if (!batch && feeds.has(source)) {
+                    batch = setTimeout(() => { batch = null; notify(); }, 250);
+                }
+            }));
+            clearTimeout(batch);
+            clearTimeout(fallback);
+            loading = false;
+            firstVisit = false;
+        }
+        if (active && !document.hidden) onChange();
+        schedule();
+    }
+
+    function setActive(value) {
+        active = value;
+        if (active && !restored) restore();
+        if (active) refresh();
+        else clearTimeout(timer);
+    }
+
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('pageshow', refresh);
+    window.addEventListener('online', () => {
+        for (const source of sources) {
+            if (!feeds.has(source) || nextCheck(feeds.get(source)) <= Date.now()) due.delete(source);
+        }
+        refresh();
+    });
+
+    function selection() {
+        const now = Date.now();
+        const hour = Math.floor(now / (60 * MINUTE));
+        const offset = hour % sources.length;
+        const order = [...sources.slice(offset), ...sources.slice(0, offset)];
+        const rows = (source, section) => {
+            const row = feeds.get(source)?.[section];
+            return row && now - row.updated * 1000 < MAX_AGE ? row.items : [];
+        };
+        // Reconcile providers that omit the release year. Keep separate editions
+        // whenever we have two distinct years, or when a dub is explicitly marked.
+        const years = new Map();
+        const identities = new Map();
+        const covers = new Map();
+        for (const source of order) {
+            for (const section of ['movies', 'series', 'arabic']) {
+                for (const item of rows(source, section)) {
+                    const {title, year} = titleMeta(item);
+                    const name = movieKey(title).replace(/[أإآ]/g, 'ا') || item.url;
+                    const key = JSON.stringify([item.type, name, /مدبلج/.test(item.name)]);
+                    if (year && !years.has(key)) years.set(key, year);
+                    identities.set(item, {key, year});
+                    if (year && item.type === 'movie' && ['akwam', 'egydead', 'faselhd', 'sahid4u'].includes(source)) {
+                        covers.set(key + year, item.poster);
+                    }
+                }
+            }
+        }
+        const release = item => {
+            const {key, year} = identities.get(item);
+            return key + (year || years.get(key) || '');
+        };
+        const mix = (section, limit, seen = new Set(), rotate = false) => {
+            const queues = order.map(source => {
+                const list = rows(source, section).slice();
+                if (rotate && list.length) {
+                    const index = (hour + Math.floor(hour / order.length)) % Math.min(3, list.length);
+                    list.unshift(...list.splice(index, 1));
+                }
+                return list;
+            });
+            const result = [];
+            for (let round = 0; round < limit; round++) {
+                for (const queue of queues) {
+                    while (queue.length) {
+                        const item = queue.shift();
+                        const key = release(item);
+                        if (seen.has(key) || seen.has(item.url)) continue;
+                        seen.add(key);
+                        seen.add(item.url);
+                        // Some catalogues publish only landscape thumbnails. Use a
+                        // portrait from an exact edition for the card, retaining
+                        // the original artwork for the banner and all title links.
+                        const wide = ['wecima', 'royaldrama'].includes(item.source);
+                        const cover = wide && identities.get(item).year && covers.get(key);
+                        result.push(cover ? {...item, poster:cover, backdrop:item.poster} : item);
+                        break;
+                    }
+                }
+            }
+            return result;
+        };
+
+        const movieKeys = new Set();
+        const movies = mix('movies', 12, movieKeys);
+        const series = mix('series', 12);
+        const arabic = mix('arabic', 12);
+        if (firstVisit && !movies.length && !series.length && !arabic.length) return null;
+        const shown = new Set();
+        const featured = mix(movies.length ? 'movies' : 'arabic', 1, shown, true);
+        const local = mix('arabic', 6, shown);
+        const picks = mix('movies', 3, shown);
+        const shows = mix('series', 3);
+        const allMovies = [...movies, ...mix('arabic', 12, movieKeys)];
+        return {
+            featured, movies:allMovies, series, arabic,
+            picks, shows, local,
+            offline:!movies.length && !series.length && !arabic.length,
+        };
+    }
+
+    return {setActive, selection};
+}

@@ -2,6 +2,21 @@
 
 The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Third-party files and speeds can change. The latest production checks are listed first.
 
+## Live homepage and browse pages · 26 December 2026
+
+Home, Movies, Series and Arabic cinema use the public listings of Akwam, EgyDead, Sahid4u, Wecima, FaselHD and Royal Drama. The homepage alternates providers, takes up to three movies and three shows from each, and rotates the featured films hourly. The Arabic cinema section uses the Arabic film lists from Akwam, Sahid4u and Wecima. Its existing `?view=egypt` bookmark still works.
+
+The app checks each feed every 15 minutes while browsing and checks for expired feeds on return. It retries unavailable listings after two minutes. Successful sections can remain visible for up to 24 hours during an outage. The original titles and artwork in `catalog.js` provide a fallback when a section has no usable data. Search and shared titles can open without fetching the homepage.
+
+Run the offline checks and the optional live browser check from the project root with Chromium installed.
+
+```sh
+python -m pytest -q discovery_api_regression_check.py
+node --test workers/egydead.test.mjs
+python discovery_ui_regression_check.py
+python -m scripts.check_discovery https://lazyus.vercel.app/
+```
+
 ## FaselHD movie sources · 26 December 2026
 
 - [x] On production, play 71 distinct films, count displayed frames after seeking to 1:32 and again 44 seconds before the end, and start each player download. All 71 passed. The sample covers 39 movies on the first two foreign-movie pages, 28 additional releases from search and trending, two Asian movies and two anime films.

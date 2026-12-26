@@ -201,7 +201,7 @@ class AkwamAPI:
         self.base_url = base_url.rstrip('/')
 
     @staticmethod
-    def _links(response, section):
+    def _links(response, section, *, listing=False):
         response.raise_for_status()
         if b'Just a moment...' in response.content or b'page-akwam' in response.content:
             raise RuntimeError('Akwam returned a landing page')
@@ -242,8 +242,16 @@ class AkwamAPI:
             year = card.select_one('.badge-secondary')
             if year and re.fullmatch(r'(19|20)\d{2}', year.get_text(strip=True)):
                 item['year'] = year.get_text(strip=True)
+            if listing:
+                item['type'] = section
+                item['genres'] = [g.get_text(strip=True) for g in card.select('.badge-light')[:2]]
             results[url] = item
         return list(results.values())
+
+    def browse(self, section):
+        path = {'movies': 'movies', 'series': 'series', 'arabic': 'movies?language=1'}[section]
+        response = safe_get(f'{self.base_url}/{path}', timeout=(3, 10))
+        return self._links(response, 'series' if section == 'series' else 'movie', listing=True)
 
     def search(self, query, type='movie', page=1):
         if type not in ('movie', 'series'):

@@ -1,0 +1,76 @@
+"""Check all six live listings, artwork, navigation and warm reloads in Chromium."""
+import argparse
+from collections import Counter
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def check(page, site):
+    errors = []
+    responses = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.on('response', lambda r: responses.append(r) if urlsplit(r.url).path.startswith('/api/discover/') else None)
+    page.goto(site, wait_until='domcontentloaded')
+    sources = page.locator('.provider-opt:not([data-value=all])').evaluate_all('buttons => buttons.map(b => b.dataset.value)')
+    assert len(sources) == 6, sources
+    page.wait_for_function('typeof discovery !== "undefined"', timeout=10000)
+    page.wait_for_function('''sources => sources.every(source =>
+        localStorage.getItem('vortexDiscovery.v1.' + source))''', arg=sources, timeout=35000)
+    counts = Counter(urlsplit(r.url).path.split('/')[-1] for r in responses)
+    assert counts == Counter(sources), counts
+    for r in responses:
+        assert r.ok, (r.url, r.status)
+        data = r.json()
+        rows = {key: len(section['items']) for key, section in data['sections'].items()}
+        print(data['source'], r.status, r.headers.get('x-vercel-cache', ''), rows, flush=True)
+        assert not data['partial'] and rows['movies'] and rows['series'], rows
+
+    slides = page.locator('.steps button')
+    expect(slides).to_have_count(len(sources))
+    for section in ['movies', 'series', 'egypt']:
+        row = page.locator(f'[data-section={section}] .pick')
+        expect(row.first).to_be_visible()
+        contribution = Counter(row.locator('.provider-badge').all_text_contents())
+        print(section, dict(contribution), flush=True)
+        if section != 'egypt':
+            assert len(contribution) == len(sources) and max(contribution.values()) <= 3
+        # Ensure the first group of results really renders, including off-screen cards on phones.
+        row.locator('img').evaluate_all("images => images.slice(0, 6).forEach(img => img.loading = 'eager')")
+        page.wait_for_function('''section => [...document.querySelectorAll('[data-section=' + section + '] .pick')]
+            .slice(0, 6).every(button => button.querySelector('img')?.naturalWidth > 0)''', arg=section, timeout=20000)
+    providers = set()
+    for step in slides.all():
+        step.click()
+        page.wait_for_function("document.querySelector('.backdrop img')?.naturalWidth > 0", timeout=20000)
+        providers.add(page.locator('.feature .provider-badge').text_content())
+        for width in [390, 1360]:
+            page.set_viewport_size({'width': width, 'height': 850})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+    assert len(providers) == len(sources), providers
+    for section in ['movies', 'series', 'egypt']:
+        page.locator(f'[data-section={section}] a').click()
+        expected = page.evaluate("s => discovery.selection()[s === 'egypt' ? 'arabic' : s].length", section)
+        assert expected > 0
+        expect(page.locator('.collections .pick')).to_have_count(expected)
+        print('View all', section, expected, flush=True)
+        page.locator('#navigation [data-view=home]').click()
+    page.reload(wait_until='load')
+    expect(slides).to_have_count(len(sources))
+    assert len(responses) == len(sources), 'Warm reload requested more listings'
+    assert not errors, errors
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('site', help='Site root including https:// or http://')
+    args = parser.parse_args()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        check(browser.new_page(), args.site)
+        browser.close()
+    print('Live discovery, artwork and warm reload OK')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,195 @@
+"""Offline discovery checks. Exercise the API, concurrent refresh and each catalogue format."""
+import asyncio
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import Mock
+from urllib.parse import unquote
+
+import httpx
+import pytest
+from bs4 import BeautifulSoup
+
+from api import discovery as feed, egydead_ca, faselhd_api, index, mywecima, royaldrama_api, shahid4u_fans
+
+
+def get_listing(path):
+    async def request():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=index.app), base_url='http://app.test') as client:
+            return await client.get(path)
+
+    return asyncio.run(request())
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = SimpleNamespace(now=1700000000)
+    clock.time = lambda: clock.now
+    monkeypatch.setattr(feed, 'time', clock)
+    monkeypatch.setattr(index, 'time', clock)
+    return clock
+
+
+def movie(number=1, **fields):
+    return dict({'name': f'Film {number}', 'type': 'movie', 'url': f'https://akwam.ss/movie/{number}',
+                 'poster': 'https://img-akwam.dl365s.com/cover.jpg'}, **fields)
+
+
+def test_only_fixed_sources_and_public_metadata(monkeypatch, clock):
+    bad = [None, {}, movie(name=None), movie(type='episode'), movie(catalogue_only=True),
+           movie(url='https://akwam.ss@other.test/movie/4'), movie(url='https://akwam.ss/watch/4'),
+           movie(url='https://akwam.ss/movie/4?token=secret'), movie(poster='javascript:alert()'),
+           movie(poster='https://image.tmdb.org.evil.example/1'), movie(poster='https://[invalid/')]
+    good = movie(year=2026, cookies='secret', servers=['secret'], genres=['Drama', 'Comedy', 'Third'])
+    more = [movie(i) for i in range(2, 22)]
+    read = Mock(return_value=bad + [good, good] + more)
+    monkeypatch.setitem(feed.PROVIDERS, 'akwam', {'movies': feed.Listing(read)})
+    assert get_listing('/api/discover/unknown').status_code == 404
+    assert not read.called
+    response = get_listing('/api/discover/akwam?url=https://other.test')
+    assert response.status_code == 200 and 's-maxage=900' in response.headers['cache-control']
+    assert 'secret' not in response.text
+    data = response.json()
+    assert data['source'] == 'akwam' and not data['partial']
+    row = data['sections']['movies']
+    assert row['updated'] == clock.now and len(row['items']) == feed.LIMIT
+    assert row['items'][0] == movie(source='akwam', year='2026', genres=['Drama', 'Comedy'])
+    assert row['items'][1]['name'] == 'Film 2'
+    read.assert_called_once_with()
+
+
+def test_cache_lifetime_and_independent_recovery(monkeypatch, clock):
+    movies = Mock(side_effect=[[movie()], RuntimeError('outage'), [movie(2)]])
+    series = Mock(return_value=[movie(name='Show', url='https://akwam.ss/series/9', type='series')])
+    monkeypatch.setitem(feed.PROVIDERS, 'akwam', {'movies': feed.Listing(movies), 'series': feed.Listing(series)})
+    path = '/api/discover/akwam'
+    first = get_listing(path).json()
+    clock.now += feed.REFRESH - 1
+    cached = get_listing(path)
+    assert cached.json() == first and 's-maxage=1' in cached.headers['cache-control']
+    clock.now += 1
+    partial = get_listing(path)
+    assert partial.json()['partial'] and f's-maxage={feed.RETRY}' in partial.headers['cache-control']
+    snapshot = partial.json()['sections']
+    assert snapshot['movies'] == first['sections']['movies']
+    assert snapshot['series']['updated'] == clock.now
+    clock.now += feed.RETRY - 1
+    assert get_listing(path).json()['sections'] == snapshot
+    clock.now += 1
+    recovered = get_listing(path).json()
+    assert not recovered['partial'] and recovered['sections']['movies']['items'][0]['name'] == 'Film 2'
+    assert movies.call_count == 3 and series.call_count == 2
+
+
+def test_never_refresh_an_expired_snapshot_with_empty_data(monkeypatch, clock):
+    read = Mock(side_effect=[[movie()], [], []])
+    monkeypatch.setitem(feed.PROVIDERS, 'akwam', {'movies': feed.Listing(read)})
+    first = get_listing('/api/discover/akwam').json()['sections']
+    clock.now += feed.REFRESH
+    assert get_listing('/api/discover/akwam').json()['sections'] == first
+    clock.now += feed.MAX_AGE - feed.REFRESH
+    response = get_listing('/api/discover/akwam')
+    assert response.status_code == 503 and response.headers['cache-control'] == 'no-store'
+    assert 'Film 1' not in response.text
+
+
+def test_slow_page_is_shared_and_does_not_block_a_healthy_page(monkeypatch):
+    ready, release = Event(), Event()
+
+    def delayed():
+        ready.set()
+        assert release.wait(3)
+        return [movie(name='Show', type='series', url='https://akwam.ss/series/42')]
+
+    slow = Mock(side_effect=delayed)
+    fast = Mock(return_value=[movie()])
+    pages = {'series': feed.Listing(slow), 'movies': feed.Listing(fast)}
+    monkeypatch.setitem(feed.PROVIDERS, 'akwam', pages)
+    monkeypatch.setattr(feed, 'TIMEOUT', 0.1)
+
+    async def concurrent():
+        try:
+            results = await asyncio.gather(*(feed.discover('akwam') for _ in range(12)))
+            assert ready.is_set() and all(d['partial'] and set(d['sections']) == {'movies'} for d in results)
+        finally:
+            release.set()
+        assert 'series' in (await feed.discover('akwam'))['sections']
+
+    asyncio.run(concurrent())
+    assert fast.call_count == slow.call_count == 1
+
+
+def test_akwam_arabic_listing(monkeypatch):
+    markup = ''.join(f'''<div class="entry-box"><a href="/movie/{n}/title">
+        <img data-src="https://img-akwam.dl365s.com/{n}.jpg"><h2 class="entry-title">{name}</h2>
+        <span class="badge-secondary">2025</span><span class="badge-light">دراما</span></a></div>'''
+        for n, name in enumerate(('مدبلج', 'Dubbed', 'فيلم عربي'), start=1))
+    response = SimpleNamespace(url='https://akwam.ss/movies?language=1', content=markup.encode(),
+                               raise_for_status=lambda: None)
+    get = Mock(return_value=response)
+    monkeypatch.setattr('api.akwam_api.safe_get', get)
+    rows = feed._sections('akwam', 'arabic', feed.akwam.browse('arabic'))
+    assert get.call_args.args == (response.url,)
+    assert len(rows['arabic']) == 1 and rows['arabic'][0]['genres'] == ['دراما']
+
+
+def test_faselhd_home_and_trends_keep_exact_native_title(monkeypatch):
+    markup = '''<section data-home-section="movies"><article class="cinema-card"><img src="/art.webp">
+        <div class="cinema-card-caption"><h3><a href="/movie-42/">فيلم New 2026 مترجم</a></h3></div></article></section>
+        <section data-home-section="series"><article class="cinema-card"><img data-src="/show.webp">
+        <div class="cinema-card-meta"><span>2025</span></div>
+        <div class="cinema-card-caption"><h3><a href="/series-11/">مسلسل Show</a></h3></div></article></section>'''
+    monkeypatch.setattr(faselhd_api, '_load_catalog', lambda url: (url, BeautifulSoup(markup, 'html.parser')))
+    home = feed.faselhd.get_latest()
+    popular = dict(home[0], url='https://faselhd.online/popular-9/', slug='popular-9', id=1000000009)
+    monkeypatch.setitem(feed.PROVIDERS, 'faselhd', {'trending': feed.Listing(lambda: [popular, home[0]]),
+                                                   'home': feed.Listing(lambda: home)})
+    rows = asyncio.run(feed.discover('faselhd'))['sections']
+    assert [i['slug'] for i in rows['movies']['items']] == ['popular-9', 'movie-42']
+    assert rows['movies']['items'][1]['post_id'] == 1000000042
+    assert rows['series']['items'][0]['year'] == '2025'
+
+
+def test_egydead_channel_uses_the_private_reader_and_combines_new_with_popular(monkeypatch):
+    def section(slug, ids):
+        return {'slug': slug, 'content': {'data': [
+            {'id': i, 'model_type': 'title', 'is_series': slug == 'series', 'name': f'Title {i}',
+             'poster': f'/storage/title-posters/{i}.jpg', 'backdrop': 'https://image.tmdb.org/t/p/w1280/a.jpg',
+             'description': 'Story', 'runtime': 89, 'videos': [{'src': 'hidden'}]} for i in ids]}}
+    rows = [section('trending', [1, 2]), section('Movies', [3, 1]), section('series', [4]), section('other', [5])]
+    endpoint = 'https://lazyus-egydead-catalogue.example.workers.dev'
+    monkeypatch.setenv('EGYDEAD_CATALOGUE_URL', endpoint)
+    monkeypatch.setenv('EGYDEAD_CATALOGUE_TOKEN', 'fixture')
+    post = Mock(return_value=httpx.Response(200, json={'channel': {'content': {'data': rows}}}))
+    monkeypatch.setattr(httpx, 'post', post)
+    data = feed._sections('egydead', 'home', egydead_ca.homepage())
+    assert post.call_args.kwargs['json'] == {'path': '/'}
+    assert [i['name'] for i in data['movies']] == ['Title 1', 'Title 3', 'Title 2']
+    assert data['movies'][0]['summary'] == 'Story' and data['movies'][0]['runtime'] == 89
+    assert data['series'][0]['name'] == 'Title 4' and 'hidden' not in str(data)
+
+
+def test_sahid4u_uses_one_card_for_a_run_of_episodes(monkeypatch):
+    markup = ''.join(f'''<div class="Thumb--GridItem">
+        <a href="/مشاهدة-مسلسل-example-{n}/" title="مشاهدة مسلسل Example الموسم الاول الحلقة {n} مترجمة شاهد فور يو">
+        <span data-lazy-style="--image: url(/show.jpg);"></span><span class="year">( 2026 )</span></a></div>'''
+        for n in [9, 8, 7])
+    fetch = Mock(return_value=BeautifulSoup(markup, 'html.parser'))
+    monkeypatch.setattr(shahid4u_fans, '_fetch_page', fetch)
+    shows = feed._sections('sahid4u', 'series', shahid4u_fans.browse('series'))['series']
+    assert unquote(fetch.call_args.args[0]).endswith('/category/مسلسلات-اجنبي/')
+    assert len(shows) == 1 and shows[0]['name'] == 'Example' and shows[0]['year'] == '2026'
+    assert shows[0]['url'].endswith('-9/') and shows[0]['poster'] == 'https://shahid4u.fans/show.jpg'
+    assert not shahid4u_fans.browse('movies')
+
+
+def test_wecima_and_royaldrama_use_current_title_links_and_runtime(monkeypatch):
+    markup = '''<ul id="pm-grid"><li class="col-md-3 pm-video-thumb"><a href="/watch.php?vid=abc" title="فيلم Example">
+        <img data-src="/cover.jpg"></a><span class="pm-label-duration">1:24:40</span></li></ul>'''
+    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: httpx.Response(200, text=markup))
+    monkeypatch.setattr(royaldrama_api, '_fetch', lambda _: markup)
+    for source, records, origin in [('wecima', mywecima.browse('movies'), mywecima.ORIGINS[0]),
+                                    ('royaldrama', royaldrama_api.get_movies(), royaldrama_api.BASE)]:
+        card = feed._sections(source, 'movies', records)['movies'][0]
+        assert card['url'] == origin + '/watch.php?vid=abc'
+        assert card['poster'] == origin + '/cover.jpg' and card['runtime'] == 84
+    assert mywecima._watch_link('https://myweciima.cam/watch.php?vid=abc', '') == mywecima.ORIGINS[0] + '/watch.php?vid=abc'

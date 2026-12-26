@@ -7,9 +7,11 @@ from bs4 import BeautifulSoup
 from .provider_links import card_poster, web_link
 from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
 
-ORIGINS = ("https://myweciima.cam", "https://wemycima1.cam")
+ORIGINS = ("https://mywecima1.homes", "https://wemycima1.living")
 # Saved titles use the same video IDs at the new catalogue addresses.
 PREVIOUS = {
+    "https://myweciima.cam": ORIGINS[0], "https://mywecima1.cam": ORIGINS[0],
+    "https://wemycima1.cam": ORIGINS[1],
     "https://myweecima.boats": ORIGINS[0], "https://myweecima.site": ORIGINS[0],
     "https://wemycimaa.lifestyle": ORIGINS[1], "https://wemycimaa.pics": ORIGINS[1],
 }
@@ -64,6 +66,9 @@ def _grid(url, *, is_search=False, kind=None):
         if name and target:
             items[target] = {"name": name, "url": target, "poster": card_poster(card, url),
                              "type": kind or _kind(name), "source": "wecima"}
+            duration = card.select_one(".pm-label-duration")
+            if duration:
+                items[target]["duration"] = duration.get_text(strip=True)
     return list(items.values())
 
 

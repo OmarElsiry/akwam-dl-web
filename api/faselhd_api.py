@@ -702,13 +702,15 @@ def _load_catalog(url, *, session=None, allow_missing=False):
 
 def _catalog_cards(soup):
     results = {}
-    for title in soup.select('.list-movie .list-title[href], .item a.poster[href] .title'):
+    for title in soup.select('.list-movie .list-title[href], .item a.poster[href] .title, '
+                             '[data-home-section="movies"] .cinema-card-caption h3 a[href], '
+                             '[data-home-section="series"] .cinema-card-caption h3 a[href]'):
         link = title if title.name == 'a' else title.find_parent('a')
         url = _catalog_url(link['href'])
         slug = urlsplit(url).path.strip('/')
         if not url or not _single_slug(slug):
             continue
-        card = title.find_parent(class_='list-movie') or link
+        card = title.find_parent(class_=['list-movie', 'cinema-card']) or link
         image = card.select_one('.media-cover[data-src], img[data-src], img[src]')
         category = card.select_one('.list-category')
         categories = [{'name': category.get_text(' ', strip=True)}] if category else []
@@ -726,6 +728,10 @@ def _catalog_cards(soup):
             'categories': categories,
             'source': 'faselhd',
         }
+        if results[url]['type'] == 'series':
+            year = card.select_one('.cinema-card-meta span')
+            if year and re.fullmatch(r'(?:19|20)\d{2}', year.get_text(strip=True)):
+                results[url]['year'] = year.get_text(strip=True)
     return list(results.values())
 
 
@@ -873,6 +879,10 @@ class FaselhdAPI(_LegacyFaselhdAPI):
     def get_trending(self):
         _, soup = _load_catalog(f'{CATALOG_URL}/trends')
         return _catalog_cards(soup)[:20]
+
+    def get_latest(self):
+        _, soup = _load_catalog(CATALOG_URL + '/')
+        return _catalog_cards(soup)
 
     def get_post_detail(self, post_id, slug=None):
         if slug is not None:

@@ -7,7 +7,7 @@ from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import sync_playwright
 
-from scripts.check_season import check_playback
+from scripts.check_season import check_playback, open_search
 
 
 def words(value):
@@ -24,11 +24,7 @@ def check(page, site, title, year, row):
 
     page.on('request', check_request)
     page.on('pageerror', lambda error: row.update(page_error=type(error).__name__))
-    page.goto(site, wait_until='domcontentloaded')
-    page.locator('#sourceToggle').click()
-    page.locator('.provider-opt[data-value="faselhd"]').click()
-    page.locator('#searchInput').fill(title)
-    page.locator('#searchBtn').click()
+    open_search(page, site, 'faselhd', title)
     cards = page.locator('#resultsGrid .result-item').filter(
         has=page.locator('.type-badge', has_text=re.compile('^movie$', re.I)))
     cards.first.wait_for()

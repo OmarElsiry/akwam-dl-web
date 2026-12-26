@@ -81,7 +81,7 @@ def run():
 
         page.route("**/*", respond)
         page.goto(ORIGIN)
-        assert page.locator(".pick").count() > 30
+        expect(page.locator(".pick")).to_have_count(34)
         assert page.locator(".pick > .provider-badge").count() == page.locator(".pick").count()
         expect(page.locator(".feature .provider-badge")).to_have_text("Akwam")
         page.get_by_role("button", name="Open Severance", exact=True).click()

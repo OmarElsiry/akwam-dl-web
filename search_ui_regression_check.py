@@ -141,6 +141,8 @@ def run():
             return route.abort()
         if not url.path.startswith('/api/'):
             return route.fulfill(path=root / (url.path[1:] or 'index.html'))
+        if url.path.startswith('/api/discover/'):
+            return route.fulfill(status=503, json={})
         params = parse_qs(url.query)
         if url.path.startswith('/api/download-options/'):
             source = url.path.rsplit('/', 1)[1]
@@ -339,7 +341,7 @@ def run():
         field.fill('partial')
         field.press('Enter')
         expect(cards).to_have_count(6)
-        expect(page.locator('#searchStatus a')).to_have_attribute('href', 'https://myweciima.cam/search.php?keywords=partial')
+        expect(page.locator('#searchStatus a')).to_have_attribute('href', 'https://mywecima1.homes/search.php?keywords=partial')
         page.locator('#sourceToggle').click()
         page.locator('#providerEgydead').click()
         field.fill('slow')

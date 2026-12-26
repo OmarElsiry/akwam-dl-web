@@ -3,7 +3,7 @@ import re
 from functools import lru_cache
 from threading import Lock
 from time import monotonic
-from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
+from urllib.parse import parse_qs, quote, quote_plus, unquote, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -104,6 +104,35 @@ def _series_name(title):
     return re.split(r'\s+(?:الموسم|الحلق[هة]|حلقة|Episode)\s*', title, maxsplit=1, flags=re.I)[0]
 
 
+def _grid(grid):
+    for link in grid.select('.Thumb--GridItem a[href]'):
+        url = _title(link['href'])
+        name = _clean(link.get('title') or link.get_text(' ', strip=True))
+        if url and name:
+            yield link, url, name
+
+
+def browse(section):
+    slug = {'movies': 'افلام-اجنبي', 'series': 'مسلسلات-اجنبي', 'arabic': 'افلام-عربي'}[section]
+    soup = _fetch_page(f'{BASE}/category/{quote(slug).lower()}/')
+    items = {}
+    for link, url, name in _grid(soup):
+        series = bool(EPISODE.search(name) or '/series/' in url)
+        if series != (section == 'series'):
+            continue
+        if series:
+            name = _series_name(name)
+        # Fresh episode listings often contain a whole season of one show.
+        key = name.casefold() if series else url
+        if key in items:
+            continue
+        year = link.select_one('.year')
+        items[key] = {'url': url, 'name': name, 'type': 'series' if series else 'movie',
+                      'source': 'sahid4u', 'poster': _poster(link),
+                      'year': year.get_text(strip=True).strip('() ') if year else ''}
+    return list(items.values())
+
+
 def _from_link(url):
     url = url.split('#', 1)[0].split('?', 1)[0]
     if not _title(url):
@@ -135,11 +164,7 @@ def search(query):
         raise CatalogueUnavailable('Invalid Shahid4u results')
     items = {}
     exact = {}
-    for link in grid.select('.Thumb--GridItem a[href]'):
-        url = _title(link['href'])
-        name = _clean(link.get('title') or link.get_text(' ', strip=True))
-        if not url or not name:
-            continue
+    for link, url, name in _grid(grid):
         match = EPISODE.search(name)
         if match or '/series/' in url:
             numbers = SEASON_EPISODE.search(name) if episode and season else None

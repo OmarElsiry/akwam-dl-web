@@ -4,16 +4,21 @@ import argparse
 import json
 import re
 import time
+from urllib.parse import urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
 
+def open_search(page, site, provider, title):
+    # Start directly on the provider so that the all-source home feed is never
+    # part of a provider-isolation check. Still observe every outgoing request.
+    query = urlencode({'source': provider, 'q': title})
+    page.goto(urlsplit(site)._replace(query=query, fragment='').geturl(), wait_until='domcontentloaded')
+    expect(page.locator('.provider-opt.active')).to_have_attribute('data-value', provider)
+
+
 def open_season(page, args, season):
-    page.goto(args.site, wait_until='domcontentloaded')
-    page.locator('#sourceToggle').click()
-    page.locator(f'.provider-opt[data-value="{args.provider}"]').click()
-    page.locator('#searchInput').fill(args.title)
-    page.locator('#searchBtn').click()
+    open_search(page, args.site, args.provider, args.title)
     title = re.compile(r'^\s*' + re.escape(args.title) + r'\s*$', re.I)
     cards = page.locator('#resultsGrid .result-item').filter(
         has=page.locator('.title-info strong', has_text=title)

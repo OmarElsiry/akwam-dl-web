@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
-from . import catalogue_players, faselhd_archive, faselhd_si, file_choices, shahid4u_fans, streamtape
+from . import catalogue_players, discovery, faselhd_archive, faselhd_si, file_choices, shahid4u_fans, streamtape
 from . import egydead_ca, egydead_index, mywecima, public_catalogue, shahid4u_catalogue
 from .egydead_api import EgyDeadAPI, EgyDeadUnavailable
 from .faselhd_api import FaselhdAPI
@@ -86,6 +86,10 @@ async def get_download_worker():
 async def get_catalog():
     return FileResponse(os.path.join(PROJECT_ROOT, "catalog.js"))
 
+@app.get("/discovery.js")
+async def get_discovery_js():
+    return FileResponse(os.path.join(PROJECT_ROOT, "discovery.js"), headers={"Cache-Control": "no-cache"})
+
 @app.get("/akwam-worker.js")
 async def get_worker_js():
     return FileResponse(os.path.join(os.path.dirname(__file__), "..", "akwam-worker.js"))
@@ -122,6 +126,19 @@ akwam = AkwamAPI()
 egydead = EgyDeadAPI()
 faselhd = FaselhdAPI()
 video_resolver = VideoResolver()
+
+
+@app.get("/api/discover/{source}")
+async def discover(source: str, response: Response):
+    if source not in discovery.PROVIDERS:
+        raise HTTPException(404, "Unknown source")
+    result = await discovery.discover(source)
+    if not result['sections']:
+        raise HTTPException(503, "Listings unavailable", headers={"Cache-Control": "no-store"})
+    oldest = min(section['updated'] for section in result['sections'].values())
+    ttl = discovery.RETRY if result['partial'] else max(1, oldest + discovery.REFRESH - int(time.time()))
+    response.headers['Cache-Control'] = f"public, max-age=0, s-maxage={ttl}"
+    return result
 
 # ------------------------------------------------------------------ #
 #  Shared models

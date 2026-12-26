@@ -97,7 +97,8 @@ function setSkeletons(show) {
 
 const sourceLabels = Object.fromEntries([...dom.providerOpts].map(opt => [opt.dataset.value, opt.textContent]));
 const allPicks = Object.values(catalog).flat();
-const wecimaSites = ['myweciima.cam', 'wemycima1.cam', 'myweecima.boats', 'wemycimaa.lifestyle',
+const wecimaSites = ['mywecima1.homes', 'wemycima1.living', 'mywecima1.cam',
+    'myweciima.cam', 'wemycima1.cam', 'myweecima.boats', 'wemycimaa.lifestyle',
     'myweecima.site', 'wemycimaa.pics'];
 
 function catalogueHost(item) {
@@ -1025,20 +1026,50 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
     }
 };
 
-const featured = [
+const offlineFeatures = [
     ['2h 47m', 'Sci-Fi', 'Adventure', 'Paul Atreides joins Chani and the Fremen to take back Arrakis. To save the people he loves, he must face the future he fears.'],
     ['2h 57m', 'Crime', 'Thriller', 'A trail of riddles takes Batman deep into Gotham’s criminal underworld and leads him back to his own family.'],
     ['2h 49m', 'Sci-Fi', 'Drama', 'With Earth running out of food, a former pilot leaves his children behind to search for a home beyond our solar system.'],
     ['3h 1m', 'Drama', 'History', 'J. Robert Oppenheimer gathers a team in the New Mexico desert to build the atomic bomb. Years later, he must answer for the choices he made there.']
-];
-let featuredIndex = 0;
+].map(([duration, genre, subgenre, summary], i) =>
+    ({...catalog.movies[i], duration, genres:[genre, subgenre], summary}));
+let chosenFeature;
 
-function featureBanner() {
+function featureArt(hero, item) {
+    const container = hero.querySelector('.backdrop');
+    const img = new Image();
+    img.alt = '';
+    img.fetchPriority = 'high';
+    img.referrerPolicy = 'no-referrer';
+    container.replaceChildren(img);
+    const urls = [...new Set([item.backdrop, item.poster].filter(url => typeof url === 'string' && url))];
+    const candidates = urls.flatMap(url => {
+        if (url.startsWith('/artwork/')) return [url];
+        const remote = remoteMediaUrl(url);
+        return remote ? [remote, '/api/proxy-image?url=' + encodeURIComponent(remote)] : [];
+    });
+    img.onerror = () => {
+        if (img.parentElement !== container) return;
+        if (candidates.length) img.src = candidates.shift();
+        else container.replaceChildren();
+    };
+    img.onload = () => {
+        if (img.parentElement !== container || img.naturalWidth >= img.naturalHeight * 1.25) return;
+        container.classList.add('portrait');
+        const cover = img.cloneNode();
+        cover.className = 'feature-cover';
+        container.append(cover);
+    };
+    container.classList.remove('portrait');
+    img.onerror();
+}
+
+function featureBanner(featured) {
     const hero = document.createElement('section');
     hero.className = 'feature';
     hero.setAttribute('aria-label', 'Featured movies');
     hero.setAttribute('aria-roledescription', 'carousel');
-    hero.innerHTML = `<div class="backdrop"><img alt="" fetchpriority="high"></div>
+    hero.innerHTML = `<div class="backdrop"></div>
         <div class="container feature-inner">
             <div class="feature-text" aria-live="polite" aria-atomic="true"></div>
             <div class="feature-controls">
@@ -1048,46 +1079,59 @@ function featureBanner() {
             </div>
         </div>`;
     const content = hero.querySelector('.feature-text');
-    const image = hero.querySelector('.backdrop img');
-    const dots = featured.map((_, i) => {
+    let current = 0;
+    const dots = featured.map((item, i) => {
         const button = document.createElement('button');
-        button.setAttribute('aria-label', 'Show ' + catalog.movies[i].name);
+        button.setAttribute('aria-label', 'Show ' + titleMeta(item).title);
         button.onclick = () => show(i);
         hero.querySelector('.steps').append(button);
         return button;
     });
     function show(index) {
-        const i = featuredIndex = (index + featured.length) % featured.length;
-        const item = catalog.movies[i];
-        const [duration, genre, subgenre, summary] = featured[i];
-        hero.dataset.feature = i;
-        image.src = item.backdrop;
-        content.innerHTML = `<h1><img class="film-logo" src="${item.logo}" alt="${escapeHtml(item.name)}"></h1>
-            <div class="film-meta"><span>${item.year}</span><span>${duration}</span><span>${genre}</span><span>${subgenre}</span><span class="provider-badge">${escapeHtml(sourceLabels[item.source] || sourceLabels.akwam)}</span></div>
-            <p>${escapeHtml(summary)}</p>
+        const i = current = (index + featured.length) % featured.length;
+        const item = featured[i];
+        chosenFeature = {url:item.url, hour:Math.floor(Date.now() / 3600000)};
+        const {title, year} = titleMeta(item);
+        const minutes = Number(item.runtime);
+        const duration = item.duration || (minutes > 0 ?
+            [minutes >= 60 && Math.floor(minutes / 60) + 'h', minutes % 60 && (minutes % 60) + 'm'].filter(Boolean).join(' ') : '');
+        const genres = Array.isArray(item.genres) ? item.genres : [];
+        const meta = [year, duration, ...genres, /مدبلج/.test(item.name) && 'Dubbed']
+            .filter(Boolean).map(s => `<span>${escapeHtml(s)}</span>`).join('');
+        const offline = featured === offlineFeatures;
+        hero.dataset.feature = offline ? i : 'live';
+        featureArt(hero, item);
+        const heading = offline ? `<img class="film-logo" src="${item.logo}" alt="${escapeHtml(title)}">` : escapeHtml(title);
+        content.innerHTML = `<h1 dir="auto">${heading}</h1>
+            <div class="film-meta">${meta}<span class="provider-badge">${escapeHtml(sourceLabels[item.source])}</span></div>
+            ${item.summary ? '<p dir="auto">' + escapeHtml(item.summary) + '</p>' : ''}
             <div class="feature-actions"><button class="btn-primary">${icon('play')}Watch now</button></div>`;
-        content.querySelector('.btn-primary').onclick = () => handleItemClick(item, item.type, 'auto');
+        content.querySelector('.btn-primary').onclick = () => handleItemClick(item, item.type, offline ? 'auto' : true);
         content.querySelector('.feature-actions').append(saveButton(item, true));
         dots.forEach((button, idx) => button.setAttribute('aria-pressed', String(idx === i)));
     }
     const [prev, next] = hero.querySelectorAll('.arrow');
-    prev.onclick = () => show(featuredIndex - 1);
-    next.onclick = () => show(featuredIndex + 1);
+    hero.querySelector('.feature-controls').hidden = featured.length < 2;
+    prev.onclick = () => show(current - 1);
+    next.onclick = () => show(current + 1);
     let start;
     hero.ontouchstart = event => { start = event.touches[0]; };
     hero.ontouchend = event => {
         if (!start || event.target.closest('button')) return;
         const dx = event.changedTouches[0].clientX - start.clientX;
         const dy = event.changedTouches[0].clientY - start.clientY;
-        if (Math.abs(dx) > Math.max(50, Math.abs(dy) * 1.75)) show(featuredIndex - Math.sign(dx));
+        if (Math.abs(dx) > Math.max(50, Math.abs(dy) * 1.75)) show(current - Math.sign(dx));
     };
-    show(featuredIndex);
+    // A late provider can add more slides without changing the one on screen.
+    const keep = chosenFeature?.hour === Math.floor(Date.now() / 3600000);
+    show(keep ? Math.max(0, featured.findIndex(item => item.url === chosenFeature.url)) : 0);
     return hero;
 }
 
 function rail(heading, items, view) {
     const section = document.createElement('section');
     section.className = 'rail-section';
+    section.dataset.section = view;
     section.setAttribute('aria-label', heading);
     section.innerHTML = `<div class="rail-head"><h2>${heading}</h2>
         <div class="rail-controls">
@@ -1113,6 +1157,7 @@ const railObserver = window.ResizeObserver ? new ResizeObserver(entries => entri
 
 function setView(view) {
     state.view = view;
+    if (view === 'search') discovery.setActive(false);
     dom.discover.hidden = view === 'search';
     dom.results.hidden = !dom.discover.hidden;
     railObserver?.disconnect();
@@ -1133,6 +1178,79 @@ function setView(view) {
     syncClearBtn();
 }
 
+const discovery = createDiscovery(Object.keys(sourceLabels).filter(s => s !== 'all'), renderDiscovery);
+let displayedPicks, deferredPicks = false;
+
+function renderDiscovery() {
+    const view = state.view;
+    if (view === 'search') return;
+    const feed = discovery.selection();
+    const signature = JSON.stringify(view === 'home' || !feed ? feed : feed[view === 'egypt' ? 'arabic' : view]);
+    if (displayedPicks === signature && dom.discover.childElementCount) return;
+    // Let navigation keep working as more providers arrive. A focused title
+    // or a dialog's return target must stay in place until the viewer moves on.
+    const navigation = document.activeElement?.closest('.feature-controls button, .rail-controls .arrow');
+    if (dom.discover.childElementCount && (document.body.classList.contains('is-locked') ||
+            (!navigation && dom.discover.contains(document.activeElement)))) {
+        deferredPicks = true;
+        return;
+    }
+    deferredPicks = false;
+    displayedPicks = signature;
+    const scroll = new Map([...dom.discover.querySelectorAll('.rail')].map(strip =>
+        [strip.parentElement.dataset.section, strip.scrollLeft]));
+    railObserver?.disconnect();
+    dom.discover.replaceChildren();
+    dom.discover.setAttribute('aria-busy', String(!feed));
+    const section = document.createElement('div');
+    section.className = 'container collections';
+    if (!feed) {
+        if (view === 'home') dom.discover.innerHTML = '<div class="feature-inner feature-loading"></div>';
+        section.innerHTML = '<p class="listing-note" role="status">Loading picks…</p><div class="grid" aria-hidden="true">' +
+            '<div class="skeleton"></div>'.repeat(6) + '</div>';
+    } else {
+        const localTitle = feed.arabic.length ? 'Arabic cinema' : 'Egyptian cinema';
+        const items = {movies:feed.movies, series:feed.series, egypt:feed.arabic}[view];
+        if (view === 'home' ? feed.offline : !items.length) {
+            section.innerHTML = '<p class="listing-note" role="status">Showing offline picks. We’ll check for new titles again shortly.</p>';
+        }
+        if (view === 'home') {
+            dom.discover.append(featureBanner(feed.featured.length ? feed.featured : offlineFeatures));
+            if (feed.picks.length || !feed.movies.length) {
+                section.append(rail('Movie picks', feed.picks.length ? feed.picks : catalog.movies, 'movies'));
+            }
+            section.append(rail('Series picks', feed.shows.length ? feed.shows : catalog.series, 'series'));
+            if (feed.local.length || !feed.arabic.length) {
+                section.append(rail(localTitle, feed.local.length ? feed.local : catalog.egypt, 'egypt'));
+            }
+        } else {
+            const title = {movies:'Movies', series:'Series', egypt:localTitle}[view];
+            const fallback = view === 'movies' ? [...catalog.movies, ...catalog.egypt] : catalog[view];
+            const grid = document.createElement('div');
+            grid.className = 'grid';
+            (items.length ? items : fallback).forEach((item, index) => grid.append(titleCard(item, 'pick', index)));
+            const heading = document.createElement('h1');
+            heading.textContent = title;
+            section.append(heading, grid);
+        }
+    }
+    dom.discover.append(section);
+    for (const strip of section.querySelectorAll('.rail')) {
+        const left = scroll.get(strip.parentElement.dataset.section);
+        if (left) strip.scrollTo({left, behavior:'instant'});
+    }
+    if (navigation) {
+        const label = navigation.getAttribute('aria-label');
+        const next = [...dom.discover.querySelectorAll('.feature-controls button, .rail-controls .arrow')]
+            .find(button => button.getAttribute('aria-label') === label) ||
+            dom.discover.querySelector('.steps [aria-pressed=true]');
+        next?.focus({preventScroll:true});
+    }
+}
+document.addEventListener('focusout', () => {
+    if (deferredPicks) requestAnimationFrame(renderDiscovery);
+});
+
 function browse(view = 'home', push = true) {
     searchVersion++;
     state.query = '';
@@ -1140,21 +1258,8 @@ function browse(view = 'home', push = true) {
     setView(view);
     showLoading(false);
     setSkeletons(false);
-    const section = document.createElement('div');
-    section.className = 'container collections';
-    if (view === 'home') {
-        const movies = [2,4,7,1,5,3,8,9,6,10,11,0].map(i => catalog.movies[i]);
-        dom.discover.append(featureBanner());
-        section.append(rail('Movie picks', movies, 'movies'), rail('Series picks', catalog.series, 'series'),
-            rail('Egyptian cinema', catalog.egypt, 'egypt'));
-    } else {
-        const title = {movies:'Movies', series:'Series', egypt:'Egyptian cinema'}[view];
-        const items = view === 'movies' ? [...catalog.movies, ...catalog.egypt] : catalog[view];
-        section.innerHTML = `<h1>${title}</h1><div class="grid"></div>`;
-        const grid = section.querySelector('.grid');
-        items.forEach((item, index) => grid.append(titleCard(item, 'pick', index)));
-    }
-    dom.discover.append(section);
+    discovery.setActive(true);
+    renderDiscovery();
     if (push) rememberView(view === 'home' ? {} : {view});
 }
 
@@ -1545,6 +1650,7 @@ function showModalLoading(v) { dom.modalLoading.style.display = v ? 'flex' : 'no
 // ============================================================
 let modalVersion = 0;
 let movieLookup = null;
+let sharedOnLoad = false;
 
 // A response belongs to the view that started it. Closing the dialog,
 // navigating back or picking another episode invalidates that view.
@@ -1610,6 +1716,10 @@ function closeModal() {
     dom.mainModal.classList.remove('modal-wide', 'modal-cinema');
     if (state.lastFocus?.focus) state.lastFocus.focus();
     state.lastFocus = null;
+    if (sharedOnLoad) {
+        sharedOnLoad = false;
+        restoreView();
+    }
 }
 
 if (dom.modalExpandBtn) {
@@ -1796,8 +1906,9 @@ function poster(item, eager = false) {
     const pick = featuredMatch(item);
     const urls = new Set();
     if (pick) urls.add(pick.poster);
-    const remote = safeRemoteUrl(item.poster || item.thumbnail || item.image);
-    if (remote) {
+    for (const raw of [item.poster || item.thumbnail || item.image, item.backdrop]) {
+        const remote = safeRemoteUrl(raw);
+        if (!remote) continue;
         const url = new URL(remote);
         if (url.origin !== location.origin) {
             if (url.protocol === 'https:' || location.protocol !== 'https:') urls.add(remote);
@@ -1843,7 +1954,9 @@ function titleCard(item, kind, index = 0) {
     const chapter = item.source === 'egydead' && ['season','episode'].includes(item.type) &&
         title.match(/^(.+) · Season (\d+)(?: · Episode (\d+))?$/);
     const label = chapter ? (chapter[3] ? `S${chapter[2]} E${chapter[3]}` : `Season ${chapter[2]}`) : item.type;
-    const details = kind === 'pick' ? (item.type === 'series' ? 'Season 1' : '') :
+    const pickLabel = /مدبلج/.test(item.name) ? 'Dubbed' :
+        item.type === 'series' && allPicks.includes(item) ? 'Season 1' : !year ? (item.type === 'series' ? 'Series' : 'Movie') : '';
+    const details = kind === 'pick' ? (pickLabel ? '<span>' + pickLabel + '</span>' : '') :
         `<span class="type-badge${chapter ? ' chapter-number' : ''}">${escapeHtml(label)}</span>`;
     info.innerHTML = `<strong dir="auto">${escapeHtml(chapter ? chapter[1] : title)}</strong>
         <span class="metadata">${year ? '<span>'+escapeHtml(year)+'</span>' : ''}${details}</span>`;
@@ -3167,8 +3280,6 @@ async function doSearch(push = true) {
     }));
 }
 
-restoreView();
-
 document.addEventListener('keydown', e => {
     if (dom.overlay.style.display === 'flex' || dom.drawer.classList.contains('active') ||
         dom.donationOverlay.classList.contains('active')) return;
@@ -3357,6 +3468,7 @@ function checkUrlParams() {
             state.activeItem = item;
             handleItemClick(item, item.type);
             showToast(`Opening shared title: ${item.name}`);
+            return true;
         }
     }
     
@@ -3367,6 +3479,7 @@ function checkUrlParams() {
         if (sharedFavs.length > 0) {
             window.history.replaceState({}, document.title, window.location.pathname);
             openImportDialog(sharedFavs);
+            return true;
         }
     }
 }
@@ -3375,5 +3488,7 @@ function checkUrlParams() {
 dom.shareModalBtn.onclick = shareActiveItem;
 dom.shareFavoritesBtn.onclick = shareFavoritesList;
 
-// Run URL parameter check on launch
-setTimeout(checkUrlParams, 500);
+// A shared title opens only its own provider. Load the mixed catalogue when
+// the viewer actually returns to the homepage.
+sharedOnLoad = checkUrlParams();
+if (!sharedOnLoad) restoreView();

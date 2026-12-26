@@ -4,7 +4,7 @@ import logging
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
-from itertools import islice
+from itertools import islice, zip_longest
 from urllib.parse import quote, unquote, urlsplit
 
 import httpx
@@ -60,7 +60,7 @@ def _loader(url, kind):
         raise CatalogueUnavailable("Invalid EgyDead website")
     endpoint = os.getenv("EGYDEAD_CATALOGUE_URL", "").rstrip("/")
     token = os.getenv("EGYDEAD_CATALOGUE_TOKEN")
-    if endpoint and token and kind in {"search", "title", "season", "episode"}:
+    if endpoint and token and kind in {"channel", "search", "title", "season", "episode"}:
         return _service_read(urlsplit(url).path, endpoint, token)
     soup = page(url, ORIGINS)
     for script in soup.find_all("script", src=False):
@@ -211,6 +211,28 @@ def cards(records):
             "type": "series" if title.get("is_series") else "movie", "source": "egydead",
         }
     return list(results.values())
+
+
+def homepage():
+    """Read the publisher's ranked and recently added titles in one request."""
+    data = _loader(BASE + "/", "channel")
+    sections = {}
+    for section in data["channel"]["content"]["data"]:
+        key = section.get("slug")
+        if key not in {"trending", "Movies", "series"}:
+            continue
+        picks = []
+        for record in section["content"]["data"][:20]:
+            if not isinstance(record, dict) or not isinstance(record.get("name"), str):
+                continue
+            for card in cards([record]):
+                card["backdrop"] = player_url(record.get("backdrop"), BASE)
+                card["summary"] = record.get("description")
+                card["runtime"] = record.get("runtime")
+                picks.append(card)
+        sections[key] = picks
+    rows = (sections.get(key, []) for key in ("trending", "Movies", "series"))
+    return [item for group in zip_longest(*rows) for item in group if item]
 
 
 def seasons(url):
