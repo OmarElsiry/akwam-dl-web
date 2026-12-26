@@ -16,6 +16,9 @@ import yt_dlp
 from .provider_links import log_provider_failure
 
 
+VIDARA_EMBED = re.compile(r'https://(?:vidara\.so|vidaraa\.cc)/e/[a-zA-Z0-9]{12}/?')
+
+
 @dataclass
 class ResolvedVideo:
     """Result of resolving an embed URL."""
@@ -125,7 +128,7 @@ class VideoResolver:
         """Resolve Vidara embed pages via their JSON stream endpoint."""
         parts = urlsplit(embed_url)
         host = (parts.hostname or '').lower().rstrip('.')
-        if host != 'vidara.to' and not host.endswith('.vidara.to'):
+        if host != 'vidara.to' and not host.endswith('.vidara.to') and not VIDARA_EMBED.fullmatch(embed_url):
             return None
         filecode = parts.path.rstrip('/').split('/')[-1]
         if not filecode or filecode in ('e', 'v', 'embed'):
@@ -138,6 +141,7 @@ class VideoResolver:
                 json={'filecode': filecode, 'device': 'web', 'codecs': {}},
                 headers={'Referer': embed_url, 'Origin': origin},
                 impersonate='chrome120',
+                allow_redirects=False,
                 timeout=10,
             )
             if resp.status_code != 200:

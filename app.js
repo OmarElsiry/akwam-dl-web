@@ -215,6 +215,11 @@ function isStreamtapePlayer(url) {
     return /^https:\/\/streamtape\.cc\/e\/[a-zA-Z0-9_-]{8,32}\/?$/.test(url);
 }
 
+function isVidaraPlayer(url) {
+    return new URL(url).hostname === 'vidara.to' ||
+        /^https:\/\/(?:vidara\.so|vidaraa\.cc)\/e\/[a-zA-Z0-9]{12}\/?$/.test(url);
+}
+
 function isFaselMovie(url) {
     return /^https:\/\/www\.faselhd\.si\/movie\/[a-z0-9-]{1,160}-[1-9]\d{0,9}\/$/.test(url);
 }
@@ -226,7 +231,7 @@ function isFaselPlayer(url) {
 
 function hasNativePlayer(url) {
     const {hostname, pathname} = new URL(url);
-    return hostname === 'mycima-my.com' || hostname === 'vidara.to' || isFaselPlayer(url) || isStreamtapePlayer(url) ||
+    return hostname === 'mycima-my.com' || isVidaraPlayer(url) || isFaselPlayer(url) || isStreamtapePlayer(url) ||
         (hostname === 'ok.ru' && /^\/videoembed\/\d+/.test(pathname)) ||
         (['hgcloud.to', 'streamwish.fun'].includes(hostname) && /^\/e\/[a-zA-Z0-9]{12}\/?$/.test(pathname)) ||
         (/^uqload\.(?:is|vc|bz|cx|com)$/.test(hostname) && /^\/(?:embed-|e\/)/.test(pathname));
@@ -261,7 +266,7 @@ function playableServers(data, pageUrl) {
         if (isFaselPlayer(url)) return 1;
         if (host === 'streamwish.fun' && hasNativePlayer(url)) return 1.05;
         if (isStreamtapePlayer(url)) return 1.1;
-        if (host === 'vidara.to') return 1.2;
+        if (isVidaraPlayer(url)) return 1.2;
         if (/(^|\.)uqload\./i.test(host)) return new URL(url).pathname.startsWith('/e/') ? 1.4 : 1;
         if (needsHostPage(url)) return 2;
         if (/(^|\.)vidmoly\./i.test(host)) return 3;

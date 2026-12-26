@@ -11,7 +11,7 @@ from . import catalogue_players, faselhd_archive, faselhd_si, mywecima, shahid4u
 from .egydead_api import ARCHIVE_HOSTS
 from .media_files import inspect_media
 from .provider_links import web_link
-from .video_resolver import media_extension
+from .video_resolver import VIDARA_EMBED, media_extension
 
 
 TITLE_HOSTS = {
@@ -102,6 +102,8 @@ def _priority(url):
         return 1
     if faselhd_si.WATCH.fullmatch(url) or streamtape.EMBED.fullmatch(url):
         return 1.5
+    if VIDARA_EMBED.fullmatch(url):
+        return 1.8
     if host.split('.')[0] in ('uqload', 'govid') or host in {'vidara.to', catalogue_players.PLAYER}:
         return 2
     if faselhd_si.EPISODE.fullmatch(url):

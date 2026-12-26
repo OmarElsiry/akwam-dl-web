@@ -1,7 +1,6 @@
 """Offline player checks for the public page layouts and CDN range handling."""
 import asyncio
 import json
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -714,26 +713,65 @@ def test_streamtape_requires_matching_player_and_media(monkeypatch):
     file_id = 'example123456'
     embed = 'https://streamtape.cc/e/' + file_id
     source = 'https://123.tapecontent.net/radosgw/' + file_id + '/media'
-    request = SimpleNamespace(resource_type='media', redirected_from=SimpleNamespace(
-        url='https://streamtape.cc/get_video?id=' + file_id))
-    response = SimpleNamespace(request=request, url=source, status=206, headers={'content-type': 'video/mp4'})
-    assert streamtape._media_response(response, file_id)
-    assert not streamtape._media_response(response, 'different')
-    for invalid in (source.replace('123.', 'bad.'), source.replace('.net', '.net.other.example'),
-                    source.replace('https:', 'http:'), source.replace(file_id, 'another')):
-        response.url = invalid
-        assert not streamtape._media_response(response, file_id)
-    response.url = source
-    request.redirected_from.url += 'wrong'
-    assert not streamtape._media_response(response, file_id)
-    with pytest.raises(CatalogueUnavailable):
-        asyncio.run(streamtape.media(embed + '?url=bad'))
+    link = 'https://streamtape.cc/get_video?id=' + file_id
+    redirect = source
+    content = b'\x00\x00\x00\x18ftypisom'
 
-    async def media(url):
+    async def read(url):
         assert url == embed
-        return source
+        return link
 
-    monkeypatch.setattr(streamtape, 'media', media)
+    async def check(request):
+        assert str(request.url) in (link, source)
+
+    def fetch(request):
+        assert request.headers['referer'] == embed and request.headers['range'] == 'bytes=0-65535'
+        if str(request.url) == link:
+            return httpx.Response(302, headers={'location': redirect})
+        return httpx.Response(206, content=content, headers={'content-type': 'video/mp4'})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(streamtape, '_source', read)
+    monkeypatch.setattr(streamtape, 'check_public_request', check)
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(fetch), **kw))
     decoded = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=embed)))
     assert decoded['ext'] == 'mp4'
     assert parse_qs(urlsplit(decoded['proxy_url']).query) == {'url': [source], 'referer': [embed]}
+    for invalid in (source.replace('123.', 'bad.'), source.replace('.net', '.net.other.example'),
+                    source.replace('https:', 'http:'), source.replace(file_id, 'another')):
+        redirect = invalid
+        with pytest.raises(CatalogueUnavailable):
+            asyncio.run(streamtape.media(embed))
+    redirect = source
+    content = b'<html>Not available</html>'
+    with pytest.raises(CatalogueUnavailable):
+        asyncio.run(streamtape.media(embed))
+    with pytest.raises(CatalogueUnavailable):
+        asyncio.run(streamtape.media(embed + '?url=bad'))
+    with pytest.raises(CatalogueUnavailable):
+        asyncio.run(streamtape._video_url(embed, file_id, link + 'wrong'))
+
+
+@pytest.mark.parametrize('host', ['vidara.so', 'vidaraa.cc', 'vidara.to'])
+def test_fasel_vidara_published_embed_uses_its_own_origin(host, monkeypatch):
+    from curl_cffi import requests as cffi_requests
+    from api.video_resolver import VideoResolver
+    page = f'https://{host}/e/abc123abcd45'
+    media = 'https://media.example/video/master.m3u8'
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        assert kwargs['headers']['Referer'] == page
+        assert kwargs['json']['filecode'] == 'abc123abcd45'
+        assert not kwargs['allow_redirects']
+        return httpx.Response(200, json={'streaming_url': media})
+
+    monkeypatch.setattr(cffi_requests, 'post', post)
+    resolver = VideoResolver()
+    assert resolver._resolve_vidara(page).url == media
+    assert resolver._resolve_vidara(page.replace(host, host + '.other.example')) is None
+    if host != 'vidara.to':
+        for invalid in (page + '?file=123', page + '/more', page.replace('https:', 'http:')):
+            assert resolver._resolve_vidara(invalid) is None
+    assert calls == [f'https://{host}/api/stream']

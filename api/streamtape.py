@@ -1,5 +1,6 @@
-"""Read a FaselHD-listed Streamtape player's own MP4 response."""
+"""Read a FaselHD-listed Streamtape player's own MP4 source."""
 import asyncio
+import logging
 import re
 from urllib.parse import parse_qs, urlsplit
 
@@ -12,67 +13,87 @@ from .serverless_browser import launch_options
 
 EMBED = re.compile(r'https://streamtape\.cc/e/([A-Za-z0-9_-]{8,32})/?')
 _CDN = re.compile(r'[0-9]{1,20}\.tapecontent\.net')
+_slots = asyncio.Semaphore(2)
+_log = logging.getLogger(__name__)
 
 
-def _media_response(response, file_id):
-    """Only accept a media request for this file redirected by the player."""
-    if response.status not in (200, 206) or response.request.resource_type != 'media':
-        return False
-    parts = urlsplit(response.url)
-    if (parts.scheme != 'https' or not _CDN.fullmatch(parts.netloc)
-            or not parts.path.startswith(f'/radosgw/{file_id}/')
-            or response.headers.get('content-type', '').split(';')[0].lower() != 'video/mp4'):
-        return False
-    previous = response.request.redirected_from
-    if not previous:
-        return False
-    ref = urlsplit(previous.url)
-    return (ref.scheme == 'https' and ref.netloc == 'streamtape.cc' and ref.path == '/get_video'
-            and parse_qs(ref.query).get('id') == [file_id])
+async def _video_url(page, file_id, source):
+    """Follow the player's media redirect only for the requested video."""
+    ref = urlsplit(source)
+    if not (ref.scheme == 'https' and ref.netloc == 'streamtape.cc' and ref.path == '/get_video'
+            and parse_qs(ref.query).get('id') == [file_id]):
+        raise CatalogueUnavailable('Unexpected Streamtape file')
+    headers = {'Referer': page, 'Origin': 'https://streamtape.cc', 'Range': 'bytes=0-65535'}
+    async with httpx.AsyncClient(follow_redirects=False, timeout=5, headers=headers,
+                                 event_hooks={'request': [check_public_request]}) as client:
+        async with client.stream('GET', source) as response:
+            target = response.headers.get('location', '')
+            parts = urlsplit(target)
+            if (response.status_code not in (301, 302, 303, 307, 308) or parts.scheme != 'https'
+                    or not _CDN.fullmatch(parts.netloc) or not parts.path.startswith(f'/radosgw/{file_id}/')):
+                _log.warning('Streamtape did not return a matching file (HTTP %d)', response.status_code)
+                raise CatalogueUnavailable('Unexpected Streamtape redirect')
+        async with client.stream('GET', target) as response:
+            if (response.status_code in (200, 206)
+                    and response.headers.get('content-type', '').split(';')[0].lower() == 'video/mp4'
+                    and (await anext(response.aiter_bytes(12), b''))[4:8] == b'ftyp'):
+                return target
+            _log.warning('Streamtape did not return MP4 data (HTTP %d)', response.status_code)
+            raise CatalogueUnavailable('Unavailable Streamtape media')
+
+
+async def _source(url):
+    from playwright.async_api import TimeoutError as PlaywrightTimeout, async_playwright
+
+    async def restrict(route):
+        parts = urlsplit(route.request.url)
+        # Read the video element first. The worker checks the redirect and
+        # file bytes itself, without requiring a browser MP4 decoder.
+        if (parts.scheme == 'https' and parts.netloc in ('streamtape.cc', 'thumb.tapecontent.net')
+                and route.request.resource_type != 'media'):
+            await route.continue_()
+        else:
+            await route.abort()
+
+    options = await asyncio.to_thread(launch_options)
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(**options, timeout=7000)
+        try:
+            tab = await browser.new_page(accept_downloads=False, service_workers='block')
+            await tab.context.route('**/*', restrict)
+            document = await tab.goto(url, wait_until='domcontentloaded', timeout=7000)
+            if not document or not document.ok or tab.url != url:
+                _log.warning('Streamtape player unavailable (HTTP %s)', document and document.status)
+                raise CatalogueUnavailable('Streamtape player unavailable')
+            video = tab.locator('video#mainvideo')
+            await video.wait_for(state='visible', timeout=3000)
+            box = await video.bounding_box()
+            if not box:
+                raise CatalogueUnavailable('Streamtape player unavailable')
+            # Some pages show a play overlay before the video controls.
+            for _ in range(2):
+                await tab.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+                try:
+                    await tab.wait_for_function('document.querySelector("#mainvideo").src', timeout=1800)
+                    return await video.evaluate('v => v.currentSrc || v.src')
+                except PlaywrightTimeout:
+                    continue
+            raise CatalogueUnavailable('No Streamtape media was published')
+        finally:
+            await browser.close()
 
 
 async def media(url):
     match = EMBED.fullmatch(url)
     if not match:
         raise CatalogueUnavailable('Invalid Streamtape player')
-    from playwright.async_api import TimeoutError as PlaywrightTimeout, async_playwright
-
-    async def restrict(route):
-        parts = urlsplit(route.request.url)
-        if parts.scheme == 'https' and (
-                parts.netloc in ('streamtape.cc', 'thumb.tapecontent.net') or _CDN.fullmatch(parts.netloc)):
-            await route.continue_()
-        else:
-            await route.abort()
-
-    async with asyncio.timeout(19):
-        options = await asyncio.to_thread(launch_options)
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(**options, timeout=7000)
-            try:
-                tab = await browser.new_page(accept_downloads=False, service_workers='block')
-                await tab.context.route('**/*', restrict)
-                document = await tab.goto(url, wait_until='domcontentloaded', timeout=7000)
-                if not document or not document.ok or tab.url != url:
-                    raise CatalogueUnavailable('Streamtape player unavailable')
-                video = tab.locator('video#mainvideo')
-                await video.wait_for(state='visible', timeout=3000)
-                async with tab.expect_response(
-                        lambda r: _media_response(r, match[1]) and r.frame == tab.main_frame,
-                        timeout=8000) as pending:
-                    # Click the visible play control over the centre of the video.
-                    box = await video.bounding_box()
-                    if not box:
-                        raise CatalogueUnavailable('Streamtape player unavailable')
-                    for _ in range(2):
-                        await tab.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
-                        try:
-                            await tab.wait_for_function('document.querySelector("#mainvideo").currentSrc', timeout=1400)
-                            break
-                        except PlaywrightTimeout:
-                            pass
-                source = (await pending.value).url
-                await check_public_request(httpx.Request('GET', source))
-                return source
-            finally:
-                await browser.close()
+    stage = 'player'
+    try:
+        async with asyncio.timeout(22), _slots:
+            source = await _source(url)
+            stage = 'file'
+            return await _video_url(url, match[1], source)
+    except Exception as exc:
+        # Never log the temporary media URL or the player's request parameters.
+        _log.warning('Streamtape %s failed (%s)', stage, type(exc).__name__)
+        raise
