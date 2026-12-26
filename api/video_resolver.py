@@ -27,6 +27,7 @@ class ResolvedVideo:
     formats: Optional[List[Dict]] = None  # All available formats
     media_referer: Optional[str] = None
     media_cookies: Optional[List[Dict]] = None
+    preloaded_playlists: Optional[Dict[str, str]] = None
 
 
 def media_extension(url):

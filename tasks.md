@@ -4,6 +4,10 @@ The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Third-part
 
 ## FaselHD episode sources · 26 December 2026
 
+- [x] Play and seek all 40 episodes of *The Boys* on production with no requests to the EgyDead backup. Open all five season exports and check that each of the 40 links returns at least 64 KiB of video with an attachment filename.
+- [x] Seek to 1:32 and play past 2:02 on the 11 episodes that previously needed the backup. FaselHD listed StreamWish for S3E2, S3E7 and S5E5. The other eight used its VidCore player for S1E8, S2E6, S3E8, S4E4, S5E1, S5E2, S5E4 and S5E6.
+- [x] Select 720p on S5E4, seek near the end, and check the player download. The first 2 MiB contained 1728 × 720 H.264 video and AAC audio. FFmpeg decoded a video frame from the sample.
+
 Episodes use players listed by FaselHD. When the original players expire, the app checks the matching subtitled series on FaselHD by title and year, then verifies the series ID, season and episode before opening VidCore. StreamWish playback uses the listed file's own watch page. Only movie listings can offer an explicitly labeled EgyDead backup.
 
 The Vercel build bundles a pinned Linux Chromium package with `python scripts/build_browser.py`. For local development use `python -m playwright install chromium` after installing the Python dependencies. The episode check fails if FaselHD requests the backup. Add `--play-for 30` to verify playback across multiple fragments after seeking.

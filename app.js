@@ -379,7 +379,8 @@ function adaptiveQualities(wrap, video, Hls) {
         if (isFaselEpisodePlayer(wrap.querySelector('.player-resolve-btn')?.dataset.src)) {
             // Keep automatic playback manageable on mobile. Larger editions
             // remain available through the manual quality picker.
-            const cap = data.levels.findIndex(level => level.height === 1080);
+            const targetHeight = matchMedia('(max-width: 700px)').matches || navigator.connection?.saveData ? 720 : 1080;
+            const cap = data.levels.findIndex(level => level.height === targetHeight);
             if (cap >= 0) hls.autoLevelCapping = cap;
         }
         if (heights.length < 2) return;
@@ -731,16 +732,41 @@ async function requestVideoDownload(path, status, wrap, title = dom.modalTitle.t
     setTimeout(() => target.remove(), 120000);
 }
 
-async function resolvePlayerMedia(wrap, embedUrl, referer, controller) {
+// The resolver can supply the same playlists the HLS loader would fetch
+// individually. All video fragments still use the normal network loader.
+function faselPlaylistLoader(Hls, playlists) {
+    return class extends Hls.DefaultConfig.loader {
+        load(context, config, callbacks) {
+            const url = new URL(context.url, location.href);
+            const data = url.origin === location.origin && playlists[url.pathname + url.search];
+            if (typeof data !== 'string' || !data.startsWith('#EXTM3U')) {
+                return super.load(context, config, callbacks);
+            }
+            this.context = context;
+            const stats = this.stats;
+            stats.loading.start = performance.now();
+            queueMicrotask(() => {
+                if (stats.aborted || !this.context) return;
+                stats.loading.first = stats.loading.end = performance.now();
+                stats.loaded = stats.total = data.length;
+                callbacks.onSuccess({url: context.url, data, code: 200}, stats, context, null);
+            });
+        }
+    };
+}
+
+async function resolvePlayerMedia(wrap, embedUrl, referer, controller, downloadOnly) {
     if (wrap._filePath) {
         const path = wrap._filePath;
         return { url: embedUrl, proxy_url: path, download_url: path, ext: 'mp4' };
     }
     const cached = wrap._cachedMedia;
     if (cached?.source === embedUrl && Date.now() - cached.at < 60000) return cached.data;
+    const request = {url: embedUrl, referer: referer || null};
+    if (!downloadOnly && isFaselEpisodePlayer(embedUrl) && window.MediaSource) request.preload_playlists = true;
     const response = await fetch('/api/resolve-embed', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: embedUrl, referer: referer || null }),
+        body: JSON.stringify(request),
         signal: controller.signal
     });
     const data = await response.json();
@@ -833,7 +859,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
     if (faselEpisode && !downloadOnly) status.textContent = 'Checking the FaselHD stream…';
     const timeout = setTimeout(() => controller.abort(), faselEpisode ? 28000 : quickFallback ? 9000 : 35000);
     try {
-        const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller);
+        const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller, downloadOnly);
         if (wrap._resolveController !== controller || button.dataset.src !== embedUrl) return;
         if (downloadOnly) {
             requestVideoDownload(data.download_url, status, wrap);
@@ -971,6 +997,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             if (!Hls.isSupported()) throw new Error('HLS is not supported in this browser');
             const options = {enableWorker: true};
             if (faselEpisode) {
+                if (data.playlists) options.pLoader = faselPlaylistLoader(Hls, data.playlists);
                 // A new worker may have to load the player before serving a playlist.
                 for (const policy of ['manifestLoadPolicy', 'playlistLoadPolicy']) {
                     const defaults = Hls.DefaultConfig[policy].default;

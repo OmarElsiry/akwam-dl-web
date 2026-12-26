@@ -25,7 +25,8 @@ def check_provider_referers_reach_direct_player():
     source = Path(__file__).with_name("app.js").read_text(encoding="utf-8")
     assert 'data-referer="${escapeHtml(referer)}"' in source
     assert "const referer = safeRemoteUrl(button.dataset.referer);" in source
-    assert "JSON.stringify({ url: embedUrl, referer: referer || null })" in source
+    assert "const request = {url: embedUrl, referer: referer || null};" in source
+    assert "body: JSON.stringify(request)" in source
     for source_name in ('akwam', 'egyDead', 'faselhd', 'wecima', 'sahid4u', 'royaldrama'):
         assert f"renderWatchPanel('{source_name}'" in source
     assert "renderPlayerFrame(frameId, servers[0].url, item.name, pageUrl" in source

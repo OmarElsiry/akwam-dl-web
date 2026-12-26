@@ -276,6 +276,7 @@ def test_fasel_uses_current_episode_stream(fasel_http):
     assert parse_qs(urlsplit(result['proxy_url']).query) == {'page': [FASEL_PAGE], 'height': ['0']}
     assert result['download_url'].startswith('/api/download/faselhd/episode?')
     assert 'temporary' not in str(result)
+    assert 'playlists' not in result
     master = asyncio.run(index.faselhd_playlist(FASEL_PAGE))
     assert b'/api/faselhd/playlist?' in master.body and b'height=720' in master.body
     assert b'temporary' not in master.body
@@ -283,6 +284,10 @@ def test_fasel_uses_current_episode_stream(fasel_http):
     faselhd_si._sources.clear()
     response = asyncio.run(index.faselhd_playlist(FASEL_PAGE, 720))
     assert response.body.count(b'/api/hls-seg?') == 2
+    preload = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=FASEL_PAGE, preload_playlists=True)))
+    assert preload['playlists'] == {result['proxy_url']: master.body.decode(),
+                                    index._fasel_playlist_url(FASEL_PAGE, 720): response.body.decode()}
+    assert 'temporary' not in str(preload)
     with pytest.raises(HTTPException, match='no longer available'):
         asyncio.run(index.faselhd_playlist(FASEL_PAGE, 480))
     request = Request({'type': 'http', 'headers': []})
@@ -301,6 +306,15 @@ def test_fasel_uses_current_episode_stream(fasel_http):
     for invalid in [b'\x00\x00\x15\xef\xbf\xbdmoof', b'<html>gone</html>']:
         fasel_http[url] = invalid
         assert asyncio.run(index.hls_segment(url, request, FASEL_REF)).status_code == 422
+
+
+@pytest.mark.parametrize('invalid', [b'<html>Offline</html>', b'\x00\x00\x00\x08moof' + b'0' * 65536,
+                                    b'#EXTM3U\n#EXTINF:6,\npart.m4s\n'])
+def test_fasel_preload_keeps_regular_playlist_url_when_rendition_is_unavailable(fasel_http, invalid):
+    fasel_http[FASEL_VARIANT] = invalid
+    result = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=FASEL_PAGE, preload_playlists=True)))
+    assert list(result['playlists']) == [result['proxy_url']]
+    assert index._fasel_playlist_url(FASEL_PAGE, 720) in result['playlists'][result['proxy_url']]
 
 
 def test_fasel_file_inspects_media_after_init(fasel_http):

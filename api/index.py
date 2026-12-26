@@ -132,6 +132,7 @@ class LinkRequest(BaseModel):
 
 class ResolveEmbedRequest(BaseModel):
     url: str
+    preload_playlists: bool = False
     quality: Optional[str] = None  # 'best', '1080p', '720p', '480p'
     # Forwarded end-user session (from the partner site) so gated players
     # (Mixdrop / vinovo / shaaheid4u) can load their source server-side.
@@ -843,7 +844,9 @@ async def _resolve_video(req: ResolveEmbedRequest):
             return ResolvedVideo(url=req.url, ext='mp4', media_referer=ref), True
         if embed_hostname == 'www.faselhd.si':
             source = await faselhd_si.playlist(req.url)
-            return ResolvedVideo(url=source.master, ext='m3u8', media_referer=source.ref), True
+            playlists = await _fasel_preload(req.url, source) if req.preload_playlists else None
+            return ResolvedVideo(url=source.master, ext='m3u8', media_referer=source.ref,
+                                 preloaded_playlists=playlists), True
         lookup = catalogue_players.resolver(req.url)
         if lookup:
             if asyncio.iscoroutinefunction(lookup):
@@ -916,6 +919,8 @@ async def resolve_embed(req: ResolveEmbedRequest):
             response['proxy_url'] = _fasel_playlist_url(req.url)
             response['url'] = response['proxy_url']
             response['download_url'] = '/api/download/faselhd/episode?' + _up.urlencode({'page': req.url})
+            if result.preloaded_playlists:
+                response['playlists'] = result.preloaded_playlists
             return response
         if embed:
             # A download can land on a different serverless instance. This
@@ -1449,6 +1454,41 @@ def _fasel_playlist_url(page, height=0):
     return '/api/faselhd/playlist?' + _up.urlencode({'page': page, 'height': height})
 
 
+def _fasel_master(page, source, variants):
+    targets = {url: _fasel_playlist_url(page, h) for h, url in variants.items()}
+    return _rewrite_hls_to(source.text, source.master, targets.__getitem__)
+
+
+async def _fasel_rendition(url, ref):
+    headers = _file_headers(ref, 'https://' + _up.urlsplit(ref).netloc)
+    return await _fasel_segment(url, ref, {**headers, 'Accept-Encoding': 'identity'}, playlist=True)
+
+
+async def _fasel_preload(page, source):
+    """Send startup playlists together while this worker has the player open.
+
+    A separate HTTP request can otherwise start another cold browser for
+    each playlist. Missing, slow or oversized renditions use the normal URL.
+    """
+    variants = source.variants()
+    cached = {_fasel_playlist_url(page): _fasel_master(page, source, variants)}
+
+    async def load(height):
+        try:
+            async with asyncio.timeout(3):
+                response = await _fasel_rendition(variants[height], source.ref)
+                if (response.status_code == 200 and response.media_type == _HLS_SEG_CT
+                        and len(response.body) <= 512 * 1024):
+                    text = response.body.decode()
+                    if '#EXT-X-ENDLIST' in text:
+                        cached[_fasel_playlist_url(page, height)] = text
+        except (HTTPException, httpx.HTTPError, TimeoutError, ValueError):
+            pass
+
+    await asyncio.gather(*(load(h) for h in (480, 720, 1080) if h in variants))
+    return cached
+
+
 @app.get('/api/download/faselhd/episode')
 async def faselhd_file(page: str, filename: str = 'video', height: int = 0):
     if not faselhd_si.EPISODE.fullmatch(page) or not 0 <= height <= 8640:
@@ -1468,10 +1508,8 @@ async def faselhd_playlist(page: str, height: int = 0):
         if height:
             if height not in variants:
                 raise HTTPException(404, 'This quality is no longer available')
-            headers = _file_headers(source.ref, 'https://' + _up.urlsplit(source.ref).netloc)
-            return await _fasel_segment(variants[height], source.ref, {**headers, 'Accept-Encoding': 'identity'})
-        targets = {url: _fasel_playlist_url(page, h) for h, url in variants.items()}
-        text = _rewrite_hls_to(source.text, source.master, targets.__getitem__)
+            return await _fasel_rendition(variants[height], source.ref)
+        text = _fasel_master(page, source, variants)
         return Response(text, media_type=_HLS_SEG_CT, headers={'Cache-Control': 'no-store'})
     except HTTPException:
         raise
@@ -1479,7 +1517,7 @@ async def faselhd_playlist(page: str, height: int = 0):
         raise HTTPException(502, 'FaselHD playlist unavailable') from exc
 
 
-async def _fasel_segment(url, ref, headers):
+async def _fasel_segment(url, ref, headers, *, playlist=False):
     """Forward fMP4 init and media fragments without buffering whole 4K segments."""
     if not faselhd_si.PLAYER.fullmatch(ref) or not url.startswith('https://'):
         raise HTTPException(400, 'Invalid FaselHD episode')
@@ -1505,7 +1543,7 @@ async def _fasel_segment(url, ref, headers):
             text = body.decode('utf-8-sig', 'replace')
             return Response(_rewrite_hls(text, url, ref), media_type=_HLS_SEG_CT, headers=out)
 
-        if response.status_code == 200 and file_type(head) != 'mp4':
+        if playlist or (response.status_code == 200 and file_type(head) != 'mp4'):
             return Response(status_code=422, headers=out)
         if response.headers.get('content-range'):
             out['Content-Range'] = response.headers['content-range']
