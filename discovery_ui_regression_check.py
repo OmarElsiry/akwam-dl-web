@@ -2,7 +2,7 @@
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -70,7 +70,7 @@ class Catalogue:
 
     def respond(self, route):
         url = urlsplit(route.request.url)
-        if url.hostname == 'img.test':
+        if url.hostname in ('img.test', 'images.metahub.space', 'img-akwam.dl365s.com'):
             return route.fulfill(path=ROOT / 'artwork/227-poster.jpg')
         if url.hostname != 'app.test':
             return route.abort()
@@ -180,56 +180,148 @@ def live_pages(browser):
     site.close()
 
 
-def slow_artwork(browser):
+def slow_artwork(browser, *, legacy=False):
+    site = Catalogue(browser)
+    page = site.page
+    if legacy:
+        page.add_init_script('delete window.IntersectionObserver')
+    held, retries, own_art = [], [], []
+    listing = site.listing
+
+    def unique_posters(key):
+        data = listing(key)
+        for name, section in data['sections'].items():
+            for n, item in enumerate(section['items']):
+                item['poster'] = f'https://faselhd.online/public/upload/cover/{key}-{name}-{n}.webp'
+        return data
+
+    def resize(route):
+        url = urlsplit(route.request.url)
+        params = parse_qs(url.query)
+        retries.append(params['url'][0])
+        assert params['output'] == ['webp']
+        assert 'referer' not in route.request.headers
+        route.fulfill(path=ROOT / 'artwork/227-poster.jpg')
+
+    site.listing = unique_posters
+    page.on('request', lambda r: own_art.append(r.url) if r.url.startswith(
+        (SITE + 'api/proxy-image', SITE + 'artwork/')) else None)
+    page.route('https://faselhd.online/public/upload/cover/**', held.append)
+    page.route('https://images.weserv.nl/**', resize)
+    page.set_viewport_size({'width': 1280, 'height': 850})
+    page.goto(SITE, wait_until='domcontentloaded')
+    expect(page.locator('.steps button')).to_have_count(6)
+    movies = page.locator('[data-section=movies] .poster')
+    series = page.locator('[data-section=series] .poster')
+    expect(movies.first).to_be_in_viewport()
+    expect(series.first).not_to_be_in_viewport()
+    page.wait_for_function("document.querySelectorAll('.pick').length === 54")
+    page.clock.fast_forward(200)
+    assert 0 < len(held) <= 8, 'Only the banner and visible movie posters should start'
+    assert not retries and not own_art
+    old = page.evaluate("discovery.selection().featured[0].poster")
+    page.get_by_role('button', name='Next featured movie').click()
+    page.clock.fast_forward(1800)
+    expect(page.locator('.feature-cover')).to_be_visible()
+    expect(movies.first.locator('img').first).to_be_visible()
+    assert retries and old not in retries
+    assert not any('-series-' in url for url in retries)
+    assert not own_art
+    # Prefer the working rendition for a short time on this device.
+    series.first.scroll_into_view_if_needed()
+    expect(series.first.locator('img').first).to_be_visible()
+    assert any('-series-' in url for url in retries)
+    assert not any('-series-' in route.request.url for route in held)
+    page.unroute('https://faselhd.online/public/upload/cover/**')
+    for route in held:
+        route.fulfill(path=ROOT / 'artwork/227-poster.jpg')
+    assert page.locator('.backdrop img').first.get_attribute('src').startswith('https://images.weserv.nl/')
+    page.route('https://faselhd.online/public/upload/cover/**',
+               lambda r: r.fulfill(path=ROOT / 'artwork/227-poster.jpg'))
+    # The preference must expire even if every subsequent resized image worked.
+    page.clock.fast_forward(5 * MINUTE + 500)
+    page.locator('#navigation [data-view=series]').click()
+    first = page.locator('.pick img').first
+    expect(first).to_be_visible()
+    assert first.get_attribute('src').startswith('https://faselhd.online/')
+    assert not own_art
+    site.close()
+
+
+def device_artwork(browser):
+    site = Catalogue(browser)
+    page = site.page
+    images = []
+    page.on('request', lambda r: images.append(r.url) if r.resource_type == 'image' else None)
+    page.route('https://faselhd.online/**', lambda r: r.abort())
+    page.route('https://images.weserv.nl/**', lambda r: r.abort())
+    site.down.update(LISTINGS)
+    page.goto(SITE)
+    expect(page.locator('.film-logo')).to_be_visible()
+    expect(page.locator('.pick').first.locator('img').first).to_be_visible()
+    assert not any(url.startswith((SITE + 'api/proxy-image', SITE + 'artwork/')) for url in images)
+    assert all(url.startswith('https://') and not url.startswith(SITE)
+               for url in page.evaluate('allPicks.flatMap(i=>[i.poster,i.backdrop,i.logo].filter(Boolean))'))
+    assert not any(url.startswith(SITE + 'static/') for url in images)
+    page.route('**/static/*.jpg', lambda r: r.fulfill(path=ROOT / 'artwork/227-poster.jpg'))
+    page.locator('#donateBtn').click()
+    expect(page.locator('.donation-qr[src]')).to_have_count(2)
+    page.locator('#closeDonation').click()
+    page.goto(SITE + '?source=faselhd&q=match')
+    images.clear()
+
+    def show(url, fallback=None):
+        page.evaluate("""([url, extra]) => {
+            const item = {name:'Cover test',type:'movie',poster:url,thumbnail:extra};
+            document.getElementById('resultsGrid').replaceChildren(poster(item));
+        }""", [url, fallback])
+
+    original = 'https://faselhd.online/public/upload/cover/example.webp'
+    show(original, 'https://img.test/match.jpg')
+    expect(page.locator('#resultsGrid img').first).to_be_visible()
+    assert 'https://img.test/match.jpg' in images
+    assert not any(url.startswith(SITE) for url in images), images
+    images.clear()
+    # User-provided signed or unfamiliar addresses must never be given to a resizer.
+    for url in [original + '?token=private', 'https://unknown.test/poster.webp',
+                SITE + 'api/proxy-image?url=https://img.test/photo.jpg', '/artwork/227-poster.jpg']:
+        show(url)
+        expect(page.locator('#resultsGrid .missing-art')).to_have_text('Cover test')
+    assert not any(url.startswith((SITE, 'https://images.weserv.nl/')) for url in images), images
+    site.close()
+
+
+def artwork_recovery(browser):
     site = Catalogue(browser)
     page = site.page
     held, retries = [], []
 
-    def proxy(route):
+    def unavailable(route):
         retries.append(route.request.url)
-        route.fulfill(path=ROOT / 'artwork/227-poster.jpg')
+        route.abort()
 
-    page.route('https://img.test/**', held.append)
-    page.route('**/api/proxy-image?*', proxy)
-    page.set_viewport_size({'width': 1280, 'height': 850})
-    page.goto(SITE, wait_until='domcontentloaded')
-    expect(page.locator('.steps button')).to_have_count(6)
-    movies = page.locator('[data-section=movies] .pick img')
-    series = page.locator('[data-section=series] .pick img')
-    banner = page.locator('.backdrop img').first
-    expect(movies.first).to_be_in_viewport()
-    expect(series.first).not_to_be_in_viewport()
-    page.clock.fast_forward(3500)
-    assert held and not retries
-    page.get_by_role('button', name='Next featured movie').click()
-    expect(banner).to_be_in_viewport()
-    page.clock.fast_forward(3500)
-    page.wait_for_function("document.querySelector('[data-section=movies] .pick img').naturalWidth > 0")
-    assert retries and movies.first.get_attribute('src').startswith('/api/proxy-image?')
-    # Switching slides cancels the old deadline. Hidden and off-screen
-    # posters should continue to use their original, lazily loaded URL.
-    for img in [banner, movies.last, series.first]:
-        assert img.get_attribute('src').startswith('https://img.test/')
-    page.clock.fast_forward(3500)
-    expect(page.locator('.feature-cover')).to_be_visible()
-    assert banner.get_attribute('src').startswith('/api/proxy-image?')
-    series.first.scroll_into_view_if_needed()
-    expect(series.first).to_be_in_viewport()
-    page.evaluate("window.scrollTo({top:0, behavior:'instant'})")
-    expect(series.first).not_to_be_in_viewport()
-    page.clock.fast_forward(2000)
-    assert series.first.get_attribute('src').startswith('https://img.test/')
-    series.first.scroll_into_view_if_needed()
-    expect(series.first).to_be_in_viewport()
-    # Recover other images from the same host without another six-second stall.
-    page.clock.fast_forward(2000)
-    page.wait_for_function("document.querySelector('[data-section=series] .pick img').naturalWidth > 0", timeout=1800)
-    assert series.first.get_attribute('src').startswith('/api/proxy-image?')
-    assert movies.last.get_attribute('src').startswith('https://img.test/')
-    page.unroute('https://img.test/**')
-    for route in held:
-        route.fulfill(path=ROOT / 'artwork/227-poster.jpg')
-    assert banner.get_attribute('src').startswith('/api/proxy-image?')
+    page.add_init_script("""Object.defineProperty(window, 'sessionStorage',
+        {get() {throw new DOMException('Storage unavailable', 'SecurityError')}})""")
+    page.route('https://mywecima1.homes/**', held.append)
+    page.route('https://images.weserv.nl/**', unavailable)
+    page.goto(SITE + '?source=faselhd&q=match')
+    expect(page.locator('.result-item')).to_have_count(1)
+    original = 'https://mywecima1.homes/uploads/thumbs/still.jpg'
+    with page.expect_request(original):
+        page.evaluate("""url => document.querySelector('#resultsGrid').replaceChildren(
+            poster({name:'Wide still',type:'movie',poster:url}))""", original)
+    frame = page.locator('#resultsGrid .poster')
+    expect(frame).to_be_in_viewport()
+    with page.expect_event('requestfailed', predicate=lambda req: req.url.startswith('https://images.weserv.nl/')):
+        page.clock.fast_forward(1500)
+    assert len(held) == len(retries) == 1
+    # A slow original must still win if the alternative fails first.
+    held.pop().fulfill(path=ROOT / 'artwork/tt1877830-background.jpg')
+    expect(frame.locator('img')).to_be_visible()
+    expect(frame.locator('img')).to_have_attribute('src', original)
+    expect(frame.locator('img')).to_have_css('object-fit', 'contain')
+    expect(frame.locator('canvas')).to_have_count(1)
+    assert not held and not site.details
     site.close()
 
 
@@ -362,6 +454,9 @@ def run():
         browser = pw.chromium.launch()
         live_pages(browser)
         slow_artwork(browser)
+        slow_artwork(browser, legacy=True)
+        device_artwork(browser)
+        artwork_recovery(browser)
         daily_rotation(browser)
         refresh_and_recover(browser)
         search_isolation(browser)

@@ -3,7 +3,6 @@ import re
 from contextlib import AsyncExitStack
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
@@ -54,7 +53,6 @@ import time
 app = FastAPI(title="Vortex Media API")
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-app.mount("/artwork", StaticFiles(directory=os.path.join(PROJECT_ROOT, "artwork")), name="artwork")
 PUBLIC_ASSETS = {
     "hls-1.6.13.min.js": "vendor/hls-1.6.13.min.js",
     "binance id  425075013.jpg": "binance id  425075013.jpg",
@@ -65,53 +63,40 @@ PUBLIC_ASSETS = {
 async def read_root():
     return os.path.join(os.path.dirname(__file__), "..", "index.html")
 
+# The HTML supplies a new URL when an asset changes. Unversioned requests
+# must revalidate, as must the service worker that handles browser downloads.
 @app.get("/style.css")
-async def get_css():
-    return FileResponse(os.path.join(PROJECT_ROOT, "style.css"), headers={"Cache-Control": "no-cache"})
-
 @app.get("/app.js")
-async def get_js():
-    return FileResponse(os.path.join(PROJECT_ROOT, "app.js"), headers={"Cache-Control": "no-cache"})
-
 @app.get("/downloads.js")
-async def get_downloads_js():
-    return FileResponse(os.path.join(PROJECT_ROOT, "downloads.js"), headers={"Cache-Control": "no-cache"})
+@app.get("/catalog.js")
+@app.get("/discovery.js")
+@app.get("/akwam-worker.js")
+@app.get("/sahid4u-worker.js")
+@app.get("/faselhd-worker.js")
+async def browser_asset(request: Request, v: str = ""):
+    filename = request.scope["route"].path.lstrip("/")
+    cache = "public, max-age=604800, immutable" if re.fullmatch(r"\d{8}-\d+", v) else "no-cache"
+    return FileResponse(os.path.join(PROJECT_ROOT, filename), headers={"Cache-Control": cache})
+
 
 @app.get("/download-worker.js")
 async def get_download_worker():
     return FileResponse(os.path.join(PROJECT_ROOT, "download-worker.js"), media_type="text/javascript",
                         headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/api/akwam-stream"})
 
-@app.get("/catalog.js")
-async def get_catalog():
-    return FileResponse(os.path.join(PROJECT_ROOT, "catalog.js"))
-
-@app.get("/discovery.js")
-async def get_discovery_js():
-    return FileResponse(os.path.join(PROJECT_ROOT, "discovery.js"), headers={"Cache-Control": "no-cache"})
-
-@app.get("/akwam-worker.js")
-async def get_worker_js():
-    return FileResponse(os.path.join(os.path.dirname(__file__), "..", "akwam-worker.js"))
-
-@app.get("/sahid4u-worker.js")
-async def get_sahid4u_worker_js():
-    return FileResponse(os.path.join(os.path.dirname(__file__), "..", "sahid4u-worker.js"))
-
-@app.get("/faselhd-worker.js")
-async def get_faselhd_worker_js():
-    return FileResponse(os.path.join(os.path.dirname(__file__), "..", "faselhd-worker.js"))
 
 @app.get("/favicon.svg")
 async def get_favicon():
-    return FileResponse(os.path.join(PROJECT_ROOT, "favicon.svg"))
+    return FileResponse(os.path.join(PROJECT_ROOT, "favicon.svg"), headers={"Cache-Control": "public, max-age=86400"})
+
 
 @app.get("/static/{filename:path}")
 async def get_public_asset(filename: str):
     asset = PUBLIC_ASSETS.get(filename)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
-    return FileResponse(os.path.join(PROJECT_ROOT, asset))
+    cache = "public, max-age=31536000, immutable" if filename == "hls-1.6.13.min.js" else "public, max-age=86400"
+    return FileResponse(os.path.join(PROJECT_ROOT, asset), headers={"Cache-Control": cache})
 
 
 # Enable CORS for frontend interaction
@@ -1874,56 +1859,6 @@ def _rewrite_hls(text: str, manifest_url: str, embed_referer: str) -> str:
         + "&ref=" + _up.quote(embed_referer, safe=""),
     )
 
-
-# ------------------------------------------------------------------ #
-#  Image Proxy (for CORS-blocked thumbnails)
-# ------------------------------------------------------------------ #
-
-def _poster_type(data):
-    if data.startswith(b'\xff\xd8\xff'):
-        return 'image/jpeg'
-    if data.startswith(b'\x89PNG\r\n\x1a\n'):
-        return 'image/png'
-    if data.startswith(b'RIFF') and data[8:12] == b'WEBP':
-        return 'image/webp'
-    if data.startswith((b'GIF87a', b'GIF89a')):
-        return 'image/gif'
-    if data[4:12] in (b'ftypavif', b'ftypavis'):
-        return 'image/avif'
-    return None
-
-
-@app.get("/api/proxy-image")
-async def proxy_image(url: str):
-    """Retry a poster that failed to load in the browser. Cache only real images."""
-    try:
-        source = httpx.URL(url)
-        if source.scheme not in ('http', 'https') or not source.host or source.userinfo:
-            raise HTTPException(400, 'Invalid image URL')
-        headers = {
-            'Accept': 'image/avif,image/webp,image/*',
-            'Referer': str(source.copy_with(path='/', query=None, fragment=None)),
-        }
-        async with httpx.AsyncClient(follow_redirects=True, max_redirects=4, timeout=8,
-                                     event_hooks={'request': [check_public_request]}) as client:
-            async with client.stream('GET', source, headers=headers) as response:
-                response.raise_for_status()
-                data = bytearray()
-                async for chunk in response.aiter_bytes(65536):
-                    data.extend(chunk)
-                    if len(data) > 4 * 1024 * 1024:
-                        raise HTTPException(413, 'Image is too large')
-        mime = _poster_type(data)
-        if not mime:
-            raise HTTPException(502, 'Poster unavailable')
-        return Response(bytes(data), media_type=mime, headers={
-            'Cache-Control': 'public, max-age=86400, s-maxage=86400',
-            'X-Content-Type-Options': 'nosniff',
-        })
-    except httpx.InvalidURL as exc:
-        raise HTTPException(400, 'Invalid image URL') from exc
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, 'Poster unavailable') from exc
 
 # ------------------------------------------------------------------ #
 #  Provider HTML for the in-browser adapters

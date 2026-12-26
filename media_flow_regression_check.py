@@ -81,9 +81,6 @@ def upstream_fixtures(root):
         assert request.url.host == 'cdn.example', request.url
         requested.append(request.url.path)
         name = Path(request.url.path).name
-        if name == 'poster.jpg':
-            poster = Path(__file__).parent / 'artwork' / 'tt15239678-poster.jpg'
-            return httpx.Response(200, content=poster.read_bytes(), headers={'content-type': 'image/jpeg'})
         if name == 'film.mp4':
             assert request.url.query == b'token=a%26b'
             code, headers, body = ranged(file, request.headers.get('range'))
@@ -491,6 +488,8 @@ def run():
             errors = []
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/') else route.abort())
+            page.route('https://cdn.example/poster.jpg', lambda route:
+                       route.fulfill(path=Path(__file__).parent / 'artwork/tt15239678-poster.jpg'))
             page.set_default_timeout(8000)
             page.goto(origin)
             for i, provider in enumerate(PROVIDERS):
@@ -500,9 +499,10 @@ def run():
                 page.locator('#searchInput').fill('Fixture')
                 page.locator('#searchBtn').click()
                 if provider == 'egydead':
-                    # Direct external loads are disabled. The fallback must serve a real image.
+                    # Only the browser has access to the image fixture.
                     page.wait_for_function("""() => document.querySelector('#resultsGrid img')?.naturalWidth > 0""")
-                    assert '/poster.jpg' in requested
+                    assert '/poster.jpg' not in requested
+                    assert page.locator('#resultsGrid img').first.get_attribute('src') == 'https://cdn.example/poster.jpg'
                 page.locator('.result-item').first.click()
                 if provider == 'akwam':
                     page.get_by_text('720p', exact=True).first.click()

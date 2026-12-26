@@ -1035,79 +1035,205 @@ const offlineFeatures = [
     ({...catalog.movies[i], duration, genres:[genre, subgenre], summary}));
 let chosenFeature;
 
-// A stalled image host may not emit an error for minutes. Give only visible
-// artwork a deadline so a long gallery doesn't queue dozens of proxy requests.
-const pendingArtwork = new WeakMap();
+// Only known public, unsigned image paths can use the external image cache.
+// No arbitrary hosts, query strings, credentials or page referrers.
+const publicCovers = {
+    'faselhd.online': /^\/public\/upload\/cover\/[\w.-]+$/,
+    'mywecima1.homes': /^\/uploads\/thumbs\/[\w.-]+$/,
+    'wemycima1.living': /^\/uploads\/thumbs\/[\w.-]+$/,
+    'w13.royal-drama.com': /^\/uploads\/thumbs\/[\w.-]+$/,
+    'shahid4u.fans': /^\/wp-content\/uploads\/\d{4}\/\d{2}\/[\w.-]+$/,
+    'img-akwam.dl365s.com': /^\/thumb\/\d+x\d+\/uploads\/[\w.-]+$/,
+    'image.tmdb.org': /^\/t\/p\/(?:w\d+|original)\/[\w.-]+$/,
+    'egydead.ca': /^\/storage\/title-posters\/[\w.-]+$/,
+};
 const slowArtworkHosts = new Map();
-const artworkObserver = window.IntersectionObserver && new IntersectionObserver(entries => {
-    for (const {target, isIntersecting} of entries) pendingArtwork.get(target)?.(isIntersecting);
-});
 
-function loadArtwork(img, urls, missing) {
-    const candidates = urls.values();
-    let timer, stalledHost;
-    function watch(visible) {
-        clearTimeout(timer);
-        if (!visible) return;
-        const host = new URL(img.src).host;
-        // Once a retry succeeds, give other covers on the same slow host
-        // a shorter wait. Still try the direct URL first in case it recovers.
-        const delay = slowArtworkHosts.get(host) > Date.now() ? 1200 : 6000;
-        timer = setTimeout(() => {
-            if (!img.isConnected || img.complete) return;
-            stalledHost = host;
-            next();
-        }, delay);
+function preferResized(host) {
+    if (!slowArtworkHosts.has(host)) {
+        let until = 0;
+        try { until = Number(sessionStorage.getItem('artwork.slow.' + host)); } catch {}
+        slowArtworkHosts.set(host, until);
     }
+    return slowArtworkHosts.get(host) > Date.now();
+}
+
+function artworkSources(urls, banner) {
+    const sources = new Map();
+    for (const raw of urls) {
+        const remote = remoteMediaUrl(raw);
+        if (!remote) continue;
+        const url = new URL(remote);
+        if (url.protocol === 'http:') url.protocol = 'https:';
+        if (url.origin === location.origin) continue;
+        const host = url.host;
+        const catalogueArt = host === 'images.metahub.space' &&
+            /^\/(?:poster|background|logo)\/medium\/tt\d{7,10}\/img$/.test(url.pathname);
+        const publicImage = !url.search && !url.hash && (catalogueArt ||
+            (Object.prototype.hasOwnProperty.call(publicCovers, host) && publicCovers[host].test(url.pathname) &&
+             /\.(?:jpe?g|webp|png|avif)$/i.test(url.pathname)));
+        if (publicImage && host === 'img-akwam.dl365s.com' && (banner || devicePixelRatio > 1) &&
+                !navigator.connection?.saveData) {
+            url.pathname = url.pathname.replace('/thumb/178x260/', banner ? '/thumb/534x780/' : '/thumb/356x520/');
+        }
+        if (publicImage && host === 'image.tmdb.org') {
+            url.pathname = url.pathname.replace(/\/p\/(?:original|w1280)\//,
+                banner ? (innerWidth < 700 ? '/p/w780/' : '/p/w1280/') : '/p/w342/');
+        }
+        const direct = url.href;
+        if (sources.has(direct)) continue;
+        const width = banner ? (innerWidth < 700 ? 720 : 1080) : 360;
+        const alternate = publicImage && 'https://images.weserv.nl/?url=' + encodeURIComponent(direct) +
+            '&w=' + width + '&output=webp&q=82&we';
+        const preferCache = alternate && preferResized(host);
+        if (preferCache) sources.set(alternate, {host, cached:true});
+        sources.set(direct, {host, cached:false});
+        if (alternate && !preferCache) sources.set(alternate, {host, cached:true});
+        if (remote !== direct && remote.startsWith('https:')) sources.set(remote, {host, cached:false});
+    }
+    return [...sources].map(([src, route]) => ({src, ...route}));
+}
+
+// Native lazy loading can fetch several screens ahead. A single observer also
+// respects the horizontal clipping in each row and cancels obsolete retries.
+const pendingArtwork = new WeakMap();
+const artworkObserver = window.IntersectionObserver ? new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) pendingArtwork.get(target)?.watch(isIntersecting);
+}, {rootMargin:'96px 0px'}) : legacyArtworkObserver();
+
+// On older TVs, batch visibility checks on scroll instead of requesting a
+// whole grid. Drop disconnected cards when changing views or updating rows.
+function legacyArtworkObserver() {
+    const frames = new Set();
+    let scheduled = false;
+    function refresh() {
+        if (scheduled || !frames.size) return;
+        scheduled = true;
+        requestAnimationFrame(() => {
+            scheduled = false;
+            for (const frame of frames) {
+                const r = frame.getBoundingClientRect();
+                const row = frame.closest('.rail')?.getBoundingClientRect();
+                const visible = r.width > 0 && r.height > 0 && r.bottom > -96 && r.top < innerHeight + 96 &&
+                    r.right > (row?.left ?? 0) && r.left < (row?.right ?? innerWidth);
+                pendingArtwork.get(frame)?.watch(visible);
+            }
+        });
+    }
+    window.addEventListener('scroll', refresh, {capture:true, passive:true});
+    window.addEventListener('resize', refresh);
+    document.addEventListener('transitionend', refresh);
+    new MutationObserver(refresh).observe(document.body, {
+        childList:true, subtree:true, attributes:true, attributeFilter:['hidden'],
+    });
+    return {
+        observe(frame) { frames.add(frame); refresh(); },
+        unobserve(frame) { frames.delete(frame); },
+    };
+}
+
+function loadArtwork(frame, urls, ready, missing, banner = false) {
+    pendingArtwork.get(frame)?.stop();
+    const pending = new Set();
+    let timer, queue, visible = false;
+
+    function cancel(img) {
+        img.onload = img.onerror = null;
+        img.removeAttribute('src');
+        pending.delete(img);
+    }
+
     function stop() {
         clearTimeout(timer);
-        artworkObserver?.unobserve(img);
-        pendingArtwork.delete(img);
+        artworkObserver.unobserve(frame);
+        pendingArtwork.delete(frame);
+        for (const other of pending) cancel(other);
     }
+
+    function schedule() {
+        clearTimeout(timer);
+        if (!visible || !queue.length) return;
+        // Keep a slow original alive until its alternative has really loaded.
+        // If both stall, free the oldest slot to try another known cover.
+        const delay = navigator.connection?.saveData ? 3000 : 1200;
+        timer = setTimeout(() => {
+            if (pending.size === 2) cancel(pending.values().next().value);
+            next();
+        }, pending.size === 2 ? 4000 : delay);
+    }
+
     function next() {
-        stop();
-        const src = candidates.next().value;
-        if (!src) return missing();
+        clearTimeout(timer);
+        if (!frame.isConnected) return stop();
+        if (!visible) return;
+        if (!queue.length) {
+            if (!pending.size) { stop(); missing(); }
+            return;
+        }
+        const {src, host, cached} = queue.shift();
+        const img = new Image();
+        img.alt = '';
+        img.referrerPolicy = 'no-referrer';
+        img.decoding = 'async';
+        if (banner) img.fetchPriority = 'high';
+        pending.add(img);
+        img.onerror = () => {
+            pending.delete(img);
+            next();
+        };
+        img.onload = () => {
+            if (img.naturalWidth < 3 || img.naturalHeight < 3) return img.onerror();
+            pending.delete(img);
+            stop();
+            if (!frame.isConnected) return;
+            // Remember only a public hostname and a deadline. Hits on the
+            // resized copy must not prevent the next direct attempt forever.
+            if (cached ? !preferResized(host) : slowArtworkHosts.get(host)) {
+                const until = cached ? Date.now() + 5 * 60000 : 0;
+                slowArtworkHosts.set(host, until);
+                try { sessionStorage.setItem('artwork.slow.' + host, String(until)); } catch {}
+            }
+            img.onload = img.onerror = null;
+            ready(img);
+        };
         img.src = src;
-        // Direct URLs are followed by a same-site retry in the candidate list.
-        if (!/^https?:/.test(src)) return;
-        stalledHost = null;
-        if (artworkObserver) {
-            pendingArtwork.set(img, watch);
-            artworkObserver.observe(img);
-        } else watch(true);
+        schedule();
     }
-    img.addEventListener('load', () => {
-        stop();
-        if (stalledHost) slowArtworkHosts.set(stalledHost, Date.now() + 120000);
-        else if (slowArtworkHosts.size) slowArtworkHosts.delete(new URL(img.src).host);
-    });
-    img.onerror = () => { if (img.isConnected) next(); };
-    next();
+
+    function watch(inView) {
+        if (pendingArtwork.get(frame)?.watch !== watch) return;
+        if (!frame.isConnected) return stop();
+        if (visible === inView) return;
+        visible = inView;
+        if (visible && !queue) queue = artworkSources(urls, banner);
+        if (visible && !pending.size) next();
+        else schedule();
+    }
+    pendingArtwork.set(frame, {watch, stop});
+    artworkObserver.observe(frame);
+}
+
+// The soft background comes from the decoded image. No second network request.
+function artworkBackground(img) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 24;
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.getContext('2d')?.drawImage(img, 0, 0, 24, 24);
+    return canvas;
 }
 
 function featureArt(hero, item) {
     const container = hero.querySelector('.backdrop');
-    const img = new Image();
-    img.alt = '';
-    img.fetchPriority = 'high';
-    img.referrerPolicy = 'no-referrer';
-    container.replaceChildren(img);
-    const urls = [...new Set([item.backdrop, item.poster].filter(url => typeof url === 'string' && url))];
-    const candidates = urls.flatMap(url => {
-        if (url.startsWith('/artwork/')) return [url];
-        const remote = remoteMediaUrl(url);
-        return remote ? [remote, '/api/proxy-image?url=' + encodeURIComponent(remote)] : [];
-    });
-    img.onload = () => {
-        if (img.parentElement !== container || img.naturalWidth >= img.naturalHeight * 1.25) return;
-        container.classList.add('portrait');
-        const cover = img.cloneNode();
-        cover.className = 'feature-cover';
-        container.append(cover);
-    };
+    container.replaceChildren();
     container.classList.remove('portrait');
-    loadArtwork(img, candidates, () => img.remove());
+    loadArtwork(container, [item.backdrop, item.poster], img => {
+        if (img.naturalWidth < img.naturalHeight * 1.25) {
+            container.classList.add('portrait');
+            img.className = 'feature-cover';
+            container.append(artworkBackground(img));
+        }
+        container.append(img);
+    }, () => container.replaceChildren(), true);
 }
 
 function featureBanner(featured) {
@@ -1147,11 +1273,18 @@ function featureBanner(featured) {
         const offline = featured === offlineFeatures;
         hero.dataset.feature = offline ? i : 'live';
         featureArt(hero, item);
-        const heading = offline ? `<img class="film-logo" src="${item.logo}" alt="${escapeHtml(title)}">` : escapeHtml(title);
-        content.innerHTML = `<h1 dir="auto">${heading}</h1>
+        content.innerHTML = `<h1 dir="auto">${escapeHtml(title)}</h1>
             <div class="film-meta">${meta}<span class="provider-badge">${escapeHtml(sourceLabels[item.source])}</span></div>
             ${item.summary ? '<p dir="auto">' + escapeHtml(item.summary) + '</p>' : ''}
             <div class="feature-actions"><button class="btn-primary">${icon('play')}Watch now</button></div>`;
+        if (offline) {
+            const heading = content.querySelector('h1');
+            loadArtwork(heading, [item.logo], img => {
+                img.className = 'film-logo';
+                img.alt = title;
+                heading.replaceChildren(img);
+            }, () => { heading.textContent = title; });
+        }
         content.querySelector('.btn-primary').onclick = () => handleItemClick(item, item.type, offline ? 'auto' : true);
         content.querySelector('.feature-actions').append(saveButton(item, true));
         dots.forEach((button, idx) => button.setAttribute('aria-pressed', String(idx === i)));
@@ -1788,6 +1921,10 @@ dom.closeModal.onclick = closeModal;
 
 function openDonation() {
     state.lastFocus = document.activeElement;
+    for (const img of dom.donationOverlay.querySelectorAll('img[data-src]')) {
+        img.src = img.dataset.src;
+        delete img.dataset.src;
+    }
     dom.donationOverlay.classList.add('active');
     dom.donationOverlay.setAttribute('aria-hidden', 'false');
     document.body.classList.add('is-locked');
@@ -1945,33 +2082,31 @@ function featuredMatch(item) {
         p.name.toLowerCase() === title.toLowerCase() && (!year || String(year) === p.year)));
 }
 
-function poster(item, eager = false) {
-    const wrap = document.createElement('span');
-    wrap.className = 'poster';
+function fillPoster(wrap, item, alternates = []) {
     const {title} = titleMeta(item);
-    const pick = featuredMatch(item);
-    const urls = new Set();
-    if (pick) urls.add(pick.poster);
-    for (const raw of [item.poster || item.thumbnail || item.image, item.backdrop]) {
-        const remote = safeRemoteUrl(raw);
-        if (!remote) continue;
-        const url = new URL(remote);
-        if (url.origin !== location.origin) {
-            if (url.protocol === 'https:' || location.protocol !== 'https:') urls.add(remote);
-            urls.add('/api/proxy-image?url=' + encodeURIComponent(remote));
-        } else if (url.pathname.startsWith('/artwork/')) urls.add(url.pathname);
-    }
-    const img = document.createElement('img');
-    img.alt = '';
-    img.loading = eager ? 'eager' : 'lazy';
-    img.decoding = 'async';
-    img.referrerPolicy = 'no-referrer';
-    wrap.append(img);
-    loadArtwork(img, urls, () => {
+    wrap.dataset.title = title;
+    const urls = [item, ...alternates].flatMap(card => [card.poster, card.thumbnail, card.image]);
+    urls.push(featuredMatch(item)?.poster, item.backdrop);
+    loadArtwork(wrap, urls, img => {
+        wrap.classList.remove('missing-art', 'wide-art');
+        wrap.replaceChildren(img);
+        if (img.naturalWidth > img.naturalHeight * 1.2 && !wrap.closest('.landscape-results, .episode-item')) {
+            wrap.classList.add('wide-art');
+            wrap.prepend(artworkBackground(img));
+        }
+    }, () => {
+        // A grouped search result can already have a working cover.
+        if (wrap.querySelector('img')) return;
         wrap.classList.add('missing-art');
         wrap.dir = 'auto';
         wrap.textContent = title;
     });
+}
+
+function poster(item) {
+    const wrap = document.createElement('span');
+    wrap.className = 'poster';
+    fillPoster(wrap, item);
     return wrap;
 }
 
@@ -2005,7 +2140,7 @@ function titleCard(item, kind, index = 0) {
         notice.textContent = 'Listing only';
         info.append(notice);
     }
-    open.append(poster(item, kind !== 'pick' && index < 8), info);
+    open.append(poster(item), info);
     const badge = document.createElement('span');
     badge.className = 'provider-badge';
     badge.textContent = source;
@@ -2162,18 +2297,7 @@ function updateGroup(entry) {
     const candidates = group.filter(it => it.poster || it.thumbnail);
     const art = candidates.find(it => it.source === 'akwam') ||
         candidates.find(it => it.source !== 'royaldrama') || candidates[0];
-    if (art && art !== (entry.art || first)) {
-        entry.art = art;
-        const current = open.querySelector('.poster');
-        const replacement = poster(art);
-        const image = replacement.querySelector('img');
-        if (image) {
-            image.loading = 'eager';
-            image.onload = () => {
-                if (entry.art === art) current.replaceWith(replacement);
-            };
-        }
-    }
+    if (art) fillPoster(open.querySelector('.poster'), art, candidates);
 }
 
 function renderResults(items) {

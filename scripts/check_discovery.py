@@ -9,6 +9,16 @@ from playwright.sync_api import expect, sync_playwright
 def check(page, site):
     errors = []
     responses = []
+    local_images = []
+    host = urlsplit(site).netloc
+
+    def record_image(request):
+        url = urlsplit(request.url)
+        legacy = url.path.startswith(('/api/proxy-image', '/artwork/'))
+        if url.netloc == host and (request.resource_type == 'image' or legacy):
+            local_images.append(url.path)
+
+    page.on('request', record_image)
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.on('response', lambda r: responses.append(r) if urlsplit(r.url).path.startswith('/api/discover/') else None)
     page.goto(site, wait_until='domcontentloaded')
@@ -67,6 +77,7 @@ def check(page, site):
     page.wait_for_function('''() => [...document.querySelectorAll('.backdrop, [data-section=movies] .pick')]
         .slice(0, 7).every(card => card.querySelector('img')?.naturalWidth > 0)''', timeout=20000)
     assert len(responses) == len(listings), 'Warm reload requested more listings'
+    assert not local_images, local_images
     assert not errors, errors
 
 

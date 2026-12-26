@@ -137,6 +137,8 @@ def run():
         if url.hostname == 'slow-player.example':
             loading_player.append(route)
             return
+        if url.hostname in ('images.metahub.space', 'img-akwam.dl365s.com'):
+            return route.fulfill(path=root / 'artwork/227-poster.jpg')
         if url.hostname != 'app.test' or url.path.startswith('/static/'):
             return route.abort()
         if not url.path.startswith('/api/'):
@@ -306,7 +308,7 @@ def run():
         for width in [320, 390, 640, 768, 1120, 1440]:
             page.set_viewport_size({'width': width, 'height': 800})
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
-        page.wait_for_function("document.querySelector('.backdrop img').naturalWidth > 0")
+        page.wait_for_function("document.querySelector('.backdrop img')?.naturalWidth > 0")
         page.get_by_role('button', name='Next featured movie').click()
         expect(page.locator('.film-logo')).to_have_attribute('alt', 'The Batman')
         page.get_by_role('button', name='Previous featured movie').click()

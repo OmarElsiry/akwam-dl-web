@@ -21,6 +21,28 @@ def get_listing(path):
     return asyncio.run(request())
 
 
+def test_retired_image_proxy_does_not_fetch_or_relay_posters(monkeypatch):
+    client = Mock(side_effect=AssertionError('Server attempted to download artwork'))
+    monkeypatch.setattr(index, 'httpx', SimpleNamespace(AsyncClient=client))
+    assert get_listing('/api/proxy-image?url=https://images.test/poster.jpg').status_code == 404
+    assert get_listing('/artwork/227-poster.jpg').status_code == 404
+    client.assert_not_called()
+
+
+def test_browser_reuses_versioned_files_but_revalidates_unversioned_scripts():
+    html = BeautifulSoup(get_listing('/').text, 'html.parser')
+    files = [tag['src'] for tag in html.select('script[src]')]
+    files += [tag['href'] for tag in html.select('link[rel=stylesheet]')]
+    assert '/app.js' in [path.split('?')[0] for path in files]
+    for path in files:
+        asset = get_listing('/' + path.lstrip('/'))
+        assert asset.is_success and asset.content, path
+        assert 'immutable' in asset.headers['cache-control'], path
+    assert get_listing('/app.js').headers['cache-control'] == 'no-cache'
+    assert get_listing('/download-worker.js').headers['cache-control'] == 'no-cache'
+    assert get_listing('/catalog.js?v=old').headers['cache-control'] == 'no-cache'
+
+
 @pytest.fixture
 def clock(monkeypatch):
     clock = SimpleNamespace(now=1700000000)
