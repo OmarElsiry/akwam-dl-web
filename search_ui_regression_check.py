@@ -59,9 +59,9 @@ def verify_fasel_failover(page):
         'https://uqload.is/embed-sample.html'
     ]}, url).map(server => new URL(server.url).hostname)""", title)
     assert order == ['uqload.is', 'www.faselhd.si', 'streamwish.fun', 'vidara.to']
-    alternate = 'https://egydead.ca/titles/100/fixture'
-    host = 'https://egybestvid.com/embed-backup.html'
-    response = {'alternate': {'source': 'egydead', 'url': alternate, 'servers': [{'url': host}]}}
+    assert page.evaluate("() => catalogueLink('https://www.faselhd.si/movie/example-123/').source") == 'faselhd'
+    assert not page.evaluate("() => catalogueLink('https://www.faselhd.si.other.example/movie/example-123/')")
+    assert not page.evaluate("() => isFaselPlayer('https://www.faselhd.si/watch/example-123/?other=1')")
     requests = []
     pending = []
 
@@ -82,42 +82,32 @@ def verify_fasel_failover(page):
 
     page.route('**/api/resolve-embed', fail)
     page.route('**/api/faselhd/alternate', pending.append)
-    with page.expect_request('**/api/faselhd/alternate'):
-        open_player()
-    expect(page.locator('.player-resolve-status')).to_contain_text('EgyDead')
-    pending.pop().fulfill(json=response)
-    expect(page.get_by_role('button', name='EgyDead · backup')).to_have_attribute('aria-pressed', 'true')
-    expect(page.locator('.host-recovery')).to_be_visible()
-    assert [r['url'] for r in requests[:-1]] == ['https://uqload.is/embed-sample.html', 'https://voe.sx/e/expired']
-    assert requests[-1] == {'url': host, 'referer': alternate}
-    assert page.locator('.embed-frame-wrap').evaluate("e=>e._titleDownload").startswith('/api/download/title/egydead?')
-    page.get_by_role('button', name='Manual').click()
-    assert page.locator('.embed-frame-wrap').evaluate("e=>e._titleDownload").startswith('/api/download/title/faselhd?')
-    link = page.evaluate("""() => {
-        const page = 'https://www.faselhd.si/series/example-123/season-2/episode-6/';
-        return Downloads.fileLink('/api/download/faselhd/episode?' + new URLSearchParams({page}), 'E06', 720);
-    }""")
-    assert parse_qs(urlsplit(link).query) == {
-        'page': ['https://www.faselhd.si/series/example-123/season-2/episode-6/'],
-        'height': ['720'], 'filename': ['E06']}
-    page.keyboard.press('Escape')
-    requests.clear()
-    with page.expect_request('**/api/faselhd/alternate'):
-        open_player()
-    expect(page.locator('.player-resolve-status')).to_contain_text('EgyDead')
-    page.get_by_role('button', name='Manual').click()
-    pending.pop().fulfill(json=response)
-    expect(page.locator('#faselhdFrame')).to_have_attribute('src', 'https://otherhost.example/embed')
-    expect(page.get_by_role('button', name='Manual')).to_have_attribute('aria-pressed', 'true')
-    assert len(requests) == 2
-    page.keyboard.press('Escape')
-    requests.clear()
-    open_player('episode')
+    for kind, watch in [('movie', 'https://www.faselhd.si/watch/example-123/'),
+                        ('episode', 'https://www.faselhd.si/series/example-123/season-2/episode-6/')]:
+        requests.clear()
+        open_player(kind)
+        expect(page.locator('#faselhdFrame')).to_have_attribute('src', 'https://otherhost.example/embed')
+        assert not pending
+        assert [r['url'] for r in requests] == ['https://uqload.is/embed-sample.html', 'https://voe.sx/e/expired']
+        assert all(r['referer'] == title for r in requests)
+        expect(page.get_by_role('button', name='Manual')).to_have_attribute('aria-pressed', 'true')
+        path = page.locator('.embed-frame-wrap').evaluate("e=>e._titleDownload")
+        assert path.startswith('/api/download/title/faselhd?')
+        expect(page.get_by_role('button', name='EgyDead · backup')).to_have_count(0)
+        link = page.evaluate("""([kind, page]) => {
+            if (!isFaselPlayer(page)) throw new Error('Unsupported FaselHD listing');
+            return Downloads.fileLink('/api/download/faselhd/' + kind + '?' + new URLSearchParams({page}), 'File', 720);
+        }""", [kind, watch])
+        assert parse_qs(urlsplit(link).query) == {'page': [watch], 'height': ['720'], 'filename': ['File']}
+        page.keyboard.press('Escape')
+    # A normal iframe can start immediately with no cross-catalogue lookup.
+    page.evaluate("""url => {
+        openModal('Movie');
+        renderWatchPanel('faselhd', {url, type:'movie'}, {type:'movie', year:'2024', server_status:'available',
+            servers:[{url:'https://otherhost.example/embed'}]});
+    }""", title)
     expect(page.locator('#faselhdFrame')).to_have_attribute('src', 'https://otherhost.example/embed')
     assert not pending
-    assert [r['url'] for r in requests] == ['https://uqload.is/embed-sample.html', 'https://voe.sx/e/expired']
-    assert page.locator('.embed-frame-wrap').evaluate("e=>e._titleDownload").startswith('/api/download/title/faselhd?')
-    expect(page.get_by_role('button', name='EgyDead · backup')).to_have_count(0)
     page.keyboard.press('Escape')
     page.unroute('**/api/resolve-embed', fail)
     page.unroute('**/api/faselhd/alternate')

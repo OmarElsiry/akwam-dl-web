@@ -207,16 +207,26 @@ function isMediaFile(url) {
 }
 
 function isFileMirror(url) {
-    return ['www.mp4upload.com', 'mp4upload.com', 'mp4plus.org'].includes(new URL(url).hostname);
+    return ['www.mp4upload.com', 'mp4upload.com', 'mp4plus.org'].includes(new URL(url).hostname) ||
+        /^https:\/\/mp4plus\.(?:cyou|space)\/embed-[a-zA-Z0-9]{12}\.html$/.test(url);
 }
 
-function isFaselEpisodePlayer(url) {
-    return /^https:\/\/www\.faselhd\.si\/series\/[a-z0-9-]{1,160}-[1-9]\d{0,9}\/season-[1-9]\d{0,3}\/episode-[1-9]\d{0,4}\/$/.test(url);
+function isStreamtapePlayer(url) {
+    return /^https:\/\/streamtape\.cc\/e\/[a-zA-Z0-9_-]{8,32}\/?$/.test(url);
+}
+
+function isFaselMovie(url) {
+    return /^https:\/\/www\.faselhd\.si\/movie\/[a-z0-9-]{1,160}-[1-9]\d{0,9}\/$/.test(url);
+}
+
+function isFaselPlayer(url) {
+    return /^https:\/\/www\.faselhd\.si\/watch\/[a-z0-9-]{1,160}-[1-9]\d{0,9}\/$/.test(url) ||
+        /^https:\/\/www\.faselhd\.si\/series\/[a-z0-9-]{1,160}-[1-9]\d{0,9}\/season-[1-9]\d{0,3}\/episode-[1-9]\d{0,4}\/$/.test(url);
 }
 
 function hasNativePlayer(url) {
     const {hostname, pathname} = new URL(url);
-    return hostname === 'mycima-my.com' || hostname === 'vidara.to' || isFaselEpisodePlayer(url) ||
+    return hostname === 'mycima-my.com' || hostname === 'vidara.to' || isFaselPlayer(url) || isStreamtapePlayer(url) ||
         (hostname === 'ok.ru' && /^\/videoembed\/\d+/.test(pathname)) ||
         (['hgcloud.to', 'streamwish.fun'].includes(hostname) && /^\/e\/[a-zA-Z0-9]{12}\/?$/.test(pathname)) ||
         (/^uqload\.(?:is|vc|bz|cx|com)$/.test(hostname) && /^\/(?:embed-|e\/)/.test(pathname));
@@ -236,16 +246,21 @@ function playableServers(data, pageUrl) {
         // cross-origin frame. An OK embed also works without a separate resolver.
         if (wecima && /(^|\.)vidmoly\./i.test(host)) return 0.5;
         if (host.startsWith('uqload.') && hasNativePlayer(url) && new URL(url).pathname.startsWith('/embed-')) return 0.6;
-        if (isFileMirror(url)) return host === 'mp4plus.org' ? 0.8 : 0.7;
+        if (isFileMirror(url)) {
+            if (host === 'mp4plus.cyou' || host === 'mp4plus.space') return 1.07;
+            return host === 'mp4plus.org' ? 0.8 : 0.7;
+        }
         if (wecima && /(^|\.)ok\.ru$/i.test(host)) return 1.5;
         if (host === 'mycima-my.com') {
             const params = new URL(url).searchParams;
             if (params.has('secure_stream')) return 0;
             return params.has('edn_player') ? 0.5 : 1;
         }
-        // FaselHD's episode player can seek without retrying expired mirror segments.
-        if (isFaselEpisodePlayer(url)) return 1;
-        if (['hgcloud.to', 'streamwish.fun'].includes(host) && hasNativePlayer(url)) return 1.05;
+        // Start on the published HGCloud movie file when available.
+        if (host === 'hgcloud.to' && hasNativePlayer(url)) return 0.9;
+        if (isFaselPlayer(url)) return 1;
+        if (host === 'streamwish.fun' && hasNativePlayer(url)) return 1.05;
+        if (isStreamtapePlayer(url)) return 1.1;
         if (host === 'vidara.to') return 1.2;
         if (/(^|\.)uqload\./i.test(host)) return new URL(url).pathname.startsWith('/e/') ? 1.4 : 1;
         if (needsHostPage(url)) return 2;
@@ -377,7 +392,7 @@ function adaptiveQualities(wrap, video, Hls) {
     hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         if (video._tearingDown || !video.isConnected) return;
         const heights = [...new Set(data.levels.map(level => level.height).filter(Boolean))].sort((a,b) => b - a);
-        if (isFaselEpisodePlayer(wrap.querySelector('.player-resolve-btn')?.dataset.src)) {
+        if (isFaselPlayer(wrap.querySelector('.player-resolve-btn')?.dataset.src)) {
             // Keep automatic playback manageable on mobile. Larger editions
             // remain available through the manual quality picker.
             const targetHeight = matchMedia('(max-width: 700px)').matches || navigator.connection?.saveData ? 720 : 1080;
@@ -394,19 +409,6 @@ function adaptiveQualities(wrap, video, Hls) {
     });
 }
 
-async function faselBackup(item, signal) {
-    const response = await fetch('/api/faselhd/alternate', {
-        method: 'POST', headers: {'Content-Type':'application/json'}, signal,
-        body: JSON.stringify({url:item.url, post_id:Number(item.post_id || item.id) || 0})
-    });
-    if (!response.ok) return null;
-    const {alternate} = await response.json();
-    const page = alternate?.source === 'egydead' && egyDeadLink(alternate.url);
-    const host = alternate?.servers?.find(server => /^https:\/\/egybestvid\.com\/embed-[\w-]{1,128}\.html$/.test(server.url));
-    if (!page || !host) return null;
-    return {name:'EgyDead · backup', url:host.url, quality:'', page};
-}
-
 function renderWatchPanel(source, item, data) {
     const pageUrl = remoteMediaUrl(item.url);
     const published = playableServers(data, pageUrl);
@@ -414,18 +416,13 @@ function renderWatchPanel(source, item, data) {
     // immediately and use the download panel's checks for other resolutions.
     const checkEditions = source === 'sahid4u' && published.filter(s => s.direct).length > 1;
     let servers = checkEditions ? published.filter((s, i) => !s.direct || i === 0) : published;
-    let checkBackup = source === 'faselhd' && data.type === 'movie' && item.type !== 'episode' &&
-        data.year && ['available','partial'].includes(data.server_status);
     if (source === 'faselhd') servers.sort((a, b) => Number(prefersDirect(b.url)) - Number(prefersDirect(a.url)));
-    // Wait before starting an embedded player. A cross-origin frame cannot
-    // tell us whether playback started, so we never replace a playing frame.
-    const deferFrame = checkBackup && servers.length && !prefersDirect(servers[0].url);
     const frameId = source + 'Frame';
     dom.mainModal.classList.add('modal-wide');
     if (dom.modalExpandBtn) dom.modalExpandBtn.style.display = 'inline-flex';
     dom.modalTitle.textContent = data.metadata?.name || data.title || item.name;
     const player = servers.length
-        ? renderPlayerFrame(frameId, servers[0].url, item.name, pageUrl, servers[0].name, !!data.filePath || deferFrame)
+        ? renderPlayerFrame(frameId, servers[0].url, item.name, pageUrl, servers[0].name, !!data.filePath)
         : '<p class="player-notice">No player was available for this title.</p>';
     const site = catalogueHost(item);
     const open = pageUrl ? `<a href="${escapeHtml(pageUrl)}" class="btn-secondary btn-open-page"
@@ -460,10 +457,7 @@ function renderWatchPanel(source, item, data) {
         const server = servers[index];
         if (!server || (index === selected && wrap.querySelector('video.player-direct-video'))) return;
         selected = index;
-        play.dataset.referer = server.page || pageUrl;
-        wrap._titleDownload = server.page
-            ? Downloads.titlePath('egydead', {url:server.page}, server)
-            : Downloads.titlePath(source, item, server);
+        wrap._titleDownload = Downloads.titlePath(source, item, server);
         markSelection();
         switchPlayerServer(wrap, server, automatic);
     };
@@ -524,39 +518,9 @@ function renderWatchPanel(source, item, data) {
         bindPicker();
     };
     if (source !== 'akwam') Downloads.attachPanel(source, item, true, checkEditions ? addEditions : null);
-    const tryBackup = async fallbackIndex => {
-        checkBackup = false;
-        const controller = new AbortController();
-        wrap._resolveController = controller;
-        const timer = setTimeout(() => controller.abort(), 13000);
-        wrap.querySelector('.player-resolve-status').textContent = 'Checking for the same release on EgyDead…';
-        const backup = await faselBackup(item, controller.signal).catch(() => null);
-        clearTimeout(timer);
-        if (!wrap.isConnected || wrap._resolveController !== controller) return;
-        if (backup) {
-            servers.push(backup);
-            bindPicker();
-            select(servers.length - 1);
-        } else if (servers[fallbackIndex]) {
-            select(fallbackIndex);
-        } else {
-            // Return the original host's own player if no release matched.
-            wrap._resolveController = null;
-            const frame = wrap.querySelector('iframe');
-            frame.style.display = '';
-            frame.src = servers[selected].url;
-            play.disabled = download.disabled = play.hidden = false;
-            wrap.querySelector('.player-resolve-status').textContent = 'Press play in the host player.';
-        }
-    };
-    // Only move forward during automatic startup. Any explicit selection
-    // aborts the pending lookup and keeps the chosen server in control.
+    // A failed player can only advance to another server from this listing.
     wrap._tryNextServer = () => {
         const next = selected + 1;
-        if (checkBackup && (!servers[next] || !prefersDirect(servers[next].url))) {
-            tryBackup(next);
-            return true;
-        }
         if (!servers[next]) return false;
         select(next, wrap._autoAdvance);
         return true;
@@ -573,8 +537,7 @@ function renderWatchPanel(source, item, data) {
         wrap._startupFallback = data.startupFallback;
         wrap._startupTimer = setTimeout(() => fallbackBeforePlayback(wrap), 12000);
     }
-    if (deferFrame) tryBackup(0);
-    else if (data.filePath || prefersDirect(servers[0].url)) window.vortexResolvePlayerStream(play, false, true);
+    if (data.filePath || prefersDirect(servers[0].url)) window.vortexResolvePlayerStream(play, false, true);
 }
 
 function clearStartupFallback(wrap) {
@@ -764,7 +727,7 @@ async function resolvePlayerMedia(wrap, embedUrl, referer, controller, downloadO
     const cached = wrap._cachedMedia;
     if (cached?.source === embedUrl && Date.now() - cached.at < 60000) return cached.data;
     const request = {url: embedUrl, referer: referer || null};
-    if (!downloadOnly && isFaselEpisodePlayer(embedUrl) && window.MediaSource) request.preload_playlists = true;
+    if (!downloadOnly && isFaselPlayer(embedUrl) && window.MediaSource) request.preload_playlists = true;
     const response = await fetch('/api/resolve-embed', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(request),
@@ -844,7 +807,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         button.textContent = 'Retry direct';
         const lower = wrap.querySelector('.lower-quality');
         if (lower) lower.hidden = false;
-        if (!wrap._filePath && !isMediaFile(embedUrl) && !isFaselEpisodePlayer(embedUrl)) {
+        if (!wrap._filePath && !isMediaFile(embedUrl) && !isFaselPlayer(embedUrl)) {
             frame.style.display = '';
             if (frame.getAttribute('src') === 'about:blank') frame.src = embedUrl;
             status.textContent = 'Using the host player. Press play in the video.';
@@ -856,9 +819,10 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
     };
     const quickFallback = initial && (wrap._autoAdvance || wrap._nextServer) && (hasNativePlayer(embedUrl) ||
         (wrap._autoAdvance && needsHostPage(embedUrl)) || /(^|\.)vidmoly\./i.test(new URL(embedUrl).hostname));
-    const faselEpisode = isFaselEpisodePlayer(embedUrl);
-    if (faselEpisode && !downloadOnly) status.textContent = 'Checking the FaselHD stream…';
-    const timeout = setTimeout(() => controller.abort(), faselEpisode ? 28000 : quickFallback ? 9000 : 35000);
+    const faselPlayer = isFaselPlayer(embedUrl);
+    if (faselPlayer && !downloadOnly) status.textContent = 'Checking the FaselHD stream…';
+    const browserPlayer = faselPlayer || isStreamtapePlayer(embedUrl);
+    const timeout = setTimeout(() => controller.abort(), browserPlayer ? 28000 : quickFallback ? 9000 : 35000);
     try {
         const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller, downloadOnly);
         if (wrap._resolveController !== controller || button.dataset.src !== embedUrl) return;
@@ -997,7 +961,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             }
             if (!Hls.isSupported()) throw new Error('HLS is not supported in this browser');
             const options = {enableWorker: true};
-            if (faselEpisode) {
+            if (faselPlayer) {
                 if (data.playlists) options.pLoader = faselPlaylistLoader(Hls, data.playlists);
                 // A new worker may have to load the player before serving a playlist.
                 for (const policy of ['manifestLoadPolicy', 'playlistLoadPolicy']) {
@@ -2655,7 +2619,8 @@ async function faselhdShowDetail(item) {
     let detail;
     const postId = item.post_id || item.id;
     const current = remoteMediaUrl(item.url) && new URL(item.url).hostname === 'faselhd.online';
-    const slug = current ? item.slug || new URL(item.url).pathname.split('/').filter(Boolean).pop() : '';
+    const slug = current ? item.slug || new URL(item.url).pathname.split('/').filter(Boolean).pop()
+        : isFaselMovie(item.url) ? item.url : '';
     if (postId || slug) {
         detail = await loadModal(faselhdPostDetail(postId || 0, slug));
     } else {
@@ -2967,6 +2932,7 @@ function catalogueLink(query) {
         if (url.host === 'shahid4u.fans' && /^\/(?:series\/|مشاهدة-|فيلم-|مسلسل-)[^/]+\/?$/u.test(path)) {
             return {source:'sahid4u', url:url.origin + url.pathname};
         }
+        if (isFaselMovie(url.origin + url.pathname)) return {source:'faselhd', url:url.origin + url.pathname};
         if (url.host === 'faselhd.online' && /^\/(?:مسلسل|فيلم|انمي|أنمي|برنامج)-[^/]+\/?$/u.test(path)) {
             return {source:'faselhd', url:url.origin + url.pathname};
         }

@@ -1,6 +1,7 @@
 """Offline player checks for the public page layouts and CDN range handling."""
 import asyncio
 import json
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -8,8 +9,8 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
 
-from api import catalogue_players as players, egydead_index, faselhd_si, file_choices, index
-from api.faselhd_api import add_episode_player, title_identity
+from api import catalogue_players as players, egydead_index, faselhd_archive, faselhd_si, file_choices, index, streamtape
+from api.faselhd_api import add_fasel_player, title_identity
 from api.public_catalogue import CatalogueUnavailable
 
 
@@ -67,7 +68,7 @@ def test_shahid_public_player_and_portable_download(monkeypatch):
         return [{'height': 532, 'bytes': '105000'}] if url == media else [{'variant': 720}]
 
     async def published(*args):
-        return page, groups, {}
+        return page, groups
 
     async def save(url, name, headers, cookies, height):
         assert url == playlist and height == 720
@@ -100,27 +101,44 @@ def test_no_unknown_player_request(monkeypatch, bad):
         players.shahid_media(bad)
 
 
-def test_hgcloud_same_id_and_published_source(monkeypatch):
+@pytest.mark.parametrize('primary', ['playlist', 'error', 'timeout'])
+def test_hgcloud_same_id_and_published_source(monkeypatch, primary):
     path = '/e/abc123abcd45'
     src = 'https://hgcloud.to' + path
     calls = []
 
-    def fetch(url, **kwargs):
-        calls.append(url)
-        assert not kwargs['follow_redirects']
+    async def check(request):
+        calls.append(str(request.url))
+
+    def fetch(request):
         if len(calls) == 1:
             return httpx.Response(404)
-        return httpx.Response(200, text="""
-            <script>var links = null</script>
-            <script>var links={"hls3":"https://media.example/hls3/a/master.txt"};</script>""")
+        if len(calls) == 2:
+            return httpx.Response(200, text="""
+                <script>var links = null</script>
+                <script>var links={"hls3":"https://media.example/hls3/a/master.txt",
+                                   "hls2":"https://media.example/hls2/b/master.m3u8"};</script>""")
+        assert request.headers['referer'] == players.HG_PLAYERS[-1] + path
+        if len(calls) == 3:
+            if primary == 'timeout':
+                raise httpx.ReadTimeout('stalled playlist')
+            if primary == 'error':
+                return httpx.Response(200, text='<html>video expired</html>')
+        return httpx.Response(200, text='#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nvideo.m3u8')
 
-    monkeypatch.setattr(httpx, 'get', fetch)
+    original = httpx.AsyncClient
+    monkeypatch.setattr(players, 'check_public_request', check)
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(fetch), **kw))
     result = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=src)))
-    assert calls == [origin + path for origin in players.HG_PLAYERS]
+    expected = ['https://media.example/hls3/a/master.txt']
+    if primary != 'playlist':
+        expected.append('https://media.example/hls2/b/master.m3u8')
+    assert calls == [origin + path for origin in players.HG_PLAYERS] + expected
+    assert result['url'] == expected[-1]
     assert result['ext'] == 'm3u8' and result['proxy_url'].startswith('/api/hls-seg?')
-    assert parse_qs(urlsplit(result['proxy_url']).query)['ref'] == [calls[-1]]
+    assert parse_qs(urlsplit(result['proxy_url']).query)['ref'] == [calls[1]]
     with pytest.raises(CatalogueUnavailable):
-        players.hg_media(src + '/more')
+        asyncio.run(players.hg_media(src + '/more'))
 
 
 @pytest.mark.parametrize('first_status', [200, 404])
@@ -175,6 +193,11 @@ FASEL_PAGE = 'https://www.faselhd.si/series/example-123/season-2/episode-6/'
 FASEL_PLAY = faselhd_si.ORIGIN + '/api/play/tv/123/2/6'
 FASEL_PLAYER = 'https://vidcore.io/tv/123/2/6?sub=ar&theme=FF6A3D'
 FASEL_REF = FASEL_PLAYER.replace('vidcore.io', 'vidcore.to')
+MOVIE_PAGE = 'https://www.faselhd.si/movie/example-456/'
+MOVIE_WATCH = 'https://www.faselhd.si/watch/example-456/'
+MOVIE_PLAY = faselhd_si.ORIGIN + '/api/play/movie/456'
+MOVIE_PLAYER = 'https://vidcore.io/movie/456?sub=ar&theme=FF6A3D'
+MOVIE_REF = MOVIE_PLAYER.replace('vidcore.io', 'vidcore.to')
 FASEL_CDN = 'https://moon.goldenkite.top/vd/abcdefghijklmnop/'
 FASEL_MASTER = FASEL_CDN + 'master.m3u8?s=temporary'
 FASEL_VARIANT = FASEL_CDN + '720.m3u8?s=temporary'
@@ -195,13 +218,13 @@ def test_fasel_index_matches_title_year_and_exact_episode(monkeypatch, tmp_path)
         detail = {'title': 'مسلسل Example مترجم — الموسم 2 الحلقة 6', 'type': 'episode',
                   'url': 'https://faselhd.online/مسلسل-example-الموسم-2-الحلقة-6-مترجمة/',
                   'year': '2019', 'id': 8, 'servers': [], 'server_status': 'available'}
-        add_episode_player(add_episode_player(detail))
+        add_fasel_player(add_fasel_player(detail))
         assert [s['embed_url'] for s in detail['servers']] == [FASEL_PAGE]
         assert faselhd_si._index()[1] == {FASEL_PAGE: FASEL_PLAYER}
         assert not faselhd_si.find_episode('Example', '2018', 2, 6)
         assert not faselhd_si.find_episode('Example', '2019', 2, 7)
         assert not faselhd_si.find_episode('Other', '2019', 2, 6)
-        assert not add_episode_player(dict(detail, servers=[], server_status='locked'))['servers']
+        assert not add_fasel_player(dict(detail, servers=[], server_status='locked'))['servers']
     finally:
         faselhd_si._index.cache_clear()
 
@@ -230,6 +253,12 @@ def test_fasel_series_requires_unique_local_title_and_year(monkeypatch):
 @pytest.fixture
 def fasel_http(monkeypatch):
     responses = {
+        MOVIE_WATCH: f'<link rel="canonical" href="{MOVIE_PAGE}">'
+                     '<div id="player" data-type="movie" data-id="456" data-url="/movie/example-456/"></div>',
+        MOVIE_PLAY: {'lines': [
+            {'configured': True, 'origins': ['https://vidcore.io'], 'url': FASEL_PLAYER},
+            {'configured': True, 'origins': ['https://vidcore.io'], 'url': MOVIE_PLAYER},
+        ]},
         FASEL_PAGE: f'<link rel="canonical" href="{FASEL_PAGE}">'
                     '<div id="player" data-type="tv" data-id="123" data-s="2" data-e="6"></div>',
         FASEL_PLAY: {'lines': [
@@ -246,14 +275,17 @@ def fasel_http(monkeypatch):
         assert str(request.url) in responses
 
     async def capture(player, page):
+        if page == MOVIE_WATCH:
+            assert player == MOVIE_PLAYER
+            return faselhd_si.Source(FASEL_MASTER, responses[FASEL_MASTER], MOVIE_REF)
         assert page == FASEL_PAGE and player == FASEL_PLAYER
         return faselhd_si.Source(FASEL_MASTER, responses[FASEL_MASTER], FASEL_REF)
 
     def fetch(request):
         if request.url.path.startswith('/api/'):
-            assert request.headers['referer'] == FASEL_PAGE
+            assert request.headers['referer'] == (MOVIE_WATCH if str(request.url) == MOVIE_PLAY else FASEL_PAGE)
         if request.url.host == 'moon.goldenkite.top':
-            assert request.headers['referer'] == FASEL_REF
+            assert request.headers['referer'] in (FASEL_REF, MOVIE_REF)
         value = responses[str(request.url)]
         if isinstance(value, bytes):
             return httpx.Response(200, content=value, headers={'content-type': 'video/mp4'})
@@ -500,41 +532,208 @@ def test_fasel_episodes_stay_on_faselhd_when_every_player_fails(monkeypatch, sta
     assert asyncio.run(index.faselhd_alternate(req)) == {'alternate': None}
 
 
-def test_fasel_native_download_wins_and_backup_reports_real_origin(monkeypatch):
+@pytest.mark.parametrize('status', ['available', 'partial', 'locked'])
+def test_fasel_movie_files_never_change_provider(monkeypatch, status):
     page = 'https://faselhd.online/فيلم-sample-2022-مترجم-10/'
-    other = 'https://egydead.ca/titles/100/sample'
     original = 'https://cdn.example/file.mp4'
     native = {'url': page, 'title': 'فيلم Sample 2022 مترجم', 'type': 'movie', 'year': '2022',
-              'server_status': 'available', 'servers': [{'url': original}]}
-    calls = []
+              'server_status': status, 'servers': [{'url': original}]}
 
     async def detail(*args):
         return native
 
-    def backup(*args):
-        calls.append(args)
-        return {'source': 'egydead', 'url': other, 'servers': [{'url': 'https://egybestvid.com/embed-sample.html'}]}
-
     async def inspect(media, headers, cookies):
-        return [{'height': 720}] if media == original or 'playlist' in media else []
+        return [{'height': 720}] if media == original else []
 
-    async def resolve(url, page):
-        if page == other:
-            return 'https://cdn.example/playlist.m3u8', {}, [], None
-        return url, {}, [], None
+    def unexpected(*args):
+        pytest.fail('Unexpected EgyDead lookup')
 
     monkeypatch.setattr(index, 'faselhd_post_detail', detail)
-    monkeypatch.setattr(index, '_file_source', resolve)
-    monkeypatch.setattr(egydead_index, 'exact_player', backup)
+    for name in ('search', 'watch', 'exact_player'):
+        monkeypatch.setattr(egydead_index, name, unexpected)
     monkeypatch.setattr(file_choices, 'inspect_media', inspect)
     req = index.FileRequest(url=page)
-    row, = asyncio.run(index.download_options('faselhd', req))['qualities']
-    assert row['url'].startswith('/api/download/title/faselhd?') and not calls
-    native['servers'] = [{'url': 'https://cdn.example/removed.mp4'}]
-    row, = asyncio.run(index.download_options('faselhd', req))['qualities']
-    assert calls == [('Sample', '2022', None, None)]
-    assert row['source'] == 'egydead' and row['url'].startswith('/api/download/title/egydead?')
-    assert parse_qs(urlsplit(row['url']).query)['url'] == [other]
-    native['server_status'] = 'locked'
+    if status != 'locked':
+        row, = asyncio.run(index.download_options('faselhd', req))['qualities']
+        assert row['url'].startswith('/api/download/title/faselhd?')
+    native['servers'] = [] if status == 'locked' else [{'url': 'https://cdn.example/removed.mp4'}]
+    assert asyncio.run(index.download_options('faselhd', req)) == {'qualities': []}
     assert asyncio.run(index.faselhd_alternate(req)) == {'alternate': None}
-    assert len(calls) == 1
+
+
+def test_fasel_movie_index_is_consistent():
+    rows = json.loads(faselhd_si.MOVIE_INDEX.read_text(encoding='utf-8'))
+    movies, players = faselhd_si._movie_index()
+    assert len(rows) == len(movies) == len(players) > 0
+    assert len({(m.title.casefold(), m.year) for m in movies.values()}) == len(rows)
+    for movie in movies.values():
+        assert faselhd_si.MOVIE.fullmatch(movie.page)
+        assert faselhd_si.WATCH.fullmatch(movie.watch)
+        assert faselhd_si.find_movie(movie.title, movie.year) == movie.watch
+        assert faselhd_si._matching_player(players[movie.watch], faselhd_si._player_key(movie.watch))
+
+
+def test_fasel_movie_requires_one_matching_release(monkeypatch):
+    row = {'title': 'مثال', 'en': 'Example', 'type': 'فيلم', 'year': 2022, 'url': '/movie/example-456/'}
+    items = [dict(row, year=2019, url='/movie/old-321/'), dict(row, en='Example 2'),
+             dict(row, type='مسلسل'), dict(row, url='https://elsewhere.example/movie/example-456/'),
+             dict(row, url='//external.example/'), dict(row, url='/movie/example-456/?url=x')]
+    detail = {'title': 'فيلم Example 2022 مترجم', 'type': 'movie', 'year': '2022', 'id': 7,
+              'url': 'https://faselhd.online/فيلم-example-2022-مترجم-7/', 'server_status': 'available'}
+    monkeypatch.setattr(faselhd_si, '_suggestions', lambda title: items)
+    try:
+        for new, expected in [(None, None), (row, MOVIE_WATCH), (dict(row, url='/movie/example-789/'), None)]:
+            if new:
+                items.append(new)
+            faselhd_si._movie_matches.cache_clear()
+            assert faselhd_si.find_movie('Example', '2022') == expected
+            result = add_fasel_player(add_fasel_player(dict(detail, servers=[])))
+            assert [s['embed_url'] for s in result['servers']] == ([expected] if expected else [])
+            for changes in [{'server_status': 'locked'}, {'year': '2023'}, {'title': 'فيلم Example 2022 مدبلج'}]:
+                assert add_fasel_player(dict(detail, servers=[], **changes))['servers'] == []
+    finally:
+        faselhd_si._movie_matches.cache_clear()
+
+
+def test_fasel_movie_search_and_direct_link(monkeypatch):
+    from api import faselhd_api
+    movie = faselhd_si.Movie('Example', '2022', MOVIE_PAGE, '')
+    monkeypatch.setattr(faselhd_si, '_movie_index', lambda: ({MOVIE_PAGE: movie}, {MOVIE_WATCH: MOVIE_PLAYER}))
+    cards = []
+    monkeypatch.setattr(faselhd_api, '_matching_cards', lambda term, page: cards)
+    api = faselhd_api.FaselhdAPI()
+    card, = api.search('example')
+    assert card['source'] == 'faselhd' and card['slug'] == MOVIE_PAGE
+    assert api.get_post_detail(0, card['slug'])['servers'][0]['embed_url'] == MOVIE_WATCH
+    assert api.search(MOVIE_PAGE)[0]['url'] == MOVIE_PAGE
+    cards.append({'name': 'فيلم Example 2 2022 مترجم', 'type': 'movie'})
+    assert api.search('example') == [card, *cards]
+    cards.append({'name': card['name'] + ' اون لاين', 'type': 'movie'})
+    assert api.search('example') == cards
+    assert api.search('example', page=2) == cards
+    file_choices.check_title('faselhd', MOVIE_PAGE)
+    for invalid in (MOVIE_WATCH, MOVIE_PLAYER, MOVIE_PAGE + '?url=bad',
+                    MOVIE_PAGE.replace('.si/', '.si.evil.example/')):
+        with pytest.raises(HTTPException):
+            file_choices.check_title('faselhd', invalid)
+
+
+@pytest.mark.parametrize('fault', ['canonical', 'type', 'id', 'page', 'player', 'external', 'tv'])
+def test_fasel_movie_rejects_a_different_player(fasel_http, fault):
+    if fault in ('player', 'external', 'tv'):
+        line = fasel_http[MOVIE_PLAY]['lines'][-1]
+        line['url'] = {'player': MOVIE_PLAYER.replace('456', '457'), 'tv': FASEL_PLAYER,
+                       'external': MOVIE_PLAYER.replace('vidcore.io', 'vidcore.io.evil.example')}[fault]
+    else:
+        old, new = {'canonical': (MOVIE_PAGE, MOVIE_WATCH), 'type': ('data-type="movie"', 'data-type="tv"'),
+                    'id': ('data-id="456"', 'data-id="457"'), 'page': ('data-url="/movie/', 'data-url="/bogus/')}[fault]
+        fasel_http[MOVIE_WATCH] = fasel_http[MOVIE_WATCH].replace(old, new)
+    with pytest.raises(CatalogueUnavailable):
+        asyncio.run(faselhd_si.playlist(MOVIE_WATCH))
+
+
+def test_fasel_movie_uses_movie_routes_and_downloads(fasel_http):
+    req = index.ResolveEmbedRequest(url=MOVIE_WATCH, referer=MOVIE_PAGE, preload_playlists=True)
+    result = asyncio.run(index.resolve_embed(req))
+    assert result['proxy_url'] == index._fasel_playlist_url(MOVIE_WATCH, 0)
+    assert index._fasel_playlist_url(MOVIE_WATCH, 720) in result['playlists']
+    assert result['download_url'].startswith('/api/download/faselhd/movie?')
+    assert parse_qs(urlsplit(result['download_url']).query)['page'] == [MOVIE_WATCH]
+
+    async def download():
+        response = await index.faselhd_movie_file(MOVIE_WATCH, height=720)
+        assert response.headers['content-disposition'].startswith('attachment;')
+        assert b''.join([chunk async for chunk in response.body_iterator]) == (
+            fasel_http[FASEL_CDN + 'init.mp4'] + fasel_http[FASEL_CDN + 'part.m4s'])
+
+    asyncio.run(download())
+    for endpoint, value in [(index.faselhd_file, MOVIE_WATCH), (index.faselhd_movie_file, FASEL_PAGE),
+                            (index.faselhd_movie_file, MOVIE_PAGE), (index.faselhd_movie_file, MOVIE_PLAYER)]:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(endpoint(value))
+        assert exc.value.status_code == 400
+
+
+def test_fasel_archive_only_adds_checked_embeds(monkeypatch):
+    rows = json.loads(faselhd_archive.INDEX.read_text(encoding='utf-8'))
+    index_rows = faselhd_archive._index()
+    assert 0 < len(rows) == len(index_rows)
+    for row in rows:
+        assert faselhd_archive.find_movie(row['title'], row['year']) == row['mirror']
+    row = rows[0]
+    item = dict(title=f"فيلم {row['title']} {row['year']} مترجم", year=row['year'], type='movie',
+                url='https://faselhd.online/فيلم-sample-1/', server_status='available', id=1)
+    monkeypatch.setattr(faselhd_si, 'find_movie', lambda *args: None)
+    detail = add_fasel_player(add_fasel_player(dict(item, servers=[])))
+    assert [s['embed_url'] for s in detail['servers']] == [row['mirror']]
+    for changed in [dict(title=item['title'].replace(row['title'], row['title'] + ' 2')),
+                    dict(title=item['title'].replace('مترجم', 'مدبلج')),
+                    dict(year='1990'), dict(server_status='locked')]:
+        assert not add_fasel_player(dict(item, servers=[], **changed))['servers']
+
+
+@pytest.mark.parametrize('fault', ['missing', 'ambiguous', 'wrong_title', 'wrong_page', 'wrong_embed', 'wrong_host'])
+def test_fasel_archive_rejects_other_releases(fault):
+    from scripts.refresh_faselhd_archive import verify
+    page = faselhd_archive.ORIGIN + '/video/watch-example-2022-faselplus-1080p-translated/'
+    frame = faselhd_archive.ORIGIN + '/embed/123/'
+    player = 'https://w.aflamy.pro/albaplayer/example-2022'
+    mirror = 'https://mp4plus.space/embed-123456789abc.html'
+    title = 'فيلم Example 2022 مترجم'
+    canonical = f'<link rel="canonical" href="{page}">'
+    mock = {
+        '/': f'<a href="{page}">{title}</a>',
+        page: canonical + f'<h1>{title}</h1><iframe src="{frame}"></iframe>',
+        frame: canonical + f'<title>{title}</title><iframe src="{player}"></iframe>',
+        player: f'<title>{title} – جودة WEB-DL</title><iframe src="{mirror}"></iframe>',
+    }
+
+    def fetch(request):
+        key = '/' if request.url.path == '/' else str(request.url)
+        return httpx.Response(200, text=mock[key])
+
+    with httpx.Client(transport=httpx.MockTransport(fetch)) as client:
+        assert verify('Example', '2022', client)['mirror'] == mirror
+        if fault == 'missing':
+            mock['/'] = ''
+        elif fault == 'ambiguous':
+            mock['/'] += mock['/'].replace('1080p', '720p')
+        elif fault == 'wrong_title':
+            mock[player] = mock[player].replace('2022', '2023')
+        elif fault == 'wrong_page':
+            mock[frame] = mock[frame].replace(page, page + 'another/')
+        elif fault == 'wrong_embed':
+            mock[page] = mock[page].replace(frame, 'https://evil.example/embed/123/')
+        else:
+            mock[player] = mock[player].replace('mp4plus.space', 'mp4plus.space.evil.example')
+        with pytest.raises(ValueError):
+            verify('Example', '2022', client)
+
+
+def test_streamtape_requires_matching_player_and_media(monkeypatch):
+    file_id = 'example123456'
+    embed = 'https://streamtape.cc/e/' + file_id
+    source = 'https://123.tapecontent.net/radosgw/' + file_id + '/media'
+    request = SimpleNamespace(resource_type='media', redirected_from=SimpleNamespace(
+        url='https://streamtape.cc/get_video?id=' + file_id))
+    response = SimpleNamespace(request=request, url=source, status=206, headers={'content-type': 'video/mp4'})
+    assert streamtape._media_response(response, file_id)
+    assert not streamtape._media_response(response, 'different')
+    for invalid in (source.replace('123.', 'bad.'), source.replace('.net', '.net.other.example'),
+                    source.replace('https:', 'http:'), source.replace(file_id, 'another')):
+        response.url = invalid
+        assert not streamtape._media_response(response, file_id)
+    response.url = source
+    request.redirected_from.url += 'wrong'
+    assert not streamtape._media_response(response, file_id)
+    with pytest.raises(CatalogueUnavailable):
+        asyncio.run(streamtape.media(embed + '?url=bad'))
+
+    async def media(url):
+        assert url == embed
+        return source
+
+    monkeypatch.setattr(streamtape, 'media', media)
+    decoded = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=embed)))
+    assert decoded['ext'] == 'mp4'
+    assert parse_qs(urlsplit(decoded['proxy_url']).query) == {'url': [source], 'referer': [embed]}

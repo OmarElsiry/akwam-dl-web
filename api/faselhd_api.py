@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, quote, quote_plus, unquote, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
-from . import faselhd_si
+from . import faselhd_archive, faselhd_si
 from .provider_links import EPISODE_SUFFIX, SEASON_NAMES, SEASON_SUFFIX, TITLE_PREFIX, download_links, web_link
 
 WP_API = 'https://faselhd.rip/wp-json/wp/v2'
@@ -666,15 +666,21 @@ def title_identity(detail):
         return match[1], year, None, None
 
 
-def add_episode_player(detail):
-    """Attach a matching FaselHD listing. Resolve its player only when selected."""
-    identity = title_identity(detail) if detail.get('type') == 'episode' else None
+def add_fasel_player(detail):
+    """Keep the published mirrors and add only a matching FaselHD release."""
+    identity = title_identity(detail)
     if identity:
-        extra = faselhd_si.find_episode(*identity)
+        title, year, season, episode = identity
+        if season is None:
+            extras = [('VidCore', faselhd_si.find_movie(title, year)),
+                      ('MP4Plus', faselhd_archive.find_movie(title, year))]
+        else:
+            extras = [('VidCore', faselhd_si.find_episode(title, year, season, episode))]
         servers = detail['servers']
-        if extra and all(server.get('embed_url') != extra for server in servers):
-            servers.append({'index': len(servers), 'post_id': detail['id'],
-                            'name': 'FaselHD · VidCore', 'embed_url': extra})
+        for name, extra in extras:
+            if extra and all(server.get('embed_url') != extra for server in servers):
+                servers.append({'index': len(servers), 'post_id': detail['id'],
+                                'name': 'FaselHD · ' + name, 'embed_url': extra})
     return detail
 
 
@@ -750,6 +756,9 @@ def _matching_cards(term, page):
 class FaselhdAPI(_LegacyFaselhdAPI):
     def search(self, query, page=1):
         if query.startswith(('https://', 'http://')):
+            if faselhd_si.MOVIE.fullmatch(query):
+                movie = faselhd_si.movie_detail(query)
+                return [movie] if movie else []
             parts = urlsplit(_catalog_url(query))
             slug = _single_slug(parts.path.strip('/'))
             if not slug or not re.match(r'^(?:مسلسل|فيلم|انمي|أنمي|برنامج)-', slug):
@@ -769,8 +778,20 @@ class FaselhdAPI(_LegacyFaselhdAPI):
         try:
             results = _matching_cards(term, page)
         except (requests.ConnectionError, requests.Timeout, ValueError):
+            if page == 1 and not suffix:
+                movies = faselhd_si.movies(term)
+                if movies:
+                    return [m.card() for m in movies]
             return super().search(query, page)
         if not suffix:
+            if page == 1:
+                # Include an exact film hit even if the original search only
+                # turned up a sequel. Keep the original card and its mirrors
+                # for a release already present in that catalogue.
+                names = {tuple(_words(row['name'].removesuffix(' اون لاين')))
+                         for row in results if row['type'] == 'movie'}
+                extra = (m.card() for m in faselhd_si.movies(term, indexed_only=bool(results)))
+                return [row for row in extra if tuple(_words(row['name'])) not in names] + results
             return results
         shows = [row for row in results if row['type'] == 'series']
         number = suffix[2 if season else 1]
@@ -829,6 +850,8 @@ class FaselhdAPI(_LegacyFaselhdAPI):
 
     def get_post_detail(self, post_id, slug=None):
         if slug is not None:
+            if faselhd_si.MOVIE.fullmatch(slug):
+                return faselhd_si.movie_detail(slug)
             path = _single_slug(slug)
             if not path:
                 return None
@@ -877,7 +900,7 @@ class FaselhdAPI(_LegacyFaselhdAPI):
                 'downloads': download_links(response.text, canonical),
                 'url': canonical,
             }
-            return add_episode_player(detail)
+            return add_fasel_player(detail)
 
     def _catalog_servers(self, page_url, soup, session, post_id):
         player = soup.select_one('[data-watch-player]')

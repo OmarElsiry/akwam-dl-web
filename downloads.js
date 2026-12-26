@@ -121,6 +121,9 @@ const Downloads = (() => {
             const {qualities} = await response.json();
             const choices = new Map();
             for (const file of qualities || []) {
+                // Reject alternate-provider links from cached FaselHD responses.
+                if (source === 'faselhd' && ((file?.source && file.source !== source) ||
+                        typeof file?.url !== 'string' || !file.url.startsWith('/api/download/title/faselhd?'))) continue;
                 try { fileLink(file.url); } catch { continue; }
                 const quality = resolution(file.quality) || 'Original';
                 if (!choices.has(quality)) choices.set(quality, {...file, quality});

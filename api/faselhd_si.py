@@ -1,4 +1,4 @@
-"""Match FaselHD series and open the player listed for the exact episode."""
+"""Match FaselHD listings and open the player published for the same title."""
 import asyncio
 import json
 import logging
@@ -22,20 +22,39 @@ from .serverless_browser import launch_options
 ORIGIN = 'https://www.faselhd.si'
 _SERIES = r'/series/[a-z0-9-]{1,160}-([1-9][0-9]{0,9})/'
 EPISODE = re.compile(re.escape(ORIGIN) + _SERIES + r'season-([1-9][0-9]{0,3})/episode-([1-9][0-9]{0,4})/')
-PLAYER = re.compile(r'https://vidcore\.(?:io|to)/tv/([1-9][0-9]{0,9})/([1-9][0-9]{0,3})/([1-9][0-9]{0,4})'
+_FILM = r'[a-z0-9-]{1,160}-([1-9][0-9]{0,9})/'
+MOVIE = re.compile(re.escape(ORIGIN) + '/movie/' + _FILM)
+WATCH = re.compile(re.escape(ORIGIN) + '/watch/' + _FILM)
+PLAYER = re.compile(r'https://vidcore\.(?:io|to)/(movie/[1-9][0-9]{0,9}|'
+                    r'tv/[1-9][0-9]{0,9}/[1-9][0-9]{0,3}/[1-9][0-9]{0,4})'
                     r'\?sub=ar&theme=[0-9a-fA-F]{6}')
 _CDN = 'moon.goldenkite.top'
 _MASTER = re.compile(r'/vd/[A-Za-z0-9_-]{16,256}/master\.m3u8')
 INDEX_PATH = Path(__file__).with_name('faselhd_players.json')
+MOVIE_INDEX = Path(__file__).with_name('faselhd_movies.json')
 
 
 def _name(value):
     return ' '.join(value.casefold().split()) if isinstance(value, str) else ''
 
 
-def _matching_player(url, episode):
+def is_player(page):
+    return bool(EPISODE.fullmatch(page) or WATCH.fullmatch(page))
+
+
+def _player_key(page):
+    movie = WATCH.fullmatch(page)
+    if movie:
+        return 'movie/' + movie[1]
+    episode = EPISODE.fullmatch(page)
+    if episode:
+        return 'tv/' + '/'.join(episode.groups())
+    raise CatalogueUnavailable('Invalid FaselHD player page')
+
+
+def _matching_player(url, key):
     player = PLAYER.fullmatch(url) if isinstance(url, str) else None
-    return player and urlsplit(url).netloc == 'vidcore.io' and player.groups() == episode.groups()
+    return player and urlsplit(url).netloc == 'vidcore.io' and player[1] == key
 
 
 @lru_cache(maxsize=1)
@@ -47,7 +66,7 @@ def _index():
             for suffix, url in row['players'].items():
                 page = ORIGIN + row['path'] + suffix
                 episode = EPISODE.fullmatch(page)
-                if not episode or not _matching_player(url, episode):
+                if not episode or not _matching_player(url, _player_key(page)):
                     continue
                 key = _name(row['title']), str(row['year']), episode[2], episode[3]
                 if key in pages and pages[key] != page:
@@ -59,18 +78,23 @@ def _index():
     return pages, players
 
 
-@lru_cache(maxsize=128)
-def _series(title, year, time_slot):
-    # Only cache the catalogue match. Media URLs expire independently.
+def _suggestions(title):
     response = httpx.get(ORIGIN + '/api/search/suggest', params={'q': title},
                          headers={'Accept': 'application/json'}, follow_redirects=False, timeout=3)
-    response.raise_for_status()
+    if response.status_code != 200:
+        raise CatalogueUnavailable('FaselHD search unavailable')
     data = response.json()
     items = data.get('items') if isinstance(data, dict) else None
     if not isinstance(items, list):
         raise CatalogueUnavailable('Unexpected FaselHD search response')
+    return items
+
+
+@lru_cache(maxsize=128)
+def _series(title, year, time_slot):
+    # Only cache the catalogue match. Media URLs expire independently.
     matches = set()
-    for row in items:
+    for row in _suggestions(title):
         if (isinstance(row, dict) and row.get('type') == 'مسلسل' and str(row.get('year')) == year
                 and _name(title) in (_name(row.get('en')), _name(row.get('title')))
                 and isinstance(row.get('url'), str) and re.fullmatch(_SERIES, row['url'])):
@@ -95,13 +119,115 @@ def find_episode(title, year, season, episode):
             return url
 
 
+class Movie(NamedTuple):
+    title: str
+    year: str
+    page: str
+    poster: str
+
+    @property
+    def watch(self):
+        return self.page.replace('/movie/', '/watch/', 1)
+
+    def card(self):
+        return {'name': f'فيلم {self.title} {self.year} مترجم', 'year': self.year, 'type': 'movie',
+                'source': 'faselhd', 'url': self.page, 'slug': self.page, 'id': 0,
+                'thumbnail': self.poster or None}
+
+
+def _movie(row):
+    if not isinstance(row, dict) or row.get('type') != 'فيلم':
+        return None
+    name = row.get('en') or row.get('title')
+    year, path = str(row.get('year')), row.get('url')
+    if (not _name(name) or len(name) > 180 or not re.fullmatch(r'(?:19|20)[0-9]{2}', year)
+            or not isinstance(path, str) or not MOVIE.fullmatch(ORIGIN + path)):
+        return None
+    poster = row.get('poster')
+    if not isinstance(poster, str) or not re.fullmatch(r'https://image\.tmdb\.org/t/p/w92/[a-zA-Z0-9]+\.jpg', poster):
+        poster = ''
+    return Movie(name.strip(), year, ORIGIN + path, poster)
+
+
+@lru_cache(maxsize=1)
+def _movie_index():
+    """Keep film IDs separate from TV IDs. A damaged entry cannot change the episode index."""
+    movies, players = {}, {}
+    try:
+        rows = json.loads(MOVIE_INDEX.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}, {}
+    for row in rows if isinstance(rows, list) else ():
+        movie = _movie(row)
+        if movie and _matching_player(row.get('player'), _player_key(movie.watch)):
+            movies[movie.page] = movie
+            players[movie.watch] = row['player']
+    return movies, players
+
+
+@lru_cache(maxsize=256)
+def _movie_matches(title, time_slot):
+    # Exact matches only. A sequel, remake or similar suggestion is not
+    # a substitute when a mirror for the selected movie has expired.
+    matches = {}
+    for row in _suggestions(title):
+        movie = _movie(row)
+        if movie and _name(title) in (_name(movie.title), _name(row.get('title'))):
+            matches[movie.page] = movie
+    return tuple(matches.values())
+
+
+def movies(title, *, indexed_only=False):
+    if not _name(title) or len(title) > 180:
+        return []
+    listed = [m for m in _movie_index()[0].values() if _name(m.title) == _name(title)]
+    if listed or indexed_only:
+        return listed
+    try:
+        return _movie_matches(title, int(time.monotonic() // 600))
+    except (httpx.HTTPError, ValueError, CatalogueUnavailable):
+        return []
+
+
+def find_movie(title, year):
+    matches = [m for m in movies(title) if m.year == str(year)]
+    return matches[0].watch if len(matches) == 1 else None
+
+
+def movie_detail(page):
+    """Read a public film card directly when the first FaselHD catalogue has no result."""
+    if not MOVIE.fullmatch(page):
+        return None
+    movie = _movie_index()[0].get(page)
+    if not movie:
+        try:
+            response = httpx.get(page, follow_redirects=False, timeout=5)
+            response.raise_for_status()
+            soup = BeautifulSoup(response.text, 'html.parser')
+            canonical = soup.select_one('link[rel=canonical]')
+            link = soup.select_one('a.js-watch[href]')
+            if not canonical or canonical.get('href') != page or not link:
+                return None
+            if link['href'].split('#')[0] != urlsplit(page).path.replace('/movie/', '/watch/', 1):
+                return None
+            for tag in soup.select('script[type="application/ld+json"]'):
+                row = json.loads(tag.string or '{}')
+                if isinstance(row, dict) and row.get('@type') == 'Movie' and row.get('url') == page:
+                    movie = _movie({'type': 'فيلم', 'title': row.get('name'), 'url': urlsplit(page).path,
+                                    'year': str(row.get('datePublished'))[:4]})
+                    break
+        except (httpx.HTTPError, ValueError):
+            return None
+    if movie:
+        card = movie.card()
+        return {**card, 'title': card['name'], 'server_status': 'available', 'downloads': [],
+                'servers': [{'index': 0, 'post_id': 0, 'name': 'FaselHD · VidCore', 'embed_url': movie.watch}]}
+
+
 async def player_url(page):
-    """Only open a configured player published for this episode."""
-    match = EPISODE.fullmatch(page)
-    if not match:
-        raise CatalogueUnavailable('Invalid FaselHD episode')
-    series, season, episode = match.groups()
-    key = f'tv/{series}/{season}/{episode}'
+    """Confirm the watch page, content type and player ID before using a published line."""
+    key = _player_key(page)
+    film = WATCH.fullmatch(page)
     headers = {'Referer': page, 'Accept': 'application/json'}
     async with httpx.AsyncClient(
             follow_redirects=False, timeout=5, event_hooks={'request': [check_public_request]}) as client:
@@ -109,10 +235,17 @@ async def player_url(page):
         response.raise_for_status()
         soup = BeautifulSoup(response.text, 'html.parser')
         canonical = soup.select_one('link[rel=canonical]')
-        player = soup.select_one('#player[data-type=tv]')
-        if (not canonical or canonical.get('href') != page or not player
-                or (player.get('data-id'), player.get('data-s'), player.get('data-e')) != match.groups()):
-            raise CatalogueUnavailable('FaselHD returned a different episode')
+        if film:
+            expected = page.replace('/watch/', '/movie/', 1)
+            player = soup.select_one('#player[data-type=movie]')
+            if (not canonical or canonical.get('href') != expected or not player
+                    or player.get('data-id') != film[1] or player.get('data-url') != urlsplit(expected).path):
+                raise CatalogueUnavailable('FaselHD returned a different movie')
+        else:
+            player = soup.select_one('#player[data-type=tv]')
+            if (not canonical or canonical.get('href') != page or not player
+                    or (player.get('data-id'), player.get('data-s'), player.get('data-e')) != EPISODE.fullmatch(page).groups()):
+                raise CatalogueUnavailable('FaselHD returned a different episode')
 
         response = await client.get(f'{ORIGIN}/api/play/{key}', headers=headers)
         response.raise_for_status()
@@ -123,7 +256,7 @@ async def player_url(page):
                     or line.get('origins') != ['https://vidcore.io'] or not isinstance(line.get('url'), str)):
                 continue
             url = line['url']
-            if _matching_player(url, match):
+            if _matching_player(url, key):
                 return url
     raise CatalogueUnavailable('No matching FaselHD player')
 
@@ -194,15 +327,16 @@ _slots = asyncio.Semaphore(2)
 
 
 async def playlist(page):
-    if not EPISODE.fullmatch(page):
-        raise CatalogueUnavailable('Invalid FaselHD episode')
+    if not is_player(page):
+        raise CatalogueUnavailable('Invalid FaselHD player page')
     async with asyncio.timeout(24), _slots:
         cached = _sources.get(page)
         if cached and cached[0] > time.monotonic():
             return cached[1]
         stage = 'listing'
         try:
-            player = _index()[1].get(page) or await player_url(page)
+            index = _movie_index if WATCH.fullmatch(page) else _index
+            player = index()[1].get(page) or await player_url(page)
             stage = 'player'
             source = await _capture(player, page)
         except Exception as exc:

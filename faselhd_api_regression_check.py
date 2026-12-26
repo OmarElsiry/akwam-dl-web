@@ -94,7 +94,9 @@ def check_catalog(api):
         assert data == {'id': '101'}
         return response('Forbidden', url, status=403)
 
-    with patch('api.faselhd_api.safe_get', side_effect=get), patch('api.faselhd_api.safe_post', side_effect=post) as publish:
+    with (patch('api.faselhd_api.safe_get', side_effect=get),
+          patch('api.faselhd_api.safe_post', side_effect=post) as publish,
+          patch('api.faselhd_api.faselhd_si.movies', return_value=[])):
         result, = api.search('Example')
         assert result['thumbnail'] == poster_url
         assert result['type'] == 'movie'

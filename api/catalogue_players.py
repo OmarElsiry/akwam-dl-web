@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
+from fastapi import HTTPException
 from yt_dlp.utils import PACKED_CODES_RE, decode_packed_codes
 
 from .media_files import check_public_request
@@ -150,6 +151,19 @@ def _hg_sources(soup, keys):
                 yield source
 
 
+async def _live_master(client, source, ref, origin):
+    """Reject stalled playlists and 200 responses that are actually HTML errors."""
+    try:
+        async with asyncio.timeout(2.5):
+            async with client.stream('GET', source, headers={'Referer': ref, 'Origin': origin}) as r:
+                if r.status_code == 200:
+                    first = await anext(r.aiter_bytes(128), b'')
+                    return first.lstrip(b'\xef\xbb\xbf \t\r\n').startswith(b'#EXTM3U')
+    except (httpx.HTTPError, HTTPException, TimeoutError):
+        pass
+    return False
+
+
 async def streamwish_media(url):
     """Use the public watch page for the exact file published by the catalogue."""
     parts = urlsplit(url)
@@ -166,31 +180,32 @@ async def streamwish_media(url):
         for source in _hg_sources(soup, ('hls3', 'hls2')):
             if urlsplit(source).path.split('/')[-2] != path[1] + '_n':
                 continue
-            try:
-                async with asyncio.timeout(2.5):
-                    async with client.stream('GET', source, headers={'Referer': ref, 'Origin': origin}) as r:
-                        if r.status_code == 200:
-                            first = await anext(r.aiter_bytes(128), b'')
-                            if first.lstrip(b'\xef\xbb\xbf \t\r\n').startswith(b'#EXTM3U'):
-                                return source, ref
-            except (httpx.HTTPError, TimeoutError):
-                continue
+            if await _live_master(client, source, ref, origin):
+                return source, ref
     raise CatalogueUnavailable('No available Streamwish source')
 
 
-def hg_media(url):
+async def hg_media(url):
     """HGCloud sends visitors to one of its player pages with the same video ID."""
     parts = urlsplit(url)
     if parts.scheme != 'https' or parts.netloc != 'hgcloud.to' or not HG_PATH.fullmatch(parts.path):
         raise CatalogueUnavailable('Invalid HGCloud player')
-    for origin in HG_PLAYERS:
-        ref = origin + parts.path
-        try:
-            soup = _read(httpx.get(ref, follow_redirects=False, timeout=httpx.Timeout(4, connect=2)))
-        except (httpx.HTTPError, CatalogueUnavailable):
-            continue
-        for source in _hg_sources(soup, ('hls3',)):
-            return source, ref
+    async with httpx.AsyncClient(follow_redirects=False, timeout=httpx.Timeout(4, connect=2),
+                                 event_hooks={'request': [check_public_request]}) as client:
+        for origin in HG_PLAYERS:
+            ref = origin + parts.path
+            try:
+                soup = _read(await client.get(ref))
+            except (httpx.HTTPError, HTTPException, CatalogueUnavailable):
+                continue
+            sources = list(dict.fromkeys(_hg_sources(soup, ('hls3', 'hls2'))))
+            for source in sources[:2]:
+                if await _live_master(client, source, ref, origin):
+                    return source, ref
+            # Both player pages publish the same pair of files. Leave
+            # enough time for the next server on the title page.
+            if sources:
+                break
     raise CatalogueUnavailable('No published HGCloud source')
 
 

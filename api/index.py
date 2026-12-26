@@ -7,10 +7,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
-from . import catalogue_players, faselhd_si, file_choices, shahid4u_fans
+from . import catalogue_players, faselhd_si, file_choices, shahid4u_fans, streamtape
 from . import egydead_ca, egydead_index, mywecima, public_catalogue, shahid4u_catalogue
 from .egydead_api import EgyDeadAPI, EgyDeadUnavailable
-from .faselhd_api import FaselhdAPI, title_identity
+from .faselhd_api import FaselhdAPI
 from .wecima_api import (
     WecimaUnavailable,
     search as wecima_search,
@@ -847,6 +847,9 @@ async def _resolve_video(req: ResolveEmbedRequest):
             playlists = await _fasel_preload(req.url, source) if req.preload_playlists else None
             return ResolvedVideo(url=source.master, ext='m3u8', media_referer=source.ref,
                                  preloaded_playlists=playlists), True
+        if embed_hostname == 'streamtape.cc':
+            source = await streamtape.media(req.url)
+            return ResolvedVideo(url=source, ext='mp4', media_referer=req.url), True
         lookup = catalogue_players.resolver(req.url)
         if lookup:
             if asyncio.iscoroutinefunction(lookup):
@@ -913,12 +916,13 @@ async def resolve_embed(req: ResolveEmbedRequest):
             "formats": result.formats,
         }
         from urllib.parse import quote
-        if faselhd_si.EPISODE.fullmatch(req.url):
+        if faselhd_si.is_player(req.url):
             # Playlist URLs are tied to the worker that opened the player. A
             # later request can reach a different worker, even within a region.
             response['proxy_url'] = _fasel_playlist_url(req.url)
             response['url'] = response['proxy_url']
-            response['download_url'] = '/api/download/faselhd/episode?' + _up.urlencode({'page': req.url})
+            kind = 'movie' if faselhd_si.WATCH.fullmatch(req.url) else 'episode'
+            response['download_url'] = f'/api/download/faselhd/{kind}?' + _up.urlencode({'page': req.url})
             if result.preloaded_playlists:
                 response['playlists'] = result.preloaded_playlists
             return response
@@ -1006,6 +1010,8 @@ async def _published_files(provider, url, post_id):
         if provider == 'faselhd':
             parts = _up.urlsplit(url)
             slug = parts.path.strip('/') if parts.hostname == 'faselhd.online' else None
+            if faselhd_si.MOVIE.fullmatch(url):
+                slug = url
             if not slug and not 0 < post_id <= 9999999999:
                 raise HTTPException(400, 'Invalid FaselHD post')
             detail = await faselhd_post_detail(post_id, slug or None)
@@ -1020,31 +1026,17 @@ async def _published_files(provider, url, post_id):
             detail = await egydead_watch(req)
         else:
             raise HTTPException(400, 'Unsupported provider')
-        return url, file_choices.file_groups(detail, url), detail
+        return url, file_choices.file_groups(detail, url)
     except HTTPException as exc:
         if exc.status_code in (400, 404):
             raise
         raise HTTPException(502, 'Could not read this title. Try again.') from exc
 
 
-async def _faselhd_alternative(detail):
-    # This gate also applies to older clients and season download requests.
-    if detail.get('type') != 'movie':
-        return None
-    identity = title_identity(detail)
-    if identity:
-        try:
-            async with asyncio.timeout(8):
-                return await asyncio.to_thread(egydead_index.exact_player, *identity)
-        except (public_catalogue.CatalogueUnavailable, TimeoutError):
-            return None
-
-
-@app.post('/api/faselhd/alternate')
+@app.post('/api/faselhd/alternate', include_in_schema=False)
 async def faselhd_alternate(req: FileRequest):
-    """Look up an exact movie match only after the original players fail."""
-    _, _, detail = await _published_files('faselhd', req.url, req.post_id)
-    return {'alternate': await _faselhd_alternative(detail)}
+    """Old clients can still ask. Never contact another catalogue for FaselHD."""
+    return {'alternate': None}
 
 
 def _file_headers(referer, origin):
@@ -1079,16 +1071,8 @@ async def download_options(provider: str, req: FileRequest):
         except Exception as exc:
             raise HTTPException(502, 'Could not check the Akwam files') from exc
         return {'qualities': file_choices.akwam_choices(rows)}
-    page, groups, detail = await _published_files(provider, req.url, req.post_id)
+    page, groups = await _published_files(provider, req.url, req.post_id)
     choices = await file_choices.inspect_choices(provider, page, req.post_id, groups, _file_source)
-    if not choices and provider == 'faselhd':
-        alternate = await _faselhd_alternative(detail)
-        if alternate:
-            other = alternate['url']
-            mirrors = file_choices.file_groups(alternate, other)
-            choices = await file_choices.inspect_choices('egydead', other, 0, mirrors, _file_source)
-            for file in choices:
-                file['source'] = 'egydead'
     return {'qualities': choices}
 
 
@@ -1101,7 +1085,7 @@ async def download_title(provider: str, url: str = '', post_id: int = 0, quality
     if player and (provider != 'sahid4u' or host != catalogue_players.PLAYER or
                    player not in catalogue_players.SHAHID_PLAYERS):
         raise HTTPException(400, 'Invalid player')
-    page, groups, _ = await _published_files(provider, url, post_id)
+    page, groups = await _published_files(provider, url, post_id)
     candidates = groups.get(quality, [])
     # Unlabelled hosts can carry different resolutions. Do not replace the
     # selected file with another host unless the publisher confirms its quality.
@@ -1497,11 +1481,19 @@ async def faselhd_file(page: str, filename: str = 'video', height: int = 0):
     return await download_media(media, filename, headers, cookies, height=height or None)
 
 
+@app.get('/api/download/faselhd/movie')
+async def faselhd_movie_file(page: str, filename: str = 'video', height: int = 0):
+    if not faselhd_si.WATCH.fullmatch(page) or not 0 <= height <= 8640:
+        raise HTTPException(400, 'Invalid FaselHD movie')
+    media, headers, cookies, _ = await _file_source(page, page)
+    return await download_media(media, filename, headers, cookies, height=height or None)
+
+
 @app.get('/api/faselhd/playlist')
 async def faselhd_playlist(page: str, height: int = 0):
     """Reopen the listed player locally when a rendition request changes worker."""
-    if not faselhd_si.EPISODE.fullmatch(page) or not 0 <= height <= 8640:
-        raise HTTPException(400, 'Invalid FaselHD episode')
+    if not faselhd_si.is_player(page) or not 0 <= height <= 8640:
+        raise HTTPException(400, 'Invalid FaselHD player page')
     try:
         source = await faselhd_si.playlist(page)
         variants = source.variants()
@@ -1520,7 +1512,7 @@ async def faselhd_playlist(page: str, height: int = 0):
 async def _fasel_segment(url, ref, headers, *, playlist=False):
     """Forward fMP4 init and media fragments without buffering whole 4K segments."""
     if not faselhd_si.PLAYER.fullmatch(ref) or not url.startswith('https://'):
-        raise HTTPException(400, 'Invalid FaselHD episode')
+        raise HTTPException(400, 'Invalid FaselHD player page')
     out = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
            'Access-Control-Allow-Origin': '*'}
     async with AsyncExitStack() as stack:

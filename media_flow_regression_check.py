@@ -242,29 +242,30 @@ def verify_saved(path):
     subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(path), '-f', 'null', '-'], check=True)
 
 
-def verify_fasel_episode(page, origin):
+def verify_fasel_player(page, origin, kind):
     """Serve real fMP4 byte ranges to the player, with and without preloaded playlists."""
-    episode = 'https://www.faselhd.si/series/example-123/season-2/episode-6/'
+    film = kind == 'movie'
+    published = 'https://www.faselhd.si/' + ('watch/example-123/' if film else 'series/example-123/season-2/episode-6/')
     source = index.faselhd_si.Source(
         'https://moon.goldenkite.top/vd/fixture/master.m3u8',
         '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=1280x720\n720.m3u8\n',
-        'https://vidcore.to/tv/123/2/6?sub=ar&theme=FF6A3D')
+        'https://vidcore.to/' + ('movie/123' if film else 'tv/123/2/6') + '?sub=ar&theme=FF6A3D')
 
     def render():
-        page.evaluate("""episode => {
+        page.evaluate("""([published, type]) => {
             openModal('Fixture');
-            renderWatchPanel('faselhd', {url:'https://faselhd.online/fixture/', type:'episode'}, {
-                type:'episode', title:'Fixture', year:'2024', server_status:'available',
-                servers:[{name:'FaselHD · VidCore', embed_url:episode}]
+            renderWatchPanel('faselhd', {url:'https://faselhd.online/fixture/', type}, {
+                type, title:'Fixture', year:'2024', server_status:'available',
+                servers:[{name:'FaselHD · VidCore', embed_url:published}]
             });
-        }""", episode)
+        }""", [published, kind])
 
     requests = []
 
     def track(request):
         requests.append(urlsplit(request.url).path)
         if requests[-1] == '/api/resolve-embed':
-            assert request.post_data_json == {'url': episode, 'referer': 'https://faselhd.online/fixture/',
+            assert request.post_data_json == {'url': published, 'referer': 'https://faselhd.online/fixture/',
                                               'preload_playlists': True}
 
     page.goto(origin)
@@ -291,7 +292,7 @@ def verify_fasel_episode(page, origin):
                     page.keyboard.press('Escape')
     finally:
         page.remove_listener('request', track)
-    print('FaselHD episode preloading, standard playlists and seeking OK')
+    print('FaselHD', kind, 'preloading, standard playlists and seeking OK')
 
 
 def verify_featured_playback(page, origin, requested):
@@ -546,7 +547,8 @@ def run():
             assert any(re.match(r'range-bytes=[1-9]', entry) for entry in requested), requested
             assert '/akwam-stream' in requested and '/redirected/stream.m3u8' in requested
             assert '/redirected/fragmented.m3u8' in requested
-            verify_fasel_episode(page, origin)
+            for kind in ('episode', 'movie'):
+                verify_fasel_player(page, origin, kind)
             verify_featured_playback(page, origin, requested)
             verify_akwam_recovery(page)
             verify_direct_editions(page)

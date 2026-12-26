@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 from fastapi import HTTPException
 
-from . import catalogue_players, faselhd_si, mywecima, shahid4u_fans
+from . import catalogue_players, faselhd_archive, faselhd_si, mywecima, shahid4u_fans, streamtape
 from .egydead_api import ARCHIVE_HOSTS
 from .media_files import inspect_media
 from .provider_links import web_link
@@ -30,6 +30,8 @@ TITLE_HOSTS = {
 def check_title(provider, url, post_id=0):
     """Links can select a catalogue item. They cannot supply a player URL or cookies."""
     if provider == 'faselhd' and not url and 0 < post_id <= 9999999999:
+        return
+    if provider == 'faselhd' and faselhd_si.MOVIE.fullmatch(url):
         return
     try:
         parts = urlsplit(url)
@@ -94,9 +96,12 @@ def _priority(url):
     # These mirrors expose seekable files without a rendered player. They can
     # have different resolutions even if the catalogue gives neither a label.
     if (host in ('www.mp4upload.com', 'mp4upload.com', 'mp4plus.org')
+            or faselhd_archive.MIRROR.fullmatch(url)
             or catalogue_players.resolver(url) in (catalogue_players.hg_media, catalogue_players.streamwish_media)
             or (host in catalogue_players.UQLOAD and urlsplit(url).path.startswith('/embed-'))):
         return 1
+    if faselhd_si.WATCH.fullmatch(url) or streamtape.EMBED.fullmatch(url):
+        return 1.5
     if host.split('.')[0] in ('uqload', 'govid') or host in {'vidara.to', catalogue_players.PLAYER}:
         return 2
     if faselhd_si.EPISODE.fullmatch(url):
@@ -158,10 +163,14 @@ def link(provider, page, post_id, target, label, variant=None):
 
 async def inspect_choices(provider, page, post_id, groups, resolve):
     """Try one working mirror per edition. Bound time spent on broken hosts."""
-    # FaselHD can publish many expired, unlabelled mirrors for one episode.
+    # FaselHD can publish many expired, unlabelled mirrors for one title.
     # Leave enough time for the listed browser player after faster mirrors fail.
     fasel = provider == 'faselhd'
-    has_player = fasel and any(faselhd_si.EPISODE.fullmatch(url) for rows in groups.values() for url, _ in rows)
+
+    def browser_player(url):
+        return faselhd_si.is_player(url) or streamtape.EMBED.fullmatch(url)
+
+    has_player = fasel and any(browser_player(url) for rows in groups.values() for url, _ in rows)
     deadline = asyncio.get_running_loop().time() + (17 if fasel and not has_player else 38)
     slots = asyncio.Semaphore(2)
 
@@ -172,7 +181,7 @@ async def inspect_choices(provider, page, post_id, groups, resolve):
                 return []
             try:
                 if has_player:
-                    timeout = 27 if faselhd_si.EPISODE.fullmatch(target) else 7
+                    timeout = 27 if browser_player(target) else 7
                 else:
                     timeout = 6 if fasel and _priority(target) > 1 else 23
                 async with asyncio.timeout(min(remaining, timeout)):
