@@ -8,16 +8,23 @@ from urllib.parse import urlsplit
 from api import faselhd_si as si
 
 
-async def verify(title, year):
-    matches = [m for m in await asyncio.to_thread(si._movie_matches, title, None)
-               if m.year == year]
+async def verify(title, year, *, recheck_aliases=False):
+    matches = await asyncio.to_thread(si._movie_matches, title, None, year)
     if len(matches) != 1:
         raise ValueError(f'Missing or ambiguous film listing for {title} ({year})')
     movie = matches[0]
     player = await si.player_url(movie.watch)
-    return {'type': 'فيلم', 'title': movie.title, 'year': movie.year,
-            'url': urlsplit(movie.page).path, 'poster': movie.poster,
-            'player': player, 'checked': date.today().isoformat()}
+    entry = {'type': 'فيلم', 'title': movie.title, 'year': movie.year,
+             'url': urlsplit(movie.page).path, 'poster': movie.poster,
+             'player': player, 'checked': date.today().isoformat()}
+    if recheck_aliases and not movie.aliases:
+        published = await asyncio.to_thread(si._movie_page, movie.page)
+        if not published or (published.title, published.year) != (movie.title, movie.year):
+            raise ValueError(f'Could not confirm alternate names for {title} ({year})')
+        movie = published
+    if movie.aliases:
+        entry['aliases'] = list(movie.aliases)
+    return entry
 
 
 async def refresh(films):
@@ -29,7 +36,8 @@ async def refresh(films):
     if not films:
         raise ValueError('Supply at least one --movie TITLE YEAR')
     for title, year in films:
-        entry = await verify(title, year)
+        previous = entries.get((title.casefold(), year), {})
+        entry = await verify(title, year, recheck_aliases=bool(previous.get('aliases')))
         entries[entry['title'].casefold(), year] = entry
         print('Verified', entry['url'], flush=True)
     # Only replace the index when all requested watch pages have been confirmed.

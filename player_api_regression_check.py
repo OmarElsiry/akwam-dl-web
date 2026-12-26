@@ -595,6 +595,47 @@ def test_fasel_movie_requires_one_matching_release(monkeypatch):
         faselhd_si._movie_matches.cache_clear()
 
 
+@pytest.mark.parametrize('fault', ['none', 'series', 'sequel', 'year', 'page', 'watch', 'ambiguous', 'label'])
+def test_fasel_anime_alias_requires_a_confirmed_movie_release(monkeypatch, fault):
+    title = 'Kidou Example: Senkou'
+    suggestion = {'type': 'أنمي', 'title': 'Example Movie', 'year': 2021, 'url': '/movie/example-456/'}
+    data = {'@type': 'Movie', 'name': 'Example Movie', 'datePublished': '2021-06-11',
+            'url': MOVIE_PAGE, 'alternateName': ['Kidō Example: Senkō', '別名']}
+    watch = '/watch/example-456/#play'
+    rows = [suggestion, dict(suggestion, year=2026, title='Example Movie 2', url='/movie/sequel-789/')]
+    if fault == 'series':
+        suggestion['url'] = '/series/example-456/'
+    elif fault == 'sequel':
+        data['alternateName'] = ['Kidō Example: Senkō 2']
+    elif fault == 'year':
+        data['datePublished'] = '2026-01-01'
+    elif fault == 'page':
+        data['url'] = MOVIE_PAGE + '?other=1'
+    elif fault == 'watch':
+        watch = '/watch/example-789/'
+    elif fault == 'ambiguous':
+        rows.append(dict(suggestion, url='/movie/other-123/'))
+    elif fault == 'label':
+        data['@type'] = 'TVSeries'
+
+    def get(url, **kwargs):
+        assert url == MOVIE_PAGE and not kwargs['follow_redirects']
+        return httpx.Response(200, request=httpx.Request('GET', url), text=f'''
+            <link rel="canonical" href="{MOVIE_PAGE}">
+            <a class="js-watch" href="{watch}">Play</a>
+            <script type="application/ld+json">{json.dumps(data)}</script>''')
+
+    monkeypatch.setattr(faselhd_si, '_suggestions', lambda term: rows)
+    monkeypatch.setattr(httpx, 'get', get)
+    faselhd_si._movie_matches.cache_clear()
+    try:
+        expected = MOVIE_WATCH if fault == 'none' else None
+        assert faselhd_si.find_movie(title, '2021') == expected
+        assert faselhd_si.find_movie(title, '2020') is None
+    finally:
+        faselhd_si._movie_matches.cache_clear()
+
+
 def test_fasel_movie_search_and_direct_link(monkeypatch):
     from api import faselhd_api
     movie = faselhd_si.Movie('Example', '2022', MOVIE_PAGE, '')

@@ -130,6 +130,7 @@ class Movie(NamedTuple):
     year: str
     page: str
     poster: str
+    aliases: tuple[str, ...] = ()
 
     @property
     def watch(self):
@@ -140,9 +141,15 @@ class Movie(NamedTuple):
                 'source': 'faselhd', 'url': self.page, 'slug': self.page, 'id': 0,
                 'thumbnail': self.poster or None}
 
+    def has_alias(self, title):
+        # Japanese long o can be written with a macron or as "ou". Compare
+        # only names published on the movie's own structured-data record.
+        key = _film_name(title).replace('ō', 'ou')
+        return any(key == _film_name(alias).replace('ō', 'ou') for alias in self.aliases)
+
 
 def _movie(row):
-    if not isinstance(row, dict) or row.get('type') != 'فيلم':
+    if not isinstance(row, dict) or row.get('type') not in ('فيلم', 'أنمي'):
         return None
     name = row.get('en') or row.get('title')
     year, path = str(row.get('year')), row.get('url')
@@ -152,7 +159,11 @@ def _movie(row):
     poster = row.get('poster')
     if not isinstance(poster, str) or not re.fullmatch(r'https://image\.tmdb\.org/t/p/w92/[a-zA-Z0-9]+\.jpg', poster):
         poster = ''
-    return Movie(name.strip(), year, ORIGIN + path, poster)
+    aliases = row.get('aliases')
+    if isinstance(aliases, str):
+        aliases = [aliases]
+    names = tuple(s.strip() for s in aliases if _name(s) and len(s) <= 180) if isinstance(aliases, list) else ()
+    return Movie(name.strip(), year, ORIGIN + path, poster, names)
 
 
 @lru_cache(maxsize=1)
@@ -172,58 +183,78 @@ def _movie_index():
 
 
 @lru_cache(maxsize=256)
-def _movie_matches(title, time_slot):
+def _movie_matches(title, time_slot, year=None):
     # Exact matches only. A sequel, remake or similar suggestion is not
     # a substitute when a mirror for the selected movie has expired.
     matches = {}
+    anime = {}
     for row in _suggestions(title):
         movie = _movie(row)
-        if movie and _film_name(title) in (_film_name(movie.title), _film_name(row.get('title'))):
+        if not movie or (year and movie.year != year):
+            continue
+        if _film_name(title) in (_film_name(movie.title), _film_name(row.get('title'))):
             matches[movie.page] = movie
+        if year and row['type'] == 'أنمي':
+            anime[movie.page] = movie
+    # Anime series share the same search label. _movie requires /movie/
+    # and a single candidate for this year must confirm any alternate title.
+    if not matches and len(anime) == 1:
+        candidate = next(iter(anime.values()))
+        published = _movie_page(candidate.page, timeout=3)
+        if (published and published.year == year and _film_name(published.title) == _film_name(candidate.title)
+                and published.has_alias(title)):
+            matches[published.page] = published._replace(poster=candidate.poster)
     return tuple(matches.values())
 
 
-def movies(title, *, indexed_only=False):
+def movies(title, *, indexed_only=False, year=None):
     if not _film_name(title) or len(title) > 180:
         return []
-    listed = [m for m in _movie_index()[0].values() if _film_name(m.title) == _film_name(title)]
+    listed = [m for m in _movie_index()[0].values()
+              if (not year or m.year == year) and (_film_name(m.title) == _film_name(title)
+                                                    or (year and m.has_alias(title)))]
     if listed or indexed_only:
         return listed
     try:
-        return _movie_matches(title, int(time.monotonic() // 600))
+        return _movie_matches(title, int(time.monotonic() // 600), year)
     except (httpx.HTTPError, ValueError, CatalogueUnavailable):
         return []
 
 
 def find_movie(title, year):
-    matches = [m for m in movies(title) if m.year == str(year)]
+    matches = movies(title, year=str(year))
     return matches[0].watch if len(matches) == 1 else None
+
+
+def _movie_page(page, *, timeout=5):
+    """Verify the canonical page, watch link and structured movie record together."""
+    if not MOVIE.fullmatch(page):
+        return None
+    response = httpx.get(page, follow_redirects=False, timeout=timeout)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, 'html.parser')
+    canonical = soup.select_one('link[rel=canonical]')
+    link = soup.select_one('a.js-watch[href]')
+    if not canonical or canonical.get('href') != page or not link:
+        return None
+    if link['href'].split('#')[0] != urlsplit(page).path.replace('/movie/', '/watch/', 1):
+        return None
+    for tag in soup.select('script[type="application/ld+json"]'):
+        try:
+            row = json.loads(tag.string or '{}')
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get('@type') == 'Movie' and row.get('url') == page:
+            return _movie({'type': 'فيلم', 'title': row.get('name'), 'url': urlsplit(page).path,
+                           'year': str(row.get('datePublished'))[:4], 'aliases': row.get('alternateName')})
 
 
 def movie_detail(page):
     """Read a public film card directly when the first FaselHD catalogue has no result."""
-    if not MOVIE.fullmatch(page):
+    try:
+        movie = _movie_index()[0].get(page) or _movie_page(page)
+    except (httpx.HTTPError, ValueError):
         return None
-    movie = _movie_index()[0].get(page)
-    if not movie:
-        try:
-            response = httpx.get(page, follow_redirects=False, timeout=5)
-            response.raise_for_status()
-            soup = BeautifulSoup(response.text, 'html.parser')
-            canonical = soup.select_one('link[rel=canonical]')
-            link = soup.select_one('a.js-watch[href]')
-            if not canonical or canonical.get('href') != page or not link:
-                return None
-            if link['href'].split('#')[0] != urlsplit(page).path.replace('/movie/', '/watch/', 1):
-                return None
-            for tag in soup.select('script[type="application/ld+json"]'):
-                row = json.loads(tag.string or '{}')
-                if isinstance(row, dict) and row.get('@type') == 'Movie' and row.get('url') == page:
-                    movie = _movie({'type': 'فيلم', 'title': row.get('name'), 'url': urlsplit(page).path,
-                                    'year': str(row.get('datePublished'))[:4]})
-                    break
-        except (httpx.HTTPError, ValueError):
-            return None
     if movie:
         card = movie.card()
         return {**card, 'title': card['name'], 'server_status': 'available', 'downloads': [],

@@ -163,6 +163,22 @@
   },
   {
     "type": "فيلم",
+    "title": "Mobile Suit Gundam Hathaway",
+    "year": "2021",
+    "url": "/movie/mobile-suit-gundam-hathaway-685274/",
+    "poster": "https://image.tmdb.org/t/p/w92/6gw8onh4FKsruBA7Oouv01EFxzn.jpg",
+    "player": "https://vidcore.io/movie/685274?sub=ar&theme=FF6A3D",
+    "checked": "2026-12-26",
+    "aliases": [
+      "Kidō Senshi Gundam: Senkō no Hathaway",
+      "Mobile Suit Gundam: Hathaway's Flash",
+      "Kidô senshi Gandamu: Senkô no Hasauei",
+      "機動戦士ガンダム 閃光のハサウェイ",
+      "Mobile Suit Gundam: Hathaway"
+    ]
+  },
+  {
+    "type": "فيلم",
     "title": "Mutiny",
     "year": "2026",
     "url": "/movie/mutiny-1288445/",
