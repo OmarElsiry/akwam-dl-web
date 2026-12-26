@@ -50,6 +50,11 @@ def launch_options():
                 logging.getLogger(__name__).warning(
                     'FaselHD browser extraction failed (available %d MiB)', free // 1024**2)
                 raise
+            # Playwright starts its Node driver before it launches Chromium.
+            # Only the driver's missing system library belongs on this path.
+            if (_BUNDLE / 'libatomic.so.1').is_file():
+                paths = [os.environ.get('LD_LIBRARY_PATH'), str(_BUNDLE)]
+                os.environ['LD_LIBRARY_PATH'] = os.pathsep.join(filter(None, paths))
             _runtime = runtime
         root = Path(_runtime.name)
     return {
