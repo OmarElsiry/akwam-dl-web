@@ -8,3 +8,5 @@ test_*_result.json
 test_*.log
 api/egydead_titles.partial
 api/egydead_titles.tmp
+
+api/_chromium/

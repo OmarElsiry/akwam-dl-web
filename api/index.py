@@ -1,12 +1,13 @@
 import asyncio
 import re
+from contextlib import AsyncExitStack
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
-from . import catalogue_players, file_choices, shahid4u_fans
+from . import catalogue_players, faselhd_si, file_choices, shahid4u_fans
 from . import egydead_ca, egydead_index, mywecima, public_catalogue, shahid4u_catalogue
 from .egydead_api import EgyDeadAPI, EgyDeadUnavailable
 from .faselhd_api import FaselhdAPI, title_identity
@@ -41,7 +42,7 @@ from .royaldrama_api import (
     get_detail as royaldrama_detail,
 )
 from .video_resolver import VideoResolver, ResolvedVideo, media_extension
-from .media_files import attachment, check_public_request, download_media, file_type
+from .media_files import MAX_PLAYLIST, attachment, check_public_request, download_media, file_type
 from fastapi.middleware.cors import CORSMiddleware
 
 import os
@@ -840,9 +841,15 @@ async def _resolve_video(req: ResolveEmbedRequest):
             # A CDN URL obtained on another worker may already be unusable.
             ref = catalogue_players.SHAHID_CATALOGUE + '/'
             return ResolvedVideo(url=req.url, ext='mp4', media_referer=ref), True
+        if embed_hostname == 'www.faselhd.si':
+            source = await faselhd_si.playlist(req.url)
+            return ResolvedVideo(url=source.master, ext='m3u8', media_referer=source.ref), True
         lookup = catalogue_players.resolver(req.url)
         if lookup:
-            media, ref = await asyncio.to_thread(lookup, req.url)
+            if asyncio.iscoroutinefunction(lookup):
+                media, ref = await lookup(req.url)
+            else:
+                media, ref = await asyncio.to_thread(lookup, req.url)
             extension = media_extension(media)
             if not extension:
                 raise HTTPException(502, 'Unsupported player source')
@@ -903,6 +910,13 @@ async def resolve_embed(req: ResolveEmbedRequest):
             "formats": result.formats,
         }
         from urllib.parse import quote
+        if faselhd_si.EPISODE.fullmatch(req.url):
+            # Playlist URLs are tied to the worker that opened the player. A
+            # later request can reach a different worker, even within a region.
+            response['proxy_url'] = _fasel_playlist_url(req.url)
+            response['url'] = response['proxy_url']
+            response['download_url'] = '/api/faselhd/file?' + _up.urlencode({'page': req.url})
+            return response
         if embed:
             # A download can land on a different serverless instance. This
             # public player needs only its ID to obtain a fresh playlist.
@@ -1009,6 +1023,9 @@ async def _published_files(provider, url, post_id):
 
 
 async def _faselhd_alternative(detail):
+    # This gate also applies to older clients and season download requests.
+    if detail.get('type') != 'movie':
+        return None
     identity = title_identity(detail)
     if identity:
         try:
@@ -1020,7 +1037,7 @@ async def _faselhd_alternative(detail):
 
 @app.post('/api/faselhd/alternate')
 async def faselhd_alternate(req: FileRequest):
-    """Only used when the original selection has no working native player."""
+    """Look up an exact movie match only after the original players fail."""
     _, _, detail = await _published_files('faselhd', req.url, req.post_id)
     return {'alternate': await _faselhd_alternative(detail)}
 
@@ -1428,6 +1445,86 @@ async def hls_proxy(url: str, referer: str = ""):
     )
 
 
+def _fasel_playlist_url(page, height=0):
+    return '/api/faselhd/playlist?' + _up.urlencode({'page': page, 'height': height})
+
+
+@app.get('/api/faselhd/file')
+async def faselhd_file(page: str, filename: str = 'video', height: int = 0):
+    if not faselhd_si.EPISODE.fullmatch(page) or not 0 <= height <= 8640:
+        raise HTTPException(400, 'Invalid FaselHD episode')
+    media, headers, cookies, _ = await _file_source(page, page)
+    return await download_media(media, filename, headers, cookies, height=height or None)
+
+
+@app.get('/api/faselhd/playlist')
+async def faselhd_playlist(page: str, height: int = 0):
+    """Reopen the listed player locally when a rendition request changes worker."""
+    if not faselhd_si.EPISODE.fullmatch(page) or not 0 <= height <= 8640:
+        raise HTTPException(400, 'Invalid FaselHD episode')
+    try:
+        source = await faselhd_si.playlist(page)
+        variants = source.variants()
+        if height:
+            if height not in variants:
+                raise HTTPException(404, 'This quality is no longer available')
+            headers = _file_headers(source.ref, 'https://' + _up.urlsplit(source.ref).netloc)
+            return await _fasel_segment(variants[height], source.ref, {**headers, 'Accept-Encoding': 'identity'})
+        targets = {url: _fasel_playlist_url(page, h) for h, url in variants.items()}
+        text = _rewrite_hls_to(source.text, source.master, targets.__getitem__)
+        return Response(text, media_type=_HLS_SEG_CT, headers={'Cache-Control': 'no-store'})
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, 'FaselHD playlist unavailable') from exc
+
+
+async def _fasel_segment(url, ref, headers):
+    """Forward fMP4 init and media fragments without buffering whole 4K segments."""
+    if not faselhd_si.PLAYER.fullmatch(ref) or not url.startswith('https://'):
+        raise HTTPException(400, 'Invalid FaselHD episode')
+    out = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+           'Access-Control-Allow-Origin': '*'}
+    async with AsyncExitStack() as stack:
+        client = await stack.enter_async_context(httpx.AsyncClient(
+            event_hooks={'request': [check_public_request]}, follow_redirects=False, timeout=35))
+        response = await stack.enter_async_context(client.stream('GET', url, headers=headers))
+        if response.status_code not in (200, 206):
+            if response.headers.get('retry-after'):
+                out['Retry-After'] = response.headers['retry-after']
+            return Response(status_code=response.status_code if response.status_code >= 400 else 502, headers=out)
+
+        chunks = response.aiter_bytes(16384)
+        head = await anext(chunks, b'')
+        if head.lstrip(b'\xef\xbb\xbf \t\r\n').startswith(b'#EXTM3U'):
+            body = bytearray(head)
+            async for part in chunks:
+                body.extend(part)
+                if len(body) > MAX_PLAYLIST:
+                    raise HTTPException(502, 'Playlist is too large')
+            text = body.decode('utf-8-sig', 'replace')
+            return Response(_rewrite_hls(text, url, ref), media_type=_HLS_SEG_CT, headers=out)
+
+        if response.status_code == 200 and file_type(head) != 'mp4':
+            return Response(status_code=422, headers=out)
+        if response.headers.get('content-range'):
+            out['Content-Range'] = response.headers['content-range']
+        if response.headers.get('content-length') and not response.headers.get('content-encoding'):
+            out['Content-Length'] = response.headers['content-length']
+        if len(head) < 16384:
+            return Response(head, status_code=response.status_code, media_type='video/mp4', headers=out)
+
+        resources = stack.pop_all()
+
+        async def stream():
+            async with resources:
+                yield head
+                async for block in chunks:
+                    yield block
+
+        return StreamingResponse(stream(), status_code=response.status_code, media_type='video/mp4', headers=out)
+
+
 @app.get("/api/hls-seg")
 async def hls_segment(url: str, request: Request, ref: str = ""):
     """Proxy a single HLS variant/segment through our server, injecting the
@@ -1463,6 +1560,8 @@ async def hls_segment(url: str, request: Request, ref: str = ""):
         range_header = request.headers.get('Range')
         if range_header:
             upstream_headers['Range'] = range_header
+        if faselhd_si.PLAYER.fullmatch(referrer):
+            return await _fasel_segment(url, referrer, upstream_headers)
         async with httpx.AsyncClient(follow_redirects=True, event_hooks={'request': [check_public_request]},
                                      timeout=httpx.Timeout(20.0, read=120.0)) as client:
             resp = await client.get(
@@ -1501,6 +1600,8 @@ async def hls_segment(url: str, request: Request, ref: str = ""):
                 media_type=content_type,
                 headers=response_headers,
             )
+    except HTTPException:
+        raise
     except httpx.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
     except Exception as e:

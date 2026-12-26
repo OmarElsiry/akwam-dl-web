@@ -1,4 +1,5 @@
 """Read public player configurations without running third-party scripts."""
+import asyncio
 import json
 import re
 from urllib.parse import parse_qs, urljoin, urlsplit
@@ -7,14 +8,16 @@ import httpx
 from bs4 import BeautifulSoup
 from yt_dlp.utils import PACKED_CODES_RE, decode_packed_codes
 
+from .media_files import check_public_request
 from .public_catalogue import CatalogueUnavailable
 from .shahid4u_fans import BASE as SHAHID_CATALOGUE, PLAYER
 
 UQLOAD = {'uqload.is', 'uqload.vc', 'uqload.com', 'uqload.bz', 'uqload.cx'}
 SHAHID_PLAYERS = {'edn_player', 'mycimafsd', 'vidoneplayer'}
 UQ_PATH = re.compile(r'/(?:embed-([a-zA-Z0-9_-]{1,64})\.html|e/([a-zA-Z0-9_-]{1,64})(?:\.html|/)?)')
-HG_PATH = re.compile(r'/e/[a-zA-Z0-9]{12}/?')
+HG_PATH = re.compile(r'/e/([a-zA-Z0-9]{12})/?')
 HG_PLAYERS = ('https://audinifer.com', 'https://vibuxer.com')
+STREAMWISH = 'streamwish.fun'
 
 
 def is_shahid_link(url, names):
@@ -122,6 +125,59 @@ def uqload_media(url):
     raise CatalogueUnavailable('No published Uqload source')
 
 
+def _hg_sources(soup, keys):
+    """Read the playlist alternatives in player preference order."""
+    for script in _player_scripts(soup):
+        match = re.search(r'\b(?:var|const|let)\s+links\s*=\s*', script)
+        if not match:
+            continue
+        try:
+            links, _ = json.JSONDecoder().raw_decode(script, match.end())
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(links, dict):
+            continue
+        for key in keys:
+            source = links.get(key)
+            if not isinstance(source, str):
+                continue
+            try:
+                p = urlsplit(source)
+            except ValueError:
+                continue
+            if (p.scheme == 'https' and p.hostname and p.netloc.lower() == p.hostname and not p.fragment
+                    and f'/{key}/' in p.path and p.path.endswith(('/master.txt', '/master.m3u8'))):
+                yield source
+
+
+async def streamwish_media(url):
+    """Use the public watch page for the exact file published by the catalogue."""
+    parts = urlsplit(url)
+    path = HG_PATH.fullmatch(parts.path)
+    if parts.scheme != 'https' or parts.netloc != STREAMWISH or not path:
+        raise CatalogueUnavailable('Invalid Streamwish player')
+    origin = f'https://{STREAMWISH}'
+    ref = f'{origin}/{path[1]}'
+    # The embed can redirect to a different player. The watch page lists
+    # the original HLS masters, some of which now return a 404 or hang.
+    async with httpx.AsyncClient(follow_redirects=False, timeout=httpx.Timeout(4, connect=2),
+                                 event_hooks={'request': [check_public_request]}) as client:
+        soup = _read(await client.get(ref))
+        for source in _hg_sources(soup, ('hls3', 'hls2')):
+            if urlsplit(source).path.split('/')[-2] != path[1] + '_n':
+                continue
+            try:
+                async with asyncio.timeout(2.5):
+                    async with client.stream('GET', source, headers={'Referer': ref, 'Origin': origin}) as r:
+                        if r.status_code == 200:
+                            first = await anext(r.aiter_bytes(128), b'')
+                            if first.lstrip(b'\xef\xbb\xbf \t\r\n').startswith(b'#EXTM3U'):
+                                return source, ref
+            except (httpx.HTTPError, TimeoutError):
+                continue
+    raise CatalogueUnavailable('No available Streamwish source')
+
+
 def hg_media(url):
     """HGCloud sends visitors to one of its player pages with the same video ID."""
     parts = urlsplit(url)
@@ -133,19 +189,8 @@ def hg_media(url):
             soup = _read(httpx.get(ref, follow_redirects=False, timeout=httpx.Timeout(4, connect=2)))
         except (httpx.HTTPError, CatalogueUnavailable):
             continue
-        for script in _player_scripts(soup):
-            match = re.search(r'\b(?:var|const|let)\s+links\s*=\s*', script)
-            if not match:
-                continue
-            try:
-                links, _ = json.JSONDecoder().raw_decode(script, match.end())
-                source = links.get('hls3') if isinstance(links, dict) else None
-                p = urlsplit(source) if isinstance(source, str) else None
-            except (ValueError, RecursionError):
-                continue
-            if (p and p.scheme == 'https' and p.hostname and not p.username and not p.password
-                    and '/hls3/' in p.path and p.path.endswith(('/master.txt', '/master.m3u8'))):
-                return source, ref
+        for source in _hg_sources(soup, ('hls3',)):
+            return source, ref
     raise CatalogueUnavailable('No published HGCloud source')
 
 
@@ -157,3 +202,5 @@ def resolver(url):
         return uqload_media
     if parts.hostname == 'hgcloud.to' and HG_PATH.fullmatch(parts.path):
         return hg_media
+    if parts.hostname == STREAMWISH and HG_PATH.fullmatch(parts.path):
+        return streamwish_media

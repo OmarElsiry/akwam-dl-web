@@ -63,6 +63,12 @@ def file_type(chunk, url=''):
     return None
 
 
+def mp4_fragment(chunk):
+    # In a single-file fMP4 playlist the first byte range after the init
+    # box can begin with a segment index, before the movie fragment box.
+    return chunk[4:8] in (b'styp', b'sidx', b'moof', b'emsg', b'prft')
+
+
 async def _open(client, url, range_value=None):
     if urlsplit(url).scheme not in ('http', 'https'):
         raise HTTPException(502, 'Unsupported media location')
@@ -182,7 +188,7 @@ async def _vod_parts(client, playlist, height=None):
         else:
             previous_end = None
         parts.append((url, byte_range))
-    return parts
+    return parts, init is not None
 
 
 def _mp4_height(first):
@@ -205,18 +211,24 @@ def _mp4_height(first):
 async def _check_variant(client, playlist, height):
     """A master alone does not guarantee a complete, downloadable rendition."""
     try:
-        parts = await _vod_parts(client, playlist, height)
-        first_part = await _open(client, *parts[0])
-        try:
-            block = await anext(_read_chunks(first_part), b'')
-            kind = file_type(block, str(first_part.url))
-            if not kind:
-                return None
-            if height:
-                return {'height': height, 'variant': height}
-            return {'height': _mp4_height(block)} if kind == 'mp4' else {}
-        finally:
-            await first_part.aclose()
+        parts, has_init = await _vod_parts(client, playlist, height)
+        # The fMP4 init box can survive after media fragments have expired.
+        result = {}
+        for index, part in enumerate(parts[:2 if has_init else 1]):
+            response = await _open(client, *part)
+            try:
+                block = await anext(_read_chunks(response), b'')
+                kind = file_type(block, str(response.url))
+                if index == 1:
+                    if not mp4_fragment(block):
+                        return None
+                elif not kind:
+                    return None
+                elif kind == 'mp4' and not height:
+                    result['height'] = _mp4_height(block)
+            finally:
+                await response.aclose()
+        return {'height': height, 'variant': height} if height else result
     except (HTTPException, httpx.HTTPError, ValueError):
         return None
 
@@ -263,7 +275,7 @@ async def download_media(url, title, headers, cookies=None, *, height=None):
         if first.lstrip(b'\xef\xbb\xbf \t\r\n').startswith(b'#EXTM3U'):
             playlist = await _playlist(response, first, chunks)
             await response.aclose()
-            parts = await _vod_parts(client, playlist, height)
+            parts, _ = await _vod_parts(client, playlist, height)
             response = await _open(client, *parts[0])
             chunks = _read_chunks(response)
             first = await anext(chunks, b'')

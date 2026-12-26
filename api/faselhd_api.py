@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, quote, quote_plus, unquote, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
+from . import faselhd_si
 from .provider_links import EPISODE_SUFFIX, SEASON_NAMES, SEASON_SUFFIX, TITLE_PREFIX, download_links, web_link
 
 WP_API = 'https://faselhd.rip/wp-json/wp/v2'
@@ -665,6 +666,18 @@ def title_identity(detail):
         return match[1], year, None, None
 
 
+def add_episode_player(detail):
+    """Attach a matching FaselHD listing. Resolve its player only when selected."""
+    identity = title_identity(detail) if detail.get('type') == 'episode' else None
+    if identity:
+        extra = faselhd_si.find_episode(*identity)
+        servers = detail['servers']
+        if extra and all(server.get('embed_url') != extra for server in servers):
+            servers.append({'index': len(servers), 'post_id': detail['id'],
+                            'name': 'FaselHD · VidCore', 'embed_url': extra})
+    return detail
+
+
 def _load_catalog(url, *, session=None, allow_missing=False):
     response = safe_get(url, session=session, timeout=8, headers={
         'Referer': CATALOG_URL + '/',
@@ -850,7 +863,7 @@ class FaselhdAPI(_LegacyFaselhdAPI):
                         break
 
             servers, server_status = self._catalog_servers(response.url, soup, session, post_id)
-            return {
+            detail = {
                 'id': post_id,
                 'title': title,
                 'slug': slug,
@@ -864,6 +877,7 @@ class FaselhdAPI(_LegacyFaselhdAPI):
                 'downloads': download_links(response.text, canonical),
                 'url': canonical,
             }
+            return add_episode_player(detail)
 
     def _catalog_servers(self, page_url, soup, session, post_id):
         player = soup.select_one('[data-watch-player]')

@@ -2,6 +2,12 @@
 
 The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Third-party files and speeds can change. The latest production checks are listed first.
 
+## FaselHD episode sources · 26 December 2026
+
+Episodes use players listed by FaselHD. When the original players expire, the app checks the matching subtitled series on FaselHD by title and year, then verifies the series ID, season and episode before opening VidCore. StreamWish playback uses the listed file's own watch page. Only movie listings can offer an explicitly labeled EgyDead backup.
+
+The Vercel build bundles a pinned Linux Chromium package with `python scripts/build_browser.py`. For local development use `python -m playwright install chromium` after installing the Python dependencies. The episode check fails if FaselHD requests the backup. Add `--play-for 30` to verify playback across multiple fragments after seeking.
+
 ## Shahid4u and FaselHD · 23 December 2026
 
 - [x] Play all 40 episodes of *The Boys* from each catalogue in Chromium. For each of the 80 plays, seek to 1:32 and confirm the video keeps presenting frames past 1:33.
@@ -10,8 +16,6 @@ The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Third-part
 - [x] Confirm native playback and seeking on *Desire* and *Mutiny* through FaselHD, *Onslaught* and *Fire Investigator* episodes 11, 13 and 15 through Shahid4u, *Paper Tiger* through Royal Drama, *Batman: Knightfall – Part 1* through Wecima and *Dune: Part Two* through EgyDead.
 
 When the main Shahid4u site is unavailable, search can use the public shahid4u.fans catalogue. Its selection differs. The *Fire Investigator* page listed episodes 11–15. Some listings advertise editions whose hosts now return an error page. The player checks extra file choices before offering them.
-
-For public, subtitled FaselHD releases, a backup requires one matching title, release year and media type. Episodes also require matching season and episode numbers. The player labels the backup and keeps the original servers selectable. The download list checks FaselHD first and labels any backup in the episode row and filename. A locked page, ambiguous result or missing year cannot trigger a match.
 
 To rerun a season check, use the exact series name in search results. Repeat `--season` to test several seasons. Omit `--count` when the season length is unknown. The check opens a real player, uses **Next**, counts presented frames after each seek and returns to the episode list. It exits with a failure if an episode does not play. This uses live video data.
 

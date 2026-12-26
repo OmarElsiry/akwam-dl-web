@@ -33,7 +33,7 @@ def open_season(page, args, season):
     return found
 
 
-def check_player(page, number, seek, row):
+def check_player(page, number, seek, row, play_for=1):
     expect(page.locator('.ep-nav-title')).to_have_text(f'Episode {number}', timeout=60000)
     row['stage'] = 'play'
     page.wait_for_function("""() => {
@@ -59,8 +59,8 @@ def check_player(page, number, seek, row):
     position, frames, *_ = video.evaluate(sample)
     page.wait_for_function("""t => {
         const v = document.querySelector('video.player-direct-video');
-        return v && !v.paused && !v.seeking && v.currentTime > t + 1;
-    }""", arg=position, timeout=30000)
+        return v && !v.paused && !v.seeking && v.currentTime > t;
+    }""", arg=position + play_for, timeout=30000 + play_for * 1500)
     after, presented, width, height = video.evaluate(sample)
     row.update(position=round(after, 2), presented=presented - frames, dimensions=[width, height])
     if row['presented'] < 3 or not width or not height:
@@ -68,11 +68,21 @@ def check_player(page, number, seek, row):
     active = page.locator('#videoServer option:checked, .server-btn[aria-pressed=true]')
     if active.count() and 'EgyDead · backup' in active.inner_text():
         row['source'] = 'egydead'
+        row['stage'] = 'provider'
+        raise ValueError('Playback switched providers')
     row['stage'] = 'passed'
 
 
 def run(page, args, season):
     base = dict(provider=args.provider, season=season, seek=args.seek)
+    other_provider = []
+
+    def check_source(request):
+        if any(name in request.url.lower() for name in ('/api/faselhd/alternate', 'egydead', 'egybestvid.com')):
+            other_provider.append(True)
+
+    if args.provider == 'faselhd':
+        page.on('request', check_source)
     try:
         numbers = open_season(page, args, season)
     except Exception as exc:
@@ -87,12 +97,16 @@ def run(page, args, season):
                 page.locator('.episode-item').first.click()
             else:
                 page.locator('.episode-nav').get_by_role('button', name='Next', exact=True).click()
-            check_player(page, number, args.seek, row)
+            check_player(page, number, args.seek, row, args.play_for)
+            if other_provider:
+                row['stage'] = 'provider'
+                raise ValueError('FaselHD attempted to switch providers')
         except Exception as exc:
             # Keep upstream URLs, signed media and user data out of the report.
             row['error'] = type(exc).__name__
             passed = False
         row['seconds'] = round(time.monotonic() - start, 2)
+        other_provider.clear()
         print(json.dumps(row), flush=True)
         if 'error' in row and not page.locator('.episode-nav').count():
             return False
@@ -109,9 +123,11 @@ def main():
     parser.add_argument('--season', type=int, action='append', required=True, help='Repeat for multiple seasons')
     parser.add_argument('--count', type=int, help='Expected number of episodes per season')
     parser.add_argument('--seek', type=float, default=92)
+    parser.add_argument('--play-for', type=int, default=1, help='Seconds of playback to verify after seeking')
     parser.add_argument('--width', type=int, default=390)
     args = parser.parse_args()
-    if min(args.season) < 1 or args.seek <= 0 or args.width < 320 or (args.count is not None and args.count < 1):
+    if (min(args.season) < 1 or args.seek <= 0 or args.play_for < 1 or args.width < 320
+            or (args.count is not None and args.count < 1)):
         parser.error('Invalid season, seek time, width or episode count')
     ok = True
     with sync_playwright() as pw:

@@ -62,16 +62,16 @@ def verify_fasel_failover(page):
         requests.append(route.request.post_data_json)
         route.fulfill(status=502, json={})
 
-    def open_player():
-        page.evaluate("""url => {
+    def open_player(kind='movie'):
+        page.evaluate("""([url, type]) => {
             openModal('Fixture');
-            renderWatchPanel('faselhd', {url, name:'Fixture'}, {
-                title:'Fixture', year:'2024', server_status:'available',
+            renderWatchPanel('faselhd', {url, type, name:'Fixture'}, {
+                type, title:'Fixture', year:'2024', server_status:'available',
                 servers:[{name:'Primary',url:'https://uqload.is/embed-sample.html'},
                          {name:'Host page',url:'https://voe.sx/e/expired'},
                          {name:'Manual',url:'https://otherhost.example/embed'}]
             });
-        }""", title)
+        }""", [title, kind])
 
     page.route('**/api/resolve-embed', fail)
     page.route('**/api/faselhd/alternate', pending.append)
@@ -96,6 +96,14 @@ def verify_fasel_failover(page):
     expect(page.locator('#faselhdFrame')).to_have_attribute('src', 'https://otherhost.example/embed')
     expect(page.get_by_role('button', name='Manual')).to_have_attribute('aria-pressed', 'true')
     assert len(requests) == 2
+    page.keyboard.press('Escape')
+    requests.clear()
+    open_player('episode')
+    expect(page.locator('#faselhdFrame')).to_have_attribute('src', 'https://otherhost.example/embed')
+    assert not pending
+    assert [r['url'] for r in requests] == ['https://uqload.is/embed-sample.html', 'https://voe.sx/e/expired']
+    assert page.locator('.embed-frame-wrap').evaluate("e=>e._titleDownload").startswith('/api/download/title/faselhd?')
+    expect(page.get_by_role('button', name='EgyDead · backup')).to_have_count(0)
     page.keyboard.press('Escape')
     page.unroute('**/api/resolve-embed', fail)
     page.unroute('**/api/faselhd/alternate')

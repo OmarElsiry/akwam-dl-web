@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 from fastapi import HTTPException
 
-from . import catalogue_players, mywecima, shahid4u_fans
+from . import catalogue_players, faselhd_si, mywecima, shahid4u_fans
 from .egydead_api import ARCHIVE_HOSTS
 from .media_files import inspect_media
 from .provider_links import web_link
@@ -94,11 +94,13 @@ def _priority(url):
     # These mirrors expose seekable files without a rendered player. They can
     # have different resolutions even if the catalogue gives neither a label.
     if (host in ('www.mp4upload.com', 'mp4upload.com', 'mp4plus.org')
-            or catalogue_players.resolver(url) == catalogue_players.hg_media
+            or catalogue_players.resolver(url) in (catalogue_players.hg_media, catalogue_players.streamwish_media)
             or (host in catalogue_players.UQLOAD and urlsplit(url).path.startswith('/embed-'))):
         return 1
     if host.split('.')[0] in ('uqload', 'govid') or host in {'vidara.to', catalogue_players.PLAYER}:
         return 2
+    if faselhd_si.EPISODE.fullmatch(url):
+        return 2.5
     if host == 'voe.sx' or host.startswith('vidmoly.'):
         return 3
     if host == 'ok.ru':
@@ -157,9 +159,10 @@ def link(provider, page, post_id, target, label, variant=None):
 async def inspect_choices(provider, page, post_id, groups, resolve):
     """Try one working mirror per edition. Bound time spent on broken hosts."""
     # FaselHD can publish many expired, unlabelled mirrors for one episode.
-    # Leave time in the request for a verified alternate edition.
+    # Leave enough time for the listed browser player after faster mirrors fail.
     fasel = provider == 'faselhd'
-    deadline = asyncio.get_running_loop().time() + (17 if fasel else 38)
+    has_player = fasel and any(faselhd_si.EPISODE.fullmatch(url) for rows in groups.values() for url, _ in rows)
+    deadline = asyncio.get_running_loop().time() + (17 if fasel and not has_player else 38)
     slots = asyncio.Semaphore(2)
 
     async def inspect_target(label, target, size):
@@ -168,7 +171,10 @@ async def inspect_choices(provider, page, post_id, groups, resolve):
             if remaining <= 0:
                 return []
             try:
-                timeout = 6 if fasel and _priority(target) > 1 else 23
+                if has_player:
+                    timeout = 27 if faselhd_si.EPISODE.fullmatch(target) else 7
+                else:
+                    timeout = 6 if fasel and _priority(target) > 1 else 23
                 async with asyncio.timeout(min(remaining, timeout)):
                     media, headers, cookies, hint = await resolve(target, page)
                     files = await inspect_media(media, headers, cookies)

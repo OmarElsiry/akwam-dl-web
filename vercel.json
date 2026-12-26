@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["fra1"],
+  "buildCommand": "python scripts/build_browser.py",
   "headers": [
     {
       "source": "/artwork/:path*",

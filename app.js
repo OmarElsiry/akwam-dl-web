@@ -210,11 +210,15 @@ function isFileMirror(url) {
     return ['www.mp4upload.com', 'mp4upload.com', 'mp4plus.org'].includes(new URL(url).hostname);
 }
 
+function isFaselEpisodePlayer(url) {
+    return /^https:\/\/www\.faselhd\.si\/series\/[a-z0-9-]{1,160}-[1-9]\d{0,9}\/season-[1-9]\d{0,3}\/episode-[1-9]\d{0,4}\/$/.test(url);
+}
+
 function hasNativePlayer(url) {
     const {hostname, pathname} = new URL(url);
-    return hostname === 'mycima-my.com' || hostname === 'vidara.to' ||
+    return hostname === 'mycima-my.com' || hostname === 'vidara.to' || isFaselEpisodePlayer(url) ||
         (hostname === 'ok.ru' && /^\/videoembed\/\d+/.test(pathname)) ||
-        (hostname === 'hgcloud.to' && /^\/e\/[a-zA-Z0-9]{12}\/?$/.test(pathname)) ||
+        (['hgcloud.to', 'streamwish.fun'].includes(hostname) && /^\/e\/[a-zA-Z0-9]{12}\/?$/.test(pathname)) ||
         (/^uqload\.(?:is|vc|bz|cx|com)$/.test(hostname) && /^\/(?:embed-|e\/)/.test(pathname));
 }
 
@@ -239,8 +243,9 @@ function playableServers(data, pageUrl) {
             if (params.has('secure_stream')) return 0;
             return params.has('edn_player') ? 0.5 : 1;
         }
-        if (host === 'hgcloud.to' && hasNativePlayer(url)) return 1.05;
+        if (['hgcloud.to', 'streamwish.fun'].includes(host) && hasNativePlayer(url)) return 1.05;
         if (host === 'vidara.to') return 1.2;
+        if (isFaselEpisodePlayer(url)) return 1.3;
         if (/(^|\.)uqload\./i.test(host)) return new URL(url).pathname.startsWith('/e/') ? 1.4 : 1;
         if (needsHostPage(url)) return 2;
         if (/(^|\.)vidmoly\./i.test(host)) return 3;
@@ -371,6 +376,12 @@ function adaptiveQualities(wrap, video, Hls) {
     hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
         if (video._tearingDown || !video.isConnected) return;
         const heights = [...new Set(data.levels.map(level => level.height).filter(Boolean))].sort((a,b) => b - a);
+        if (isFaselEpisodePlayer(wrap.querySelector('.player-resolve-btn')?.dataset.src)) {
+            // Keep automatic playback manageable on mobile. Larger editions
+            // remain available through the manual quality picker.
+            const cap = data.levels.findIndex(level => level.height === 1080);
+            if (cap >= 0) hls.autoLevelCapping = cap;
+        }
         if (heights.length < 2) return;
         const tools = wrap.querySelector('.player-resolve-tools');
         tools.querySelector('.playback-picker')?.remove();
@@ -401,8 +412,9 @@ function renderWatchPanel(source, item, data) {
     // immediately and use the download panel's checks for other resolutions.
     const checkEditions = source === 'sahid4u' && published.filter(s => s.direct).length > 1;
     let servers = checkEditions ? published.filter((s, i) => !s.direct || i === 0) : published;
-    let checkBackup = source === 'faselhd' && data.year && ['available','partial'].includes(data.server_status);
-    if (checkBackup) servers.sort((a, b) => Number(prefersDirect(b.url)) - Number(prefersDirect(a.url)));
+    let checkBackup = source === 'faselhd' && data.type === 'movie' && item.type !== 'episode' &&
+        data.year && ['available','partial'].includes(data.server_status);
+    if (source === 'faselhd') servers.sort((a, b) => Number(prefersDirect(b.url)) - Number(prefersDirect(a.url)));
     // Wait before starting an embedded player. A cross-origin frame cannot
     // tell us whether playback started, so we never replace a playing frame.
     const deferFrame = checkBackup && servers.length && !prefersDirect(servers[0].url);
@@ -805,7 +817,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         button.textContent = 'Retry direct';
         const lower = wrap.querySelector('.lower-quality');
         if (lower) lower.hidden = false;
-        if (!wrap._filePath && !isMediaFile(embedUrl)) {
+        if (!wrap._filePath && !isMediaFile(embedUrl) && !isFaselEpisodePlayer(embedUrl)) {
             frame.style.display = '';
             if (frame.getAttribute('src') === 'about:blank') frame.src = embedUrl;
             status.textContent = 'Using the host player. Press play in the video.';
@@ -817,7 +829,9 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
     };
     const quickFallback = initial && (wrap._autoAdvance || wrap._nextServer) && (hasNativePlayer(embedUrl) ||
         (wrap._autoAdvance && needsHostPage(embedUrl)) || /(^|\.)vidmoly\./i.test(new URL(embedUrl).hostname));
-    const timeout = setTimeout(() => controller.abort(), quickFallback ? 9000 : 35000);
+    const faselEpisode = isFaselEpisodePlayer(embedUrl);
+    if (faselEpisode && !downloadOnly) status.textContent = 'Checking the FaselHD stream…';
+    const timeout = setTimeout(() => controller.abort(), faselEpisode ? 28000 : quickFallback ? 9000 : 35000);
     try {
         const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller);
         if (wrap._resolveController !== controller || button.dataset.src !== embedUrl) return;
@@ -955,7 +969,17 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
                 return;
             }
             if (!Hls.isSupported()) throw new Error('HLS is not supported in this browser');
-            const hls = new Hls({ enableWorker: true });
+            const options = {enableWorker: true};
+            if (faselEpisode) {
+                // A new worker may have to load the player before serving a playlist.
+                for (const policy of ['manifestLoadPolicy', 'playlistLoadPolicy']) {
+                    const defaults = Hls.DefaultConfig[policy].default;
+                    options[policy] = {default: {...defaults, maxTimeToFirstByteMs: 30000,
+                        maxLoadTimeMs: Math.max(45000, defaults.maxLoadTimeMs)}};
+                }
+                options.lowLatencyMode = false;
+            }
+            const hls = new Hls(options);
             video._hls = hls;
             adaptiveQualities(wrap, video, Hls);
             hls.on(Hls.Events.ERROR, (_event, detail) => {
