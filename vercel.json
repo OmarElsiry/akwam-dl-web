@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["fra1"],
+  "build": {
+    "env": {
+      "VERCEL_PYTHON_COMPILEALL": "0"
+    }
+  },
   "buildCommand": "python scripts/build_browser.py",
   "headers": [
     {
