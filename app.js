@@ -1035,6 +1035,57 @@ const offlineFeatures = [
     ({...catalog.movies[i], duration, genres:[genre, subgenre], summary}));
 let chosenFeature;
 
+// A stalled image host may not emit an error for minutes. Give only visible
+// artwork a deadline so a long gallery doesn't queue dozens of proxy requests.
+const pendingArtwork = new WeakMap();
+const slowArtworkHosts = new Map();
+const artworkObserver = window.IntersectionObserver && new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) pendingArtwork.get(target)?.(isIntersecting);
+});
+
+function loadArtwork(img, urls, missing) {
+    const candidates = urls.values();
+    let timer, stalledHost;
+    function watch(visible) {
+        clearTimeout(timer);
+        if (!visible) return;
+        const host = new URL(img.src).host;
+        // Once a retry succeeds, give other covers on the same slow host
+        // a shorter wait. Still try the direct URL first in case it recovers.
+        const delay = slowArtworkHosts.get(host) > Date.now() ? 1200 : 6000;
+        timer = setTimeout(() => {
+            if (!img.isConnected || img.complete) return;
+            stalledHost = host;
+            next();
+        }, delay);
+    }
+    function stop() {
+        clearTimeout(timer);
+        artworkObserver?.unobserve(img);
+        pendingArtwork.delete(img);
+    }
+    function next() {
+        stop();
+        const src = candidates.next().value;
+        if (!src) return missing();
+        img.src = src;
+        // Direct URLs are followed by a same-site retry in the candidate list.
+        if (!/^https?:/.test(src)) return;
+        stalledHost = null;
+        if (artworkObserver) {
+            pendingArtwork.set(img, watch);
+            artworkObserver.observe(img);
+        } else watch(true);
+    }
+    img.addEventListener('load', () => {
+        stop();
+        if (stalledHost) slowArtworkHosts.set(stalledHost, Date.now() + 120000);
+        else if (slowArtworkHosts.size) slowArtworkHosts.delete(new URL(img.src).host);
+    });
+    img.onerror = () => { if (img.isConnected) next(); };
+    next();
+}
+
 function featureArt(hero, item) {
     const container = hero.querySelector('.backdrop');
     const img = new Image();
@@ -1048,11 +1099,6 @@ function featureArt(hero, item) {
         const remote = remoteMediaUrl(url);
         return remote ? [remote, '/api/proxy-image?url=' + encodeURIComponent(remote)] : [];
     });
-    img.onerror = () => {
-        if (img.parentElement !== container) return;
-        if (candidates.length) img.src = candidates.shift();
-        else container.replaceChildren();
-    };
     img.onload = () => {
         if (img.parentElement !== container || img.naturalWidth >= img.naturalHeight * 1.25) return;
         container.classList.add('portrait');
@@ -1061,7 +1107,7 @@ function featureArt(hero, item) {
         container.append(cover);
     };
     container.classList.remove('portrait');
-    img.onerror();
+    loadArtwork(img, candidates, () => img.remove());
 }
 
 function featureBanner(featured) {
@@ -1915,24 +1961,17 @@ function poster(item, eager = false) {
             urls.add('/api/proxy-image?url=' + encodeURIComponent(remote));
         } else if (url.pathname.startsWith('/artwork/')) urls.add(url.pathname);
     }
-    const candidates = urls.values();
     const img = document.createElement('img');
     img.alt = '';
     img.loading = eager ? 'eager' : 'lazy';
     img.decoding = 'async';
     img.referrerPolicy = 'no-referrer';
     wrap.append(img);
-    function tryNext() {
-        const next = candidates.next().value;
-        if (next) img.src = next;
-        else {
-            wrap.classList.add('missing-art');
-            wrap.dir = 'auto';
-            wrap.textContent = title;
-        }
-    }
-    img.onerror = tryNext;
-    tryNext();
+    loadArtwork(img, urls, () => {
+        wrap.classList.add('missing-art');
+        wrap.dir = 'auto';
+        wrap.textContent = title;
+    });
     return wrap;
 }
 

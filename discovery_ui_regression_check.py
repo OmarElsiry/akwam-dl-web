@@ -180,6 +180,59 @@ def live_pages(browser):
     site.close()
 
 
+def slow_artwork(browser):
+    site = Catalogue(browser)
+    page = site.page
+    held, retries = [], []
+
+    def proxy(route):
+        retries.append(route.request.url)
+        route.fulfill(path=ROOT / 'artwork/227-poster.jpg')
+
+    page.route('https://img.test/**', held.append)
+    page.route('**/api/proxy-image?*', proxy)
+    page.set_viewport_size({'width': 1280, 'height': 850})
+    page.goto(SITE, wait_until='domcontentloaded')
+    expect(page.locator('.steps button')).to_have_count(6)
+    movies = page.locator('[data-section=movies] .pick img')
+    series = page.locator('[data-section=series] .pick img')
+    banner = page.locator('.backdrop img').first
+    expect(movies.first).to_be_in_viewport()
+    expect(series.first).not_to_be_in_viewport()
+    page.clock.fast_forward(3500)
+    assert held and not retries
+    page.get_by_role('button', name='Next featured movie').click()
+    expect(banner).to_be_in_viewport()
+    page.clock.fast_forward(3500)
+    page.wait_for_function("document.querySelector('[data-section=movies] .pick img').naturalWidth > 0")
+    assert retries and movies.first.get_attribute('src').startswith('/api/proxy-image?')
+    # Switching slides cancels the old deadline. Hidden and off-screen
+    # posters should continue to use their original, lazily loaded URL.
+    for img in [banner, movies.last, series.first]:
+        assert img.get_attribute('src').startswith('https://img.test/')
+    page.clock.fast_forward(3500)
+    expect(page.locator('.feature-cover')).to_be_visible()
+    assert banner.get_attribute('src').startswith('/api/proxy-image?')
+    series.first.scroll_into_view_if_needed()
+    expect(series.first).to_be_in_viewport()
+    page.evaluate("window.scrollTo({top:0, behavior:'instant'})")
+    expect(series.first).not_to_be_in_viewport()
+    page.clock.fast_forward(2000)
+    assert series.first.get_attribute('src').startswith('https://img.test/')
+    series.first.scroll_into_view_if_needed()
+    expect(series.first).to_be_in_viewport()
+    # Recover other images from the same host without another six-second stall.
+    page.clock.fast_forward(2000)
+    page.wait_for_function("document.querySelector('[data-section=series] .pick img').naturalWidth > 0", timeout=1800)
+    assert series.first.get_attribute('src').startswith('/api/proxy-image?')
+    assert movies.last.get_attribute('src').startswith('https://img.test/')
+    page.unroute('https://img.test/**')
+    for route in held:
+        route.fulfill(path=ROOT / 'artwork/227-poster.jpg')
+    assert banner.get_attribute('src').startswith('/api/proxy-image?')
+    site.close()
+
+
 def daily_rotation(browser):
     # A change in punctuation or conflicting provider years should not
     # schedule two identical headlines.
@@ -308,6 +361,7 @@ def run():
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         live_pages(browser)
+        slow_artwork(browser)
         daily_rotation(browser)
         refresh_and_recover(browser)
         search_isolation(browser)

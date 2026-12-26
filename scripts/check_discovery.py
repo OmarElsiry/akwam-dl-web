@@ -41,10 +41,11 @@ def check(page, site):
         print(section, dict(contribution), flush=True)
         if section != 'egypt':
             assert len(contribution) == len(sources) and max(contribution.values()) <= 3
-        # Ensure the first group of results really renders, including off-screen cards on phones.
-        row.locator('img').evaluate_all("images => images.slice(0, 6).forEach(img => img.loading = 'eager')")
-        page.wait_for_function('''section => [...document.querySelectorAll('[data-section=' + section + '] .pick')]
-            .slice(0, 6).every(button => button.querySelector('img')?.naturalWidth > 0)''', arg=section, timeout=20000)
+        # Exercise the same lazy loading and visible-image retries as a viewer.
+        for card in row.all()[:6]:
+            card.scroll_into_view_if_needed()
+            page.wait_for_function("card => card.querySelector('img')?.naturalWidth > 0",
+                                   arg=card.element_handle(), timeout=20000)
     providers = set()
     for step in slides.all():
         step.click()
@@ -63,6 +64,8 @@ def check(page, site):
         page.locator('#navigation [data-view=home]').click()
     page.reload(wait_until='load')
     expect(slides).to_have_count(len(sources))
+    page.wait_for_function('''() => [...document.querySelectorAll('.backdrop, [data-section=movies] .pick')]
+        .slice(0, 7).every(card => card.querySelector('img')?.naturalWidth > 0)''', timeout=20000)
     assert len(responses) == len(listings), 'Warm reload requested more listings'
     assert not errors, errors
 
