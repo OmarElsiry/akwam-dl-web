@@ -1,6 +1,8 @@
 import asyncio
+import hashlib
 import re
 from contextlib import AsyncExitStack
+from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -59,9 +61,19 @@ PUBLIC_ASSETS = {
     "0xe21e3f2149caae5330702ca0e6cf6e66f668433f.jpg": "0xe21e3f2149caae5330702ca0e6cf6e66f668433f.jpg",
 }
 
-@app.get("/", response_class=FileResponse)
-async def read_root():
-    return os.path.join(os.path.dirname(__file__), "..", "index.html")
+
+@app.get("/", response_class=HTMLResponse)
+def read_root(request: Request):
+    # Only the public HTML is shared. The browser loads listings separately.
+    # File timestamps can be identical across deploys, even when script URLs change.
+    html = Path(PROJECT_ROOT, "index.html").read_bytes()
+    tag = f'"{hashlib.sha256(html).hexdigest()}"'
+    headers = {"Cache-Control": "public, max-age=0, s-maxage=86400, must-revalidate", "ETag": tag}
+    validators = request.headers.get("if-none-match", "").split(",")
+    if any(value.strip().removeprefix("W/") in ("*", tag) for value in validators):
+        return Response(status_code=304, headers=headers)
+    return HTMLResponse(html, headers=headers)
+
 
 # The HTML supplies a new URL when an asset changes. Unversioned requests
 # must revalidate, as must the service worker that handles browser downloads.

@@ -1,5 +1,6 @@
 """Offline discovery checks. Exercise the API, concurrent refresh and each catalogue format."""
 import asyncio
+import os
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -13,12 +14,34 @@ from bs4 import BeautifulSoup
 from api import discovery as feed, egydead_ca, faselhd_api, index, mywecima, royaldrama_api, shahid4u_fans
 
 
-def get_listing(path):
+def get_listing(path, *, headers=None):
     async def request():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=index.app), base_url='http://app.test') as client:
-            return await client.get(path)
+            return await client.get(path, headers=headers)
 
     return asyncio.run(request())
+
+
+def test_homepage_cdn_cache_revalidates_by_content(tmp_path, monkeypatch):
+    monkeypatch.setattr(index, 'PROJECT_ROOT', str(tmp_path))
+    page = tmp_path / 'index.html'
+    page.write_text('<script src="app.js?v=1"></script>')
+    os.utime(page, (1700000000, 1700000000))
+    initial = get_listing('/')
+    assert initial.status_code == 200 and initial.content == page.read_bytes()
+    assert 's-maxage=86400' in initial.headers['cache-control']
+    assert 'max-age=0' in initial.headers['cache-control']
+    tag = initial.headers['etag']
+    check = {'If-None-Match': f'"old", W/{tag}'}
+    cached = get_listing('/?view=movies', headers=check)
+    assert cached.status_code == 304 and not cached.content
+    assert cached.headers['etag'] == tag
+    # Deploys can have the same asset timestamp and change only one digit.
+    page.write_text('<script src="app.js?v=2"></script>')
+    os.utime(page, (1700000000, 1700000000))
+    updated = get_listing('/', headers=check)
+    assert updated.status_code == 200 and updated.content == page.read_bytes()
+    assert updated.headers['etag'] != tag
 
 
 def test_retired_image_proxy_does_not_fetch_or_relay_posters(monkeypatch):
