@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from itertools import zip_longest
 from threading import Lock
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from . import egydead_ca, mywecima, royaldrama_api, shahid4u_fans
 from .akwam_api import AkwamAPI
@@ -92,11 +92,15 @@ def _sections(source, section, records):
             card = _card(source, record)
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
-        if not card or card['url'] in seen:
+        if not card:
+            continue
+        # Akwam sometimes lists the same Arabic slug in both URI and IRI form.
+        identity = unquote(card['url'])
+        if identity in seen:
             continue
         key = 'series' if card['type'] == 'series' else 'movies'
         if section == 'arabic' and key == 'movies':
-            # Akwam filters by audio language, which includes dubbed releases.
+            # The Arabic film category sometimes includes dubbed releases.
             if source == 'akwam' and ('مدبلج' in card['name'] or not re.search('[ء-ي]', card['name'])):
                 continue
             key = section
@@ -104,7 +108,7 @@ def _sections(source, section, records):
             continue
         rows = sections.setdefault(key, [])
         if len(rows) < LIMIT:
-            seen.add(card['url'])
+            seen.add(identity)
             rows.append(card)
     return sections
 
@@ -163,11 +167,15 @@ PROVIDERS = {
 }
 
 
-async def discover(source):
+async def discover(source, group='all'):
     pages = PROVIDERS[source]
+    if group != 'all':
+        pages = {key: page for key, page in pages.items() if (key == 'arabic') == (group == 'arabic')}
     jobs = [job for key, page in pages.items() if (job := page.read(source, key))]
     if jobs:
         timeout = shahid4u_fans.PAGE_TIMEOUT if source == 'sahid4u' else TIMEOUT
+        if source == 'akwam' and 'arabic' in pages:
+            timeout = 23
         # Keep slow reads running for the next visit after this response times out.
         await asyncio.wait(jobs, timeout=timeout)
     now = int(time.time())

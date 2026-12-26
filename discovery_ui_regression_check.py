@@ -9,6 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).parent
 SITE = 'https://app.test/'
 SOURCES = ('akwam', 'egydead', 'sahid4u', 'wecima', 'faselhd', 'royaldrama')
+LISTINGS = (*SOURCES, 'akwam.arabic')
 LOCAL = ('akwam', 'sahid4u', 'wecima')
 MINUTE = 60_000
 
@@ -29,7 +30,8 @@ class Catalogue:
         assert not self.pending and not self.errors, (self.pending, self.errors)
         self.page.close()
 
-    def listing(self, source):
+    def listing(self, key):
+        source = key.split('.')[0]
         def card(section, n):
             slug = f'{self.edition}-{source}-{section}-{n}'
             name = f'{self.edition} {source} {section} {n}'
@@ -55,6 +57,8 @@ class Catalogue:
         now = self.page.evaluate('Math.floor(Date.now()/1000)')
         rows = {}
         for section in ['movies', 'series', 'arabic']:
+            if source == 'akwam' and (section == 'arabic') != (key == 'akwam.arabic'):
+                continue
             if section == 'arabic' and source not in LOCAL or section == 'series' and source in self.partial:
                 continue
             items = [card(section, n) for n in range(8)]
@@ -72,6 +76,10 @@ class Catalogue:
         if url.path.startswith('/api/discover/'):
             source = url.path.split('/')[-1]
             assert source in SOURCES
+            if source == 'akwam':
+                assert url.query in ('group=main', 'group=arabic')
+                if url.query == 'group=arabic':
+                    source += '.arabic'
             self.calls[source] += 1
             if source in self.hold:
                 return self.pending.append((source, route))
@@ -94,11 +102,13 @@ class Catalogue:
 def live_pages(browser):
     site = Catalogue(browser)
     page = site.page
-    site.hold.add('sahid4u')
+    site.hold.update(('sahid4u', 'akwam.arabic'))
     page.goto(SITE, wait_until='domcontentloaded')
     slides = page.locator('.steps button')
     expect(slides).to_have_count(5)
-    assert site.calls == Counter(SOURCES)
+    assert site.calls == Counter(LISTINGS)
+    expect(page.locator('[data-section=series]')).to_contain_text('First akwam')
+    expect(page.locator('[data-section=egypt]')).not_to_contain_text('First akwam')
     arrow = page.get_by_role('button', name='Next featured movie')
     arrow.click()
     initial = page.locator('.feature h1').inner_text()
@@ -153,7 +163,7 @@ def live_pages(browser):
     expect(page.locator('.pick')).to_have_count(24)
     page.locator('#navigation [data-view=home]').click()
     expect(page.locator('.hero-save')).to_have_attribute('aria-pressed', 'true')
-    assert site.calls == Counter(SOURCES)
+    assert site.calls == Counter(LISTINGS)
 
     # Opening a live slide keeps the exact provider, slug and post ID.
     fasel = page.locator('.steps [aria-label*="faselhd"]')
@@ -177,7 +187,7 @@ def refresh_and_recover(browser):
     before = page.locator('.feature .provider-badge').text_content()
     page.clock.fast_forward(56 * MINUTE)
     expect(page.locator('.feature .provider-badge')).not_to_have_text(before)
-    assert site.calls == Counter({s: 2 for s in SOURCES})
+    assert site.calls == Counter({s: 2 for s in LISTINGS})
     site.down.add('akwam')
     site.partial.add('wecima')
     site.edition = 'Second'
@@ -188,29 +198,29 @@ def refresh_and_recover(browser):
     expect(movies).to_contain_text('First akwam')
     expect(movies).to_contain_text('Second wecima')
     expect(shows).to_contain_text('First wecima')
-    assert site.calls == Counter({s: 3 for s in SOURCES})
+    assert site.calls == Counter({s: 3 for s in LISTINGS})
     site.down.clear()
     site.partial.clear()
     page.clock.fast_forward(2 * MINUTE + 1000)
     expect(movies).to_contain_text('Second akwam')
     expect(shows).to_contain_text('Second wecima')
-    assert site.calls == Counter({s: 3 + (s in ('akwam', 'wecima')) for s in SOURCES})
+    assert site.calls == Counter({s: 3 + (s in ('akwam', 'wecima')) for s in LISTINGS})
     page.reload()
     expect(movies).to_contain_text('Second akwam')
-    assert sum(site.calls.values()) == 20
+    assert sum(site.calls.values()) == 3 * len(LISTINGS) + 2
     page.evaluate("""() => {
         Object.defineProperty(document, 'hidden', {configurable:true, value:true});
         document.dispatchEvent(new Event('visibilitychange'));
     }""")
     site.edition = 'Third'
     page.clock.fast_forward(20 * MINUTE)
-    assert sum(site.calls.values()) == 20
+    assert sum(site.calls.values()) == 3 * len(LISTINGS) + 2
     page.evaluate("""() => {
         delete document.hidden;
         document.dispatchEvent(new Event('visibilitychange'));
     }""")
     expect(movies).to_contain_text('Third akwam')
-    assert sum(site.calls.values()) == 26
+    assert sum(site.calls.values()) == 4 * len(LISTINGS) + 2
 
     # Never tear a title out from under a viewer's keyboard or a dialog.
     button = page.locator('[data-section=movies] .fav-toggle').first
@@ -222,7 +232,7 @@ def refresh_and_recover(browser):
     expect(movies).to_contain_text('Third akwam')
     page.locator('#searchInput').focus()
     expect(movies).to_contain_text('Fourth akwam')
-    site.down.update(SOURCES)
+    site.down.update(LISTINGS)
     page.clock.fast_forward(24 * 60 * MINUTE + 1000)
     expect(page.locator('.listing-note')).to_contain_text('offline picks')
     expect(page.locator('.film-logo')).to_be_visible()
@@ -238,12 +248,12 @@ def search_isolation(browser):
     page.goto(SITE + '?source=faselhd&q=match')
     expect(page.locator('.result-item')).to_have_count(1)
     assert not site.calls
-    site.hold.update(SOURCES)
+    site.hold.update(LISTINGS)
     page.locator('#navigation [data-view=home]').click()
     expect(page.locator('#discover')).to_have_attribute('aria-busy', 'true')
     page.clock.fast_forward(2600)
     expect(page.locator('.listing-note')).to_contain_text('offline picks')
-    assert len(site.pending) == len(SOURCES)
+    assert len(site.pending) == len(LISTINGS)
     page.locator('#searchInput').fill('another')
     page.locator('#searchInput').press('Enter')
     expect(page.locator('.result-item')).to_have_count(1)
@@ -252,7 +262,7 @@ def search_isolation(browser):
     page.clock.fast_forward(20 * MINUTE)
     expect(page.locator('#discover')).to_be_hidden()
     expect(page.locator('.result-item')).to_contain_text('Search match')
-    assert site.calls == Counter(SOURCES)
+    assert site.calls == Counter(LISTINGS)
     site.close()
 
 
@@ -267,7 +277,7 @@ def shared_title(browser):
     assert not site.calls and [r.path for r in site.details] == ['/api/faselhd/post/234']
     page.keyboard.press('Escape')
     expect(page.locator('.steps button')).to_have_count(6)
-    assert site.calls == Counter(SOURCES)
+    assert site.calls == Counter(LISTINGS)
     site.close()
 
 

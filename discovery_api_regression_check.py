@@ -3,10 +3,11 @@ import asyncio
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import httpx
 import pytest
+from requests.exceptions import ReadTimeout
 from bs4 import BeautifulSoup
 
 from api import discovery as feed, egydead_ca, faselhd_api, index, mywecima, royaldrama_api, shahid4u_fans
@@ -123,13 +124,45 @@ def test_akwam_arabic_listing(monkeypatch):
         <img data-src="https://img-akwam.dl365s.com/{n}.jpg"><h2 class="entry-title">{name}</h2>
         <span class="badge-secondary">2025</span><span class="badge-light">دراما</span></a></div>'''
         for n, name in enumerate(('مدبلج', 'Dubbed', 'فيلم عربي'), start=1))
-    response = SimpleNamespace(url='https://akwam.ss/movies?language=1', content=markup.encode(),
+    response = SimpleNamespace(url='https://akwam.ss/movies?section=29', content=markup.encode(),
                                raise_for_status=lambda: None)
     get = Mock(return_value=response)
     monkeypatch.setattr('api.akwam_api.safe_get', get)
     rows = feed._sections('akwam', 'arabic', feed.akwam.browse('arabic'))
     assert get.call_args.args == (response.url,)
     assert len(rows['arabic']) == 1 and rows['arabic'][0]['genres'] == ['دراما']
+
+
+def test_supplement_can_arrive_and_expire_separately(monkeypatch, clock):
+    main = Mock(return_value=[movie()])
+    arabic = Mock(return_value=[movie(2, name='فيلم عربي')])
+    pages = {'movies': feed.Listing(main), 'arabic': feed.Listing(arabic)}
+    monkeypatch.setitem(feed.PROVIDERS, 'akwam', pages)
+    path = '/api/discover/akwam'
+    assert get_listing(path + '?group=unknown').status_code == 404
+    assert set(get_listing(path + '?group=main').json()['sections']) == {'movies'}
+    assert not arabic.called
+    clock.now += 15
+    assert set(get_listing(path + '?group=arabic').json()['sections']) == {'arabic'}
+    assert set(get_listing(path).json()['sections']) == {'movies', 'arabic'}
+    assert main.call_count == arabic.call_count == 1
+    clock.now += feed.REFRESH - 15
+    get_listing(path)
+    assert main.call_count == 2 and arabic.call_count == 1
+
+
+def test_slow_arabic_category_uses_only_akwam_homepage_movies(monkeypatch):
+    path = '/movie/89/فيلم'
+    markup = ''.join(f'''<section class="entry-box"><a href="{link}">
+        <img src="https://img-akwam.dl365s.com/movie.jpg"><span class="entry-title">{title}</span>
+        </a></section>''' for link, title in [(path, 'فيلم عربي'), (quote(path), 'فيلم عربي'),
+                                               ('/series/55', 'مسلسل'), ('/movie/1', 'Dubbed مدبلج')])
+    home = SimpleNamespace(url='https://akwam.ss/one', content=markup.encode(), raise_for_status=lambda: None)
+    fetch = Mock(side_effect=[ReadTimeout(), home])
+    monkeypatch.setattr('api.akwam_api.safe_get', fetch)
+    rows = feed._sections('akwam', 'arabic', feed.akwam.browse('arabic'))
+    assert [r['name'] for r in rows['arabic']] == ['فيلم عربي']
+    assert [c.args[0] for c in fetch.call_args_list] == ['https://akwam.ss/movies?section=29', home.url]
 
 
 def test_faselhd_home_and_trends_keep_exact_native_title(monkeypatch):

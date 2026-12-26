@@ -129,10 +129,12 @@ video_resolver = VideoResolver()
 
 
 @app.get("/api/discover/{source}")
-async def discover(source: str, response: Response):
+async def discover(source: str, response: Response, group: str = 'all'):
     if source not in discovery.PROVIDERS:
         raise HTTPException(404, "Unknown source")
-    result = await discovery.discover(source)
+    if group not in ('all', 'main', 'arabic') or (group == 'arabic' and 'arabic' not in discovery.PROVIDERS[source]):
+        raise HTTPException(404, "Unknown listing")
+    result = await discovery.discover(source, group)
     if not result['sections']:
         raise HTTPException(503, "Listings unavailable", headers={"Cache-Control": "no-store"})
     oldest = min(section['updated'] for section in result['sections'].values())

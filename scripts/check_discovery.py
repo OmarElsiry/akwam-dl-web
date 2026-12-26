@@ -14,17 +14,23 @@ def check(page, site):
     page.goto(site, wait_until='domcontentloaded')
     sources = page.locator('.provider-opt:not([data-value=all])').evaluate_all('buttons => buttons.map(b => b.dataset.value)')
     assert len(sources) == 6, sources
+    listings = sources + ['akwam.arabic']
     page.wait_for_function('typeof discovery !== "undefined"', timeout=10000)
     page.wait_for_function('''sources => sources.every(source =>
-        localStorage.getItem('vortexDiscovery.v1.' + source))''', arg=sources, timeout=35000)
-    counts = Counter(urlsplit(r.url).path.split('/')[-1] for r in responses)
-    assert counts == Counter(sources), counts
+        localStorage.getItem('vortexDiscovery.v1.' + source))''', arg=listings, timeout=35000)
+    counts = Counter(urlsplit(r.url).path.split('/')[-1] + ('.arabic' if urlsplit(r.url).query == 'group=arabic' else '')
+                     for r in responses)
+    assert counts == Counter(listings), counts
     for r in responses:
         assert r.ok, (r.url, r.status)
         data = r.json()
         rows = {key: len(section['items']) for key, section in data['sections'].items()}
         print(data['source'], r.status, r.headers.get('x-vercel-cache', ''), rows, flush=True)
-        assert not data['partial'] and rows['movies'] and rows['series'], rows
+        assert not data['partial'], rows
+        if urlsplit(r.url).query == 'group=arabic':
+            assert rows['arabic']
+        else:
+            assert rows['movies'] and rows['series']
 
     slides = page.locator('.steps button')
     expect(slides).to_have_count(len(sources))
@@ -57,7 +63,7 @@ def check(page, site):
         page.locator('#navigation [data-view=home]').click()
     page.reload(wait_until='load')
     expect(slides).to_have_count(len(sources))
-    assert len(responses) == len(sources), 'Warm reload requested more listings'
+    assert len(responses) == len(listings), 'Warm reload requested more listings'
     assert not errors, errors
 
 

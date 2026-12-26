@@ -11,7 +11,7 @@ from .provider_links import card_poster, web_link
 from urllib.parse import urljoin, urlparse, quote_plus, unquote
 
 from requests import Session, get
-from requests.exceptions import RequestException, SSLError
+from requests.exceptions import RequestException, SSLError, Timeout
 from urllib3.exceptions import InsecureRequestWarning
 
 HTTP = 'https://'
@@ -249,8 +249,15 @@ class AkwamAPI:
         return list(results.values())
 
     def browse(self, section):
-        path = {'movies': 'movies', 'series': 'series', 'arabic': 'movies?language=1'}[section]
-        response = safe_get(f'{self.base_url}/{path}', timeout=(3, 10))
+        path = {'movies': 'movies', 'series': 'series', 'arabic': 'movies?section=29'}[section]
+        try:
+            response = safe_get(f'{self.base_url}/{path}', timeout=(3, 14 if section == 'arabic' else 10))
+        except Timeout:
+            if section != 'arabic':
+                raise
+            # The category filter is slow at peak times. The front page also
+            # lists recent Arabic releases, mixed in with foreign films.
+            response = safe_get(f'{self.base_url}/one', timeout=(2, 4))
         return self._links(response, 'series' if section == 'series' else 'movie', listing=True)
 
     def search(self, query, type='movie', page=1):
