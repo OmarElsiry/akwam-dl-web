@@ -243,9 +243,10 @@ function playableServers(data, pageUrl) {
             if (params.has('secure_stream')) return 0;
             return params.has('edn_player') ? 0.5 : 1;
         }
+        // FaselHD's episode player can seek without retrying expired mirror segments.
+        if (isFaselEpisodePlayer(url)) return 1;
         if (['hgcloud.to', 'streamwish.fun'].includes(host) && hasNativePlayer(url)) return 1.05;
         if (host === 'vidara.to') return 1.2;
-        if (isFaselEpisodePlayer(url)) return 1.3;
         if (/(^|\.)uqload\./i.test(host)) return new URL(url).pathname.startsWith('/e/') ? 1.4 : 1;
         if (needsHostPage(url)) return 2;
         if (/(^|\.)vidmoly\./i.test(host)) return 3;

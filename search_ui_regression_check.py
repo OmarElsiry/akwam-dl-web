@@ -52,6 +52,13 @@ def verify_akwam_link(page):
 
 def verify_fasel_failover(page):
     title = 'https://faselhd.online/fixture/'
+    order = page.evaluate("""url => playableServers({servers: [
+        'https://vidara.to/e/abc123abcd45',
+        'https://streamwish.fun/e/abc123abcd45',
+        'https://www.faselhd.si/series/example-123/season-2/episode-6/',
+        'https://uqload.is/embed-sample.html'
+    ]}, url).map(server => new URL(server.url).hostname)""", title)
+    assert order == ['uqload.is', 'www.faselhd.si', 'streamwish.fun', 'vidara.to']
     alternate = 'https://egydead.ca/titles/100/fixture'
     host = 'https://egybestvid.com/embed-backup.html'
     response = {'alternate': {'source': 'egydead', 'url': alternate, 'servers': [{'url': host}]}}
