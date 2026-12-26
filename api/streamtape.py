@@ -2,6 +2,8 @@
 import asyncio
 import logging
 import re
+import time
+from collections import OrderedDict
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -15,6 +17,7 @@ EMBED = re.compile(r'https://streamtape\.cc/e/([A-Za-z0-9_-]{8,32})/?')
 _CDN = re.compile(r'[0-9]{1,20}\.tapecontent\.net')
 _slots = asyncio.Semaphore(2)
 _log = logging.getLogger(__name__)
+_sources = OrderedDict()
 
 
 async def _video_url(page, file_id, source):
@@ -83,16 +86,25 @@ async def _source(url):
             await browser.close()
 
 
-async def media(url):
+async def media(url, *, expired=None):
+    """Reuse a file only on the worker which opened it, including after a seek."""
     match = EMBED.fullmatch(url)
     if not match:
         raise CatalogueUnavailable('Invalid Streamtape player')
     stage = 'player'
     try:
         async with asyncio.timeout(22), _slots:
+            cached = _sources.get(url)
+            if cached and cached[0] > time.monotonic() and cached[1] != expired:
+                return cached[1]
             source = await _source(url)
             stage = 'file'
-            return await _video_url(url, match[1], source)
+            target = await _video_url(url, match[1], source)
+            _sources[url] = time.monotonic() + 90, target
+            _sources.move_to_end(url)
+            if len(_sources) > 32:
+                _sources.popitem(last=False)
+            return target
     except Exception as exc:
         # Never log the temporary media URL or the player's request parameters.
         _log.warning('Streamtape %s failed (%s)', stage, type(exc).__name__)

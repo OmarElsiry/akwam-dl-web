@@ -916,6 +916,13 @@ async def resolve_embed(req: ResolveEmbedRequest):
             "formats": result.formats,
         }
         from urllib.parse import quote
+        if streamtape.EMBED.fullmatch(req.url):
+            # The file is issued to the worker that opened the player.
+            # Send only the stable page to the browser for playback and seeking.
+            response['proxy_url'] = '/api/proxy-stream?' + _up.urlencode({'url': req.url})
+            response['url'] = response['proxy_url']
+            response['download_url'] = '/api/download/faselhd/streamtape?' + _up.urlencode({'page': req.url})
+            return response
         if faselhd_si.is_player(req.url):
             # Playlist URLs are tied to the worker that opened the player. A
             # later request can reach a different worker, even within a region.
@@ -1150,9 +1157,28 @@ async def egydead_download(req: DownloadRequest):
 # ------------------------------------------------------------------ #
 
 async def _player_response(client, url, headers):
-    """Request small, validated ranges from Shahid4u's progressive video host."""
+    """Open session-bound files on this worker and validate progressive video ranges."""
     value = headers.get('Range')
     bounded = _playback_range(value)
+    if streamtape.EMBED.fullmatch(url):
+        headers = {**headers, 'Referer': url, 'Origin': 'https://streamtape.cc'}
+        if bounded:
+            headers['Range'] = bounded
+        target = None
+        for attempt in range(2):
+            try:
+                target = await streamtape.media(url, expired=target)
+            except Exception as exc:
+                raise HTTPException(502, 'The movie server is unavailable') from exc
+            request = client.build_request('GET', target, headers=headers)
+            response = await client.send(request, stream=True, follow_redirects=False)
+            if response.status_code in (401, 403, 404, 410) and attempt == 0:
+                await response.aclose()
+                continue
+            if response.status_code not in (200, 206):
+                await response.aclose()
+                raise HTTPException(502, 'The movie server did not return video')
+            return response
     match = re.fullmatch(r'bytes=([0-9]{1,19})-([0-9]{1,20})', bounded or '', re.I)
     shahid = (shahid4u_fans.is_video_file(url)
               or catalogue_players.is_shahid_link(url, {'secure_stream'}))
@@ -1479,6 +1505,14 @@ async def faselhd_file(page: str, filename: str = 'video', height: int = 0):
         raise HTTPException(400, 'Invalid FaselHD episode')
     media, headers, cookies, _ = await _file_source(page, page)
     return await download_media(media, filename, headers, cookies, height=height or None)
+
+
+@app.get('/api/download/faselhd/streamtape')
+async def faselhd_streamtape_file(page: str, filename: str = 'video'):
+    if not streamtape.EMBED.fullmatch(page):
+        raise HTTPException(400, 'Invalid movie player')
+    media, headers, cookies, _ = await _file_source(page, page)
+    return await download_media(media, filename, headers, cookies)
 
 
 @app.get('/api/download/faselhd/movie')

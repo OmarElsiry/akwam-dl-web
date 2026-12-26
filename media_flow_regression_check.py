@@ -290,6 +290,38 @@ def verify_fasel_player(page, origin, kind):
                     assert ('/api/faselhd/playlist' in requests) == (not cached)
                     assert '/api/hls-seg' in requests and '/api/faselhd/alternate' not in requests
                     page.keyboard.press('Escape')
+            if film:
+                # Hold a later fragment until there is a real playback position,
+                # then expire it. The next request must reopen the same movie.
+                requests.clear()
+                pending = []
+
+                def expire(route):
+                    if requests.count('/api/hls-seg') == 5:
+                        pending.append(route)
+                    else:
+                        route.continue_()
+
+                page.route('**/api/hls-seg?*', expire)
+                try:
+                    render()
+                    page.wait_for_function("""() => {
+                        const v = document.querySelector('video.player-direct-video');
+                        return v && !v.paused && v.currentTime > 1.2;
+                    }""")
+                    assert len(pending) == 1
+                    page.locator('video.player-direct-video').evaluate("v => v.dataset.original = 'true'")
+                    pending.pop().fulfill(status=403, body='Expired')
+                    page.wait_for_function("""() => {
+                        const v = document.querySelector('video.player-direct-video');
+                        return v && !v.dataset.original && !v.paused && v.videoWidth === 320 && v.currentTime > 1.5;
+                    }""")
+                    assert page.locator('.embed-frame-wrap').evaluate('w => w._resumeAt') >= 1.2
+                    assert requests.count('/api/resolve-embed') == 2
+                    assert '/api/faselhd/alternate' not in requests
+                    page.keyboard.press('Escape')
+                finally:
+                    page.unroute('**/api/hls-seg?*', expire)
     finally:
         page.remove_listener('request', track)
     print('FaselHD', kind, 'preloading, standard playlists and seeking OK')

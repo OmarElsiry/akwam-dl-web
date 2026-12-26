@@ -530,6 +530,24 @@ function renderWatchPanel(source, item, data) {
         select(next, wrap._autoAdvance);
         return true;
     };
+    if (source === 'faselhd' && (item.type || data.type) === 'movie') {
+        // After a seek, a movie CDN can reject the old playlist even when
+        // the player itself is still live. Reopen it once at the same time.
+        let refreshedAt = 0;
+        wrap._refreshMovie = () => {
+            if (!wrap.isConnected) return false;
+            const now = Date.now();
+            if (now - refreshedAt < 60000) {
+                if (servers[selected + 1] && prefersDirect(servers[selected + 1].url)) {
+                    return wrap._tryNextServer();
+                }
+                return false;
+            }
+            refreshedAt = now;
+            switchPlayerServer(wrap, servers[selected], true);
+            return true;
+        };
+    }
     play.onclick = () => window.vortexResolvePlayerStream(play);
     download.onclick = () => data.filePath
         ? requestVideoDownload(data.filePath, wrap.querySelector('.player-resolve-status'), wrap)
@@ -966,6 +984,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             }
             if (!Hls.isSupported()) throw new Error('HLS is not supported in this browser');
             const options = {enableWorker: true};
+            if (wrap._refreshMovie && resumeAt > 0) options.startPosition = resumeAt;
             if (faselPlayer) {
                 if (data.playlists) options.pLoader = faselPlaylistLoader(Hls, data.playlists);
                 // A new worker may have to load the player before serving a playlist.
@@ -980,6 +999,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             video._hls = hls;
             adaptiveQualities(wrap, video, Hls);
             hls.on(Hls.Events.ERROR, (_event, detail) => {
+                if (started && !video._tearingDown && [401, 403, 410].includes(detail.response?.code) &&
+                        wrap._refreshMovie?.()) return;
                 if (detail.fatal) fail('HLS playback failed');
             });
             hls.loadSource(playbackUrl);

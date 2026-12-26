@@ -38,6 +38,12 @@ def _name(value):
     return ' '.join(value.casefold().split()) if isinstance(value, str) else ''
 
 
+def _film_name(value):
+    # A subtitle separator can disappear on the other FaselHD catalogue.
+    # Preserve every word and numeral, including sequel and edition names.
+    return ' '.join(re.split(r'[\s:：–—-]+', _name(value))).strip()
+
+
 def is_player(page):
     return bool(EPISODE.fullmatch(page) or WATCH.fullmatch(page))
 
@@ -172,15 +178,15 @@ def _movie_matches(title, time_slot):
     matches = {}
     for row in _suggestions(title):
         movie = _movie(row)
-        if movie and _name(title) in (_name(movie.title), _name(row.get('title'))):
+        if movie and _film_name(title) in (_film_name(movie.title), _film_name(row.get('title'))):
             matches[movie.page] = movie
     return tuple(matches.values())
 
 
 def movies(title, *, indexed_only=False):
-    if not _name(title) or len(title) > 180:
+    if not _film_name(title) or len(title) > 180:
         return []
-    listed = [m for m in _movie_index()[0].values() if _name(m.title) == _name(title)]
+    listed = [m for m in _movie_index()[0].values() if _film_name(m.title) == _film_name(title)]
     if listed or indexed_only:
         return listed
     try:

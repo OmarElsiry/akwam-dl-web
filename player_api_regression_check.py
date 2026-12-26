@@ -608,7 +608,7 @@ def test_fasel_movie_search_and_direct_link(monkeypatch):
     cards.append({'name': 'فيلم Example 2 2022 مترجم', 'type': 'movie'})
     assert api.search('example') == [card, *cards]
     cards.append({'name': card['name'] + ' اون لاين', 'type': 'movie'})
-    assert api.search('example') == cards
+    assert api.search('example') == [cards[1], cards[0]]
     assert api.search('example', page=2) == cards
     file_choices.check_title('faselhd', MOVIE_PAGE)
     for invalid in (MOVIE_WATCH, MOVIE_PLAYER, MOVIE_PAGE + '?url=bad',
@@ -710,6 +710,7 @@ def test_fasel_archive_rejects_other_releases(fault):
 
 
 def test_streamtape_requires_matching_player_and_media(monkeypatch):
+    monkeypatch.setattr(streamtape, '_sources', streamtape.OrderedDict())
     file_id = 'example123456'
     embed = 'https://streamtape.cc/e/' + file_id
     source = 'https://123.tapecontent.net/radosgw/' + file_id + '/media'
@@ -736,7 +737,11 @@ def test_streamtape_requires_matching_player_and_media(monkeypatch):
     monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(fetch), **kw))
     decoded = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=embed)))
     assert decoded['ext'] == 'mp4'
-    assert parse_qs(urlsplit(decoded['proxy_url']).query) == {'url': [source], 'referer': [embed]}
+    assert decoded['url'] == decoded['proxy_url'] and source not in str(decoded)
+    assert parse_qs(urlsplit(decoded['proxy_url']).query) == {'url': [embed]}
+    assert decoded['download_url'].startswith('/api/download/faselhd/streamtape?')
+    assert parse_qs(urlsplit(decoded['download_url']).query) == {'page': [embed]}
+    streamtape._sources.clear()
     for invalid in (source.replace('123.', 'bad.'), source.replace('.net', '.net.other.example'),
                     source.replace('https:', 'http:'), source.replace(file_id, 'another')):
         redirect = invalid
@@ -775,3 +780,43 @@ def test_fasel_vidara_published_embed_uses_its_own_origin(host, monkeypatch):
         for invalid in (page + '?file=123', page + '/more', page.replace('https:', 'http:')):
             assert resolver._resolve_vidara(invalid) is None
     assert calls == [f'https://{host}/api/stream']
+
+
+def test_streamtape_seek_reopens_the_same_file_on_expiry(monkeypatch):
+    page = 'https://streamtape.cc/e/example123456'
+    base = 'https://123.tapecontent.net/radosgw/example123456/'
+    links = [base + 'original', base + 'fresh']
+    visits = []
+
+    async def media(url, expired=None):
+        assert url == page
+        assert expired == (links[0] if visits else None)
+        return links[len(visits)]
+
+    def serve(request):
+        assert request.headers['referer'] == page and request.headers['origin'] == 'https://streamtape.cc'
+        assert request.headers['range'] == 'bytes=65000-65535'
+        visits.append(str(request.url))
+        if len(visits) == 1:
+            return httpx.Response(403)
+        return httpx.Response(206, content=b'x' * 536, headers={'content-range': 'bytes 65000-65535/90000',
+                                                                 'content-type': 'video/mp4'})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as client:
+            response = await index._player_response(client, page, {'Range': 'bytes=65000-65535'})
+            assert response.status_code == 206 and await response.aread() == b'x' * 536
+
+    monkeypatch.setattr(streamtape, 'media', media)
+    asyncio.run(run())
+    assert visits == links
+
+
+def test_fasel_movie_title_separators_preserve_subtitles_and_numbers(monkeypatch):
+    movie = faselhd_si.Movie('Example: Two', '2022', MOVIE_PAGE, '')
+    monkeypatch.setattr(faselhd_si, '_movie_index', lambda: ({MOVIE_PAGE: movie}, {MOVIE_WATCH: MOVIE_PLAYER}))
+    monkeypatch.setattr(faselhd_si, '_movie_matches', lambda *args: ())
+    assert faselhd_si.find_movie('Example Two', '2022') == MOVIE_WATCH
+    assert faselhd_si.find_movie('Example – Two', '2022') == MOVIE_WATCH
+    for other in ('Example', 'Example 2', 'Example Two: Encore'):
+        assert not faselhd_si.find_movie(other, '2022')

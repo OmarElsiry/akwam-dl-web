@@ -788,10 +788,18 @@ class FaselhdAPI(_LegacyFaselhdAPI):
                 # Include an exact film hit even if the original search only
                 # turned up a sequel. Keep the original card and its mirrors
                 # for a release already present in that catalogue.
-                names = {tuple(_words(row['name'].removesuffix(' اون لاين')))
-                         for row in results if row['type'] == 'movie'}
-                extra = (m.card() for m in faselhd_si.movies(term, indexed_only=bool(results)))
-                return [row for row in extra if tuple(_words(row['name'])) not in names] + results
+                extra = [m.card() for m in faselhd_si.movies(term, indexed_only=bool(results))]
+                if extra:
+                    names = {tuple(_words(row['name'])) for row in extra}
+                    exact, other = [], []
+                    for row in results:
+                        key = tuple(_words(row['name'].removesuffix(' اون لاين')))
+                        if row['type'] == 'movie' and key in names:
+                            exact.append(row)
+                        else:
+                            other.append(row)
+                    existing = {tuple(_words(row['name'].removesuffix(' اون لاين'))) for row in exact}
+                    return exact + [row for row in extra if tuple(_words(row['name'])) not in existing] + other
             return results
         shows = [row for row in results if row['type'] == 'series']
         number = suffix[2 if season else 1]
