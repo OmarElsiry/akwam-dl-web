@@ -332,6 +332,13 @@ _sources = OrderedDict()
 _slots = asyncio.Semaphore(2)
 
 
+def expire_playlist(page, master):
+    """Forget a rejected URL without discarding a newer player session."""
+    current = _sources.get(page)
+    if current and current[1].master == master:
+        _sources.pop(page, None)
+
+
 async def playlist(page):
     if not is_player(page):
         raise CatalogueUnavailable('Invalid FaselHD player page')

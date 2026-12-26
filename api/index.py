@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 from .akwam_api import AkwamAPI
-from . import catalogue_players, faselhd_si, file_choices, shahid4u_fans, streamtape
+from . import catalogue_players, faselhd_archive, faselhd_si, file_choices, shahid4u_fans, streamtape
 from . import egydead_ca, egydead_index, mywecima, public_catalogue, shahid4u_catalogue
 from .egydead_api import EgyDeadAPI, EgyDeadUnavailable
 from .faselhd_api import FaselhdAPI
@@ -1017,7 +1017,7 @@ async def _published_files(provider, url, post_id):
         if provider == 'faselhd':
             parts = _up.urlsplit(url)
             slug = parts.path.strip('/') if parts.hostname == 'faselhd.online' else None
-            if faselhd_si.MOVIE.fullmatch(url):
+            if faselhd_si.MOVIE.fullmatch(url) or faselhd_archive.VIDEO.fullmatch(url):
                 slug = url
             if not slug and not 0 < post_id <= 9999999999:
                 raise HTTPException(400, 'Invalid FaselHD post')
@@ -1068,6 +1068,23 @@ async def _file_source(target, page):
     return result.url, headers, result.media_cookies or [], result.quality
 
 
+async def _download_source(target, page, filename, height):
+    """Reopen a rejected movie playlist once, before sending attachment headers."""
+    started = time.monotonic()
+    media = None
+    try:
+        media, headers, cookies, _ = await _file_source(target, page)
+        return await download_media(media, filename, headers, cookies, height=height or None)
+    except HTTPException as exc:
+        if (exc.status_code != 502 or not faselhd_si.WATCH.fullmatch(target)
+                or time.monotonic() - started > 12):
+            raise
+    if media:
+        faselhd_si.expire_playlist(target, media)
+    media, headers, cookies, _ = await _file_source(target, page)
+    return await download_media(media, filename, headers, cookies, height=height or None)
+
+
 @app.post('/api/download-options/{provider}')
 async def download_options(provider: str, req: FileRequest):
     """Check one title at a time so large seasons can report results incrementally."""
@@ -1110,8 +1127,7 @@ async def download_title(provider: str, url: str = '', post_id: int = 0, quality
             break
         try:
             async with asyncio.timeout(remaining):
-                media, headers, cookies, _ = await _file_source(target, page)
-                return await download_media(media, filename, headers, cookies, height=height or None)
+                return await _download_source(target, page, filename, height)
         except (HTTPException, TimeoutError, ValueError):
             continue
     raise HTTPException(502, 'No file from this host. Try another quality or source.')
@@ -1519,8 +1535,7 @@ async def faselhd_streamtape_file(page: str, filename: str = 'video'):
 async def faselhd_movie_file(page: str, filename: str = 'video', height: int = 0):
     if not faselhd_si.WATCH.fullmatch(page) or not 0 <= height <= 8640:
         raise HTTPException(400, 'Invalid FaselHD movie')
-    media, headers, cookies, _ = await _file_source(page, page)
-    return await download_media(media, filename, headers, cookies, height=height or None)
+    return await _download_source(page, page, filename, height)
 
 
 @app.get('/api/faselhd/playlist')

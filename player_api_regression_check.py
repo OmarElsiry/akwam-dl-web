@@ -573,6 +573,7 @@ def test_fasel_movie_index_is_consistent():
 
 
 def test_fasel_movie_requires_one_matching_release(monkeypatch):
+    monkeypatch.setattr(faselhd_archive, '_discover', lambda *args: None)
     row = {'title': 'مثال', 'en': 'Example', 'type': 'فيلم', 'year': 2022, 'url': '/movie/example-456/'}
     items = [dict(row, year=2019, url='/movie/old-321/'), dict(row, en='Example 2'),
              dict(row, type='مسلسل'), dict(row, url='https://elsewhere.example/movie/example-456/'),
@@ -653,6 +654,35 @@ def test_fasel_movie_uses_movie_routes_and_downloads(fasel_http):
         assert exc.value.status_code == 400
 
 
+@pytest.mark.parametrize('failure', ['expired', 'unavailable', 'removed_quality'])
+def test_fasel_movie_download_refresh_is_bounded_and_preserves_quality(fasel_http, monkeypatch, failure):
+    sessions = []
+    capture = faselhd_si._capture
+
+    async def record(player, page):
+        sessions.append((player, page))
+        return await capture(player, page)
+
+    async def download(media, filename, headers, cookies, *, height):
+        assert media == FASEL_MASTER and filename == 'Example' and height == 720
+        if failure == 'removed_quality':
+            raise HTTPException(422, 'This quality is no longer available')
+        if failure == 'unavailable' or len(sessions) == 1:
+            raise HTTPException(502, 'Media host rejected the file request')
+        return 'attachment'
+
+    monkeypatch.setattr(faselhd_si, '_capture', record)
+    monkeypatch.setattr(index, 'download_media', download)
+    result = index.faselhd_movie_file(MOVIE_WATCH, 'Example', 720)
+    if failure == 'expired':
+        assert asyncio.run(result) == 'attachment'
+    else:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(result)
+        assert error.value.status_code == (422 if failure == 'removed_quality' else 502)
+    assert sessions == [(MOVIE_PLAYER, MOVIE_WATCH)] * (1 if failure == 'removed_quality' else 2)
+
+
 def test_fasel_archive_only_adds_checked_embeds(monkeypatch):
     rows = json.loads(faselhd_archive.INDEX.read_text(encoding='utf-8'))
     index_rows = faselhd_archive._index()
@@ -663,6 +693,7 @@ def test_fasel_archive_only_adds_checked_embeds(monkeypatch):
     item = dict(title=f"فيلم {row['title']} {row['year']} مترجم", year=row['year'], type='movie',
                 url='https://faselhd.online/فيلم-sample-1/', server_status='available', id=1)
     monkeypatch.setattr(faselhd_si, 'find_movie', lambda *args: None)
+    monkeypatch.setattr(faselhd_archive, '_discover', lambda *args: None)
     detail = add_fasel_player(add_fasel_player(dict(item, servers=[])))
     assert [s['embed_url'] for s in detail['servers']] == [row['mirror']]
     for changed in [dict(title=item['title'].replace(row['title'], row['title'] + ' 2')),
@@ -671,9 +702,98 @@ def test_fasel_archive_only_adds_checked_embeds(monkeypatch):
         assert not add_fasel_player(dict(item, servers=[], **changed))['servers']
 
 
+def test_fasel_archive_opens_only_its_verified_public_movie(monkeypatch):
+    from api import faselhd_api
+    row = json.loads(faselhd_archive.INDEX.read_text(encoding='utf-8'))[0]
+    page = row['page']
+    monkeypatch.setattr(faselhd_api, '_matching_cards', lambda *args: [])
+    monkeypatch.setattr(faselhd_si, 'movies', lambda *args, **kwargs: [])
+    api = index.faselhd
+    assert faselhd_archive.public_listing(row['title'], row['year']) == page
+    assert faselhd_archive.public_listing(row['title'], '1800') is None
+    card, = api.search(row['title'])
+    assert card['url'] == page and card['source'] == 'faselhd'
+    assert not api.search(row['title'] + ' Part 2')
+    assert not api.search(row['title'], page=2)
+    detail, = api.search(page)
+    assert detail == api.get_post_detail(0, page)
+    assert detail['title'] == card['name'] and detail['url'] == card['slug']
+    assert [s['embed_url'] for s in detail['servers']] == [row['mirror']]
+    assert asyncio.run(index._published_files('faselhd', page, 0)) == (page, {'': [(row['mirror'], '')]})
+    missing = faselhd_archive.ORIGIN + '/video/watch-not-listed-2025-translated/'
+    assert not api.search(missing) and api.get_post_detail(0, missing) is None
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(index._published_files('faselhd', missing, 0))
+    assert error.value.status_code == 404
+    for invalid in [row['embed'], row['mirror'], page + '?v=other', page.replace('.com/', '.com.evil.example/')]:
+        with pytest.raises(HTTPException):
+            file_choices.check_title('faselhd', invalid)
+
+
+def test_fasel_locked_page_remains_closed_and_links_only_to_a_separate_public_release(monkeypatch):
+    from api import faselhd_api
+    from faselhd_api_regression_check import response
+
+    row = json.loads(faselhd_archive.INDEX.read_text(encoding='utf-8'))[0]
+    slug = 'فيلم-example-1-مترجم'
+    title = f"فيلم {row['title']} {row['year']} مترجم"
+
+    def get(url, **kwargs):
+        return response(f'''<meta property="og:url" content="{url}">
+            <h1>{title}</h1>
+            <div class="video-attr"><span class="attr">تاريخ الإصدار</span>
+            <span class="text">{row['year']}</span></div>
+            <section data-watch-player data-player-locked="true">
+            <button class="cinema-server" data-embed="100"></button></section>''', url)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('The locked page must not make any player or discovery request')
+
+    monkeypatch.setattr(faselhd_api, 'safe_get', get)
+    monkeypatch.setattr(faselhd_api, 'safe_post', unexpected)
+    monkeypatch.setattr(faselhd_archive, '_discover', unexpected)
+    monkeypatch.setattr(faselhd_si, 'find_movie', unexpected)
+    detail = index.faselhd.get_post_detail(0, slug)
+    assert detail['server_status'] == 'locked' and not detail['servers'] and not detail['downloads']
+    assert detail['public_listing'] == row['page'] != detail['url']
+    title = title.replace('مترجم', 'مدبلج')
+    assert 'public_listing' not in index.faselhd.get_post_detail(0, slug)
+
+
+def test_fasel_archive_discovery_rechecks_new_public_titles_only(monkeypatch):
+    calls = []
+    mirror = 'https://mp4plus.space/embed-123456789abc.html'
+
+    def verify(title, year, client, *, deadline):
+        assert not client.follow_redirects and deadline > 0
+        calls.append((title, year))
+        if year != '2025':
+            raise TimeoutError()
+        return {'mirror': mirror}
+
+    monkeypatch.setattr(faselhd_archive, 'verify', verify)
+    monkeypatch.setattr(faselhd_si, 'find_movie', lambda *args: None)
+    faselhd_archive._discover.cache_clear()
+    item = dict(title='فيلم New Release 2025 مترجم', year='2025', type='movie',
+                url='https://faselhd.online/فيلم-sample-1/', server_status='available', id=1)
+    try:
+        for changed in [dict(server_status='locked'), dict(year='2024'),
+                        dict(title='فيلم New Release 2025 مدبلج')]:
+            assert not add_fasel_player(dict(item, servers=[], **changed))['servers']
+        assert not calls
+        for _ in range(2):
+            detail = add_fasel_player(dict(item, servers=[]))
+            assert [s['embed_url'] for s in detail['servers']] == [mirror]
+        assert calls == [('New Release', '2025')]
+        assert faselhd_archive.find_movie('New Release', '2024', discover=True) is None
+        assert calls[-1] == ('New Release', '2024')
+    finally:
+        faselhd_archive._discover.cache_clear()
+
+
 @pytest.mark.parametrize('fault', ['missing', 'ambiguous', 'wrong_title', 'wrong_page', 'wrong_embed', 'wrong_host'])
 def test_fasel_archive_rejects_other_releases(fault):
-    from scripts.refresh_faselhd_archive import verify
+    from api.faselhd_archive import verify
     page = faselhd_archive.ORIGIN + '/video/watch-example-2022-faselplus-1080p-translated/'
     frame = faselhd_archive.ORIGIN + '/embed/123/'
     player = 'https://w.aflamy.pro/albaplayer/example-2022'

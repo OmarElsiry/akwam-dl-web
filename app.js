@@ -221,7 +221,8 @@ function isVidaraPlayer(url) {
 }
 
 function isFaselMovie(url) {
-    return /^https:\/\/www\.faselhd\.si\/movie\/[a-z0-9-]{1,160}-[1-9]\d{0,9}\/$/.test(url);
+    return /^https:\/\/www\.faselhd\.si\/movie\/[a-z0-9-]{1,160}-[1-9]\d{0,9}\/$/.test(url) ||
+        /^https:\/\/www\.fasel-hd\.com\/video\/watch-[a-z0-9-]{1,220}-translated\/$/.test(url);
 }
 
 function isFaselPlayer(url) {
@@ -2657,9 +2658,14 @@ async function faselhdShowDetail(item) {
         detail = await loadModal(faselhdPostDetail(found.post_id || found.id || 0, found.slug));
     }
     if (!detail) return;
+    if (!detail.servers?.length && isFaselMovie(detail.public_listing)) {
+        const archive = await loadModal(faselhdPostDetail(0, detail.public_listing));
+        if (!archive) return;
+        detail = archive;
+        item = { ...item, ...archive, post_id: 0 };
+    }
     showModalLoading(false);
-
-    renderWatchPanel('faselhd', { ...item, url: detail?.url || item.url }, detail || {});
+    renderWatchPanel('faselhd', { ...item, url: detail.url || item.url }, detail);
 }
 
 // ============================================================

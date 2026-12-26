@@ -644,6 +644,12 @@ def _release_year(soup):
     return ''
 
 
+def _movie_title(title, year):
+    match = re.fullmatch(r'فيلم (.+?) ((?:19|20)\d{2}) مترجم(?: اون لاين)?', title)
+    if match and match[2] == year:
+        return match[1]
+
+
 def title_identity(detail):
     """Only match public, subtitled listings with an explicit release year."""
     year = detail.get('year')
@@ -661,9 +667,9 @@ def title_identity(detail):
         if f'-الموسم-{season}-الحلقة-{episode}-' not in slug:
             return None
         return name, year, int(season), int(episode)
-    match = re.fullmatch(r'فيلم (.+?) ((?:19|20)\d{2}) مترجم(?: اون لاين)?', title)
-    if match and match[2] == year:
-        return match[1], year, None, None
+    movie = _movie_title(title, year)
+    if movie:
+        return movie, year, None, None
 
 
 def add_fasel_player(detail):
@@ -672,8 +678,8 @@ def add_fasel_player(detail):
     if identity:
         title, year, season, episode = identity
         if season is None:
-            extras = [('VidCore', faselhd_si.find_movie(title, year)),
-                      ('MP4Plus', faselhd_archive.find_movie(title, year))]
+            watch = faselhd_si.find_movie(title, year)
+            extras = [('VidCore', watch), ('MP4Plus', faselhd_archive.find_movie(title, year, discover=not watch))]
         else:
             extras = [('VidCore', faselhd_si.find_episode(title, year, season, episode))]
         servers = detail['servers']
@@ -753,9 +759,21 @@ def _matching_cards(term, page):
             if phrase in ' ' + ' '.join(_words(item['name'])) + ' ']
 
 
+def _movie_cards(term, *, indexed_only=False):
+    cards = [m.card() for m in faselhd_si.movies(term, indexed_only=indexed_only)]
+    # Both catalogues can publish the same film with different punctuation.
+    # Each lookup is already an exact title match, so only add distinct years.
+    years = {card['year'] for card in cards}
+    cards.extend(card for card in faselhd_archive.movie_cards(term) if card['year'] not in years)
+    return cards
+
+
 class FaselhdAPI(_LegacyFaselhdAPI):
     def search(self, query, page=1):
         if query.startswith(('https://', 'http://')):
+            if faselhd_archive.VIDEO.fullmatch(query):
+                movie = faselhd_archive.movie_detail(query)
+                return [movie] if movie else []
             if faselhd_si.MOVIE.fullmatch(query):
                 movie = faselhd_si.movie_detail(query)
                 return [movie] if movie else []
@@ -779,16 +797,16 @@ class FaselhdAPI(_LegacyFaselhdAPI):
             results = _matching_cards(term, page)
         except (requests.ConnectionError, requests.Timeout, ValueError):
             if page == 1 and not suffix:
-                movies = faselhd_si.movies(term)
+                movies = _movie_cards(term)
                 if movies:
-                    return [m.card() for m in movies]
+                    return movies
             return super().search(query, page)
         if not suffix:
             if page == 1:
                 # Include an exact film hit even if the original search only
                 # turned up a sequel. Keep the original card and its mirrors
                 # for a release already present in that catalogue.
-                extra = [m.card() for m in faselhd_si.movies(term, indexed_only=bool(results))]
+                extra = _movie_cards(term, indexed_only=bool(results))
                 if extra:
                     names = {tuple(_words(row['name'])) for row in extra}
                     exact, other = [], []
@@ -858,6 +876,8 @@ class FaselhdAPI(_LegacyFaselhdAPI):
 
     def get_post_detail(self, post_id, slug=None):
         if slug is not None:
+            if faselhd_archive.VIDEO.fullmatch(slug):
+                return faselhd_archive.movie_detail(slug)
             if faselhd_si.MOVIE.fullmatch(slug):
                 return faselhd_si.movie_detail(slug)
             path = _single_slug(slug)
@@ -908,6 +928,13 @@ class FaselhdAPI(_LegacyFaselhdAPI):
                 'downloads': download_links(response.text, canonical),
                 'url': canonical,
             }
+            if detail['type'] == 'movie' and not servers and not detail['downloads']:
+                # Keep the original availability state intact. A separately
+                # published archive release has its own catalogue URL and ID.
+                movie = _movie_title(' '.join(title.split()), detail['year'])
+                listing = movie and faselhd_archive.public_listing(movie, detail['year'])
+                if listing:
+                    detail['public_listing'] = listing
             return add_fasel_player(detail)
 
     def _catalog_servers(self, page_url, soup, session, post_id):

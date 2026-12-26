@@ -31,7 +31,7 @@ def check_title(provider, url, post_id=0):
     """Links can select a catalogue item. They cannot supply a player URL or cookies."""
     if provider == 'faselhd' and not url and 0 < post_id <= 9999999999:
         return
-    if provider == 'faselhd' and faselhd_si.MOVIE.fullmatch(url):
+    if provider == 'faselhd' and (faselhd_si.MOVIE.fullmatch(url) or faselhd_archive.VIDEO.fullmatch(url)):
         return
     try:
         parts = urlsplit(url)
