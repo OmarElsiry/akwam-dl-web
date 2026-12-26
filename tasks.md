@@ -2,13 +2,31 @@
 
 The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Third-party files and speeds can change. The latest production checks are listed first.
 
+## FaselHD movie sources · 26 December 2026
+
+- [x] On production, play 71 distinct films, count displayed frames after seeking to 1:32 and again 44 seconds before the end, and start each player download. All 71 passed. The sample covers 39 movies on the first two foreign-movie pages, 28 additional releases from search and trending, two Asian movies and two anime films.
+- [x] For each movie, open a download option tied to its FaselHD page and decode a video frame from the attachment with FFmpeg. All 71 samples passed, including the ten films whose original players failed the initial checks. These were short samples of one available quality per title.
+- [x] Recheck the 11 previously affected episodes of *The Boys* after the movie changes. All 11 played, resumed after both seeks, started a 720p download and provided a decodable sample with audio. None of the 82 sessions requested EgyDead or the former backup route.
+
+Movie playback and downloads stay on players listed by FaselHD. The app matches subtitled releases by title and year and checks movie IDs separately from series IDs. A verified alternate title on the movie's own page can identify an anime film. If the original listing is locked, it stays locked. A separate public FaselHD archive listing can open under its own address when the title, release year and edition match.
+
+To check a movie on the live site, install Chromium with `python -m playwright install chromium` and run the following command. The check searches for each title, requires a single matching release, counts displayed frames after two seeks and cancels the attachment once it starts. Any request to EgyDead or the old backup route fails the check.
+
+```sh
+python -m scripts.check_faselhd_movies https://lazyus.vercel.app/ \
+  --movie "My Christmas Cowboy" 2026 --movie "The Unthinkable Daughter" 2026 \
+  --movie "Whiplash" 2014 --movie "Forgotten Holiday" 2026
+```
+
+Refresh individual public listings with `python -m scripts.refresh_faselhd_movies --movie "Whiplash" 2014` or `python -m scripts.refresh_faselhd_archive --movie "Forgotten Holiday" 2026`. Omit the movie arguments to recheck an entire index. The indexes store catalogue and player references. The app opens fresh media sessions when needed.
+
 ## FaselHD episode sources · 26 December 2026
 
 - [x] Play and seek all 40 episodes of *The Boys* on production with no requests to the EgyDead backup. Open all five season exports and check that each of the 40 links returns at least 64 KiB of video with an attachment filename.
 - [x] Seek to 1:32, play past 2:02 and seek again near the end of S1E8, S2E6, S3E2, S3E7, S3E8, S4E4, S5E1, S5E2, S5E4, S5E5 and S5E6. Verify the first 2 MiB of each 720p attachment contains H.264 video and AAC audio and that FFmpeg decodes a frame.
 - [x] Check VidCore's 720p option and the player download on S3E2, S3E7, S4E7, S5E4 and S5E5. StreamWish needed repeated segment requests on S3E2 and S3E7. The player now tries VidCore before StreamWish and Vidara when FaselHD lists a matching episode.
 
-Episodes use players listed by FaselHD. When the original players expire, the app checks the matching subtitled series on FaselHD by title and year, then verifies the series ID, season and episode before opening VidCore. StreamWish playback uses the listed file's own watch page. Only movie listings can offer an explicitly labeled EgyDead backup.
+Episodes use players listed by FaselHD. When the original players expire, the app checks the matching subtitled series on FaselHD by title and year, then verifies the series ID, season and episode before opening VidCore. StreamWish playback uses the listed file's own watch page.
 
 The Vercel build bundles a pinned Linux Chromium package with `python scripts/build_browser.py`. For local development use `python -m playwright install chromium` after installing the Python dependencies. The episode check fails if FaselHD requests the backup. Add `--play-for 30` to verify playback across multiple fragments after seeking.
 
