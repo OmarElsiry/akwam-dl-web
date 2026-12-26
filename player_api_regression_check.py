@@ -1,5 +1,6 @@
 """Offline player checks for the public page layouts and CDN range handling."""
 import asyncio
+import json
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -8,7 +9,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from api import catalogue_players as players, egydead_index, faselhd_si, file_choices, index
-from api.faselhd_api import title_identity
+from api.faselhd_api import add_episode_player, title_identity
 from api.public_catalogue import CatalogueUnavailable
 
 
@@ -177,6 +178,32 @@ FASEL_REF = FASEL_PLAYER.replace('vidcore.io', 'vidcore.to')
 FASEL_CDN = 'https://moon.goldenkite.top/vd/abcdefghijklmnop/'
 FASEL_MASTER = FASEL_CDN + 'master.m3u8?s=temporary'
 FASEL_VARIANT = FASEL_CDN + '720.m3u8?s=temporary'
+
+
+def test_fasel_index_matches_title_year_and_exact_episode(monkeypatch, tmp_path):
+    path = tmp_path / 'players.json'
+    path.write_text(json.dumps([{
+        'title': 'Example', 'year': '2019', 'path': '/series/example-123/',
+        'players': {'season-2/episode-6/': FASEL_PLAYER,
+                    'season-2/episode-7/': FASEL_PLAYER,
+                    'season-2/episode-8/': FASEL_PLAYER.replace('vidcore.io', 'other.example')}
+    }]))
+    monkeypatch.setattr(faselhd_si, 'INDEX_PATH', path)
+    monkeypatch.setattr(faselhd_si, '_series', lambda *args: None)
+    faselhd_si._index.cache_clear()
+    try:
+        detail = {'title': 'مسلسل Example مترجم — الموسم 2 الحلقة 6', 'type': 'episode',
+                  'url': 'https://faselhd.online/مسلسل-example-الموسم-2-الحلقة-6-مترجمة/',
+                  'year': '2019', 'id': 8, 'servers': [], 'server_status': 'available'}
+        add_episode_player(add_episode_player(detail))
+        assert [s['embed_url'] for s in detail['servers']] == [FASEL_PAGE]
+        assert faselhd_si._index()[1] == {FASEL_PAGE: FASEL_PLAYER}
+        assert not faselhd_si.find_episode('Example', '2018', 2, 6)
+        assert not faselhd_si.find_episode('Example', '2019', 2, 7)
+        assert not faselhd_si.find_episode('Other', '2019', 2, 6)
+        assert not add_episode_player(dict(detail, servers=[], server_status='locked'))['servers']
+    finally:
+        faselhd_si._index.cache_clear()
 
 
 def test_fasel_series_requires_unique_local_title_and_year(monkeypatch):

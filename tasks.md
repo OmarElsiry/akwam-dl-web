@@ -8,6 +8,8 @@ Episodes use players listed by FaselHD. When the original players expire, the ap
 
 The Vercel build bundles a pinned Linux Chromium package with `python scripts/build_browser.py`. For local development use `python -m playwright install chromium` after installing the Python dependencies. The episode check fails if FaselHD requests the backup. Add `--play-for 30` to verify playback across multiple fragments after seeking.
 
+Refresh the public player index with `python -m scripts.refresh_faselhd 'The Boys' 2019 --count 40`. It reads the series and season pages and checks each episode before writing the file. Only stable catalogue and player references are saved. The player supplies a fresh media playlist at playback time.
+
 ## Shahid4u and FaselHD · 23 December 2026
 
 - [x] Play all 40 episodes of *The Boys* from each catalogue in Chromium. For each of the 80 plays, seek to 1:32 and confirm the video keeps presenting frames past 1:33.

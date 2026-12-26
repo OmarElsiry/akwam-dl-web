@@ -1,10 +1,12 @@
 """Match FaselHD series and open the player listed for the exact episode."""
 import asyncio
+import json
 import logging
 import re
 import time
 from collections import OrderedDict
 from functools import lru_cache
+from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
@@ -24,10 +26,37 @@ PLAYER = re.compile(r'https://vidcore\.(?:io|to)/tv/([1-9][0-9]{0,9})/([1-9][0-9
                     r'\?sub=ar&theme=[0-9a-fA-F]{6}')
 _CDN = 'moon.goldenkite.top'
 _MASTER = re.compile(r'/vd/[A-Za-z0-9_-]{16,256}/master\.m3u8')
+INDEX_PATH = Path(__file__).with_name('faselhd_players.json')
 
 
 def _name(value):
     return ' '.join(value.casefold().split()) if isinstance(value, str) else ''
+
+
+def _matching_player(url, episode):
+    player = PLAYER.fullmatch(url) if isinstance(url, str) else None
+    return player and urlsplit(url).netloc == 'vidcore.io' and player.groups() == episode.groups()
+
+
+@lru_cache(maxsize=1)
+def _index():
+    """Preverified public links. No session, media URL or client credentials."""
+    pages, players = {}, {}
+    try:
+        for row in json.loads(INDEX_PATH.read_text(encoding='utf-8')):
+            for suffix, url in row['players'].items():
+                page = ORIGIN + row['path'] + suffix
+                episode = EPISODE.fullmatch(page)
+                if not episode or not _matching_player(url, episode):
+                    continue
+                key = _name(row['title']), str(row['year']), episode[2], episode[3]
+                if key in pages and pages[key] != page:
+                    raise ValueError('Ambiguous episode index')
+                pages[key] = page
+                players[page] = url
+    except (OSError, TypeError, KeyError, AttributeError, ValueError):
+        return {}, {}
+    return pages, players
 
 
 @lru_cache(maxsize=128)
@@ -53,6 +82,9 @@ def find_episode(title, year, season, episode):
     """A missing, ambiguous or slow second listing must leave the original servers intact."""
     if not _name(title) or len(title) > 180 or not season or not episode:
         return None
+    page = _index()[0].get((_name(title), str(year), str(season), str(episode)))
+    if page:
+        return page
     try:
         path = _series(title, str(year), int(time.monotonic() // 600))
     except (httpx.HTTPError, ValueError, CatalogueUnavailable):
@@ -91,8 +123,7 @@ async def player_url(page):
                     or line.get('origins') != ['https://vidcore.io'] or not isinstance(line.get('url'), str)):
                 continue
             url = line['url']
-            player = PLAYER.fullmatch(url)
-            if player and urlsplit(url).netloc == 'vidcore.io' and player.groups() == match.groups():
+            if _matching_player(url, match):
                 return url
     raise CatalogueUnavailable('No matching FaselHD player')
 
@@ -119,7 +150,7 @@ class Source(NamedTuple):
 
 async def _capture(player, page):
     """Observe the player's normal HLS response in an isolated, short-lived context."""
-    from playwright.async_api import async_playwright
+    from playwright.async_api import Error, async_playwright
 
     async def restrict(route):
         parts = urlsplit(route.request.url)
@@ -135,13 +166,20 @@ async def _capture(player, page):
 
     options = await asyncio.to_thread(launch_options)
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(**options, timeout=8000)
+        try:
+            browser = await pw.chromium.launch(**options, timeout=8000)
+        except Error as exc:
+            missing = re.search(r'loading shared libraries: ([\w.-]+)', str(exc))
+            logging.getLogger(__name__).warning('FaselHD browser launch failed (bundled=%s, missing=%s)',
+                                                bool(options), missing[1] if missing else 'unknown')
+            raise
         try:
             tab = await browser.new_page(accept_downloads=False, service_workers='block')
             await tab.context.route('**/*', restrict)
             async with tab.expect_response(master, timeout=15000) as response:
                 document = await tab.goto(player, referer=page, wait_until='domcontentloaded', timeout=10000)
                 if not document or not document.ok:
+                    logging.getLogger(__name__).warning('FaselHD player returned %s', document and document.status)
                     raise CatalogueUnavailable('FaselHD player unavailable')
             result = await response.value
             text = await result.text()
@@ -164,7 +202,7 @@ async def playlist(page):
             return cached[1]
         stage = 'listing'
         try:
-            player = await player_url(page)
+            player = _index()[1].get(page) or await player_url(page)
             stage = 'player'
             source = await _capture(player, page)
         except Exception as exc:
