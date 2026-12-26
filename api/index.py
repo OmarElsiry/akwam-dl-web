@@ -915,7 +915,7 @@ async def resolve_embed(req: ResolveEmbedRequest):
             # later request can reach a different worker, even within a region.
             response['proxy_url'] = _fasel_playlist_url(req.url)
             response['url'] = response['proxy_url']
-            response['download_url'] = '/api/faselhd/file?' + _up.urlencode({'page': req.url})
+            response['download_url'] = '/api/download/faselhd/episode?' + _up.urlencode({'page': req.url})
             return response
         if embed:
             # A download can land on a different serverless instance. This
@@ -1449,7 +1449,7 @@ def _fasel_playlist_url(page, height=0):
     return '/api/faselhd/playlist?' + _up.urlencode({'page': page, 'height': height})
 
 
-@app.get('/api/faselhd/file')
+@app.get('/api/download/faselhd/episode')
 async def faselhd_file(page: str, filename: str = 'video', height: int = 0):
     if not faselhd_si.EPISODE.fullmatch(page) or not 0 <= height <= 8640:
         raise HTTPException(400, 'Invalid FaselHD episode')

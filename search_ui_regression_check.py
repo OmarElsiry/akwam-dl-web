@@ -86,6 +86,13 @@ def verify_fasel_failover(page):
     assert page.locator('.embed-frame-wrap').evaluate("e=>e._titleDownload").startswith('/api/download/title/egydead?')
     page.get_by_role('button', name='Manual').click()
     assert page.locator('.embed-frame-wrap').evaluate("e=>e._titleDownload").startswith('/api/download/title/faselhd?')
+    link = page.evaluate("""() => {
+        const page = 'https://www.faselhd.si/series/example-123/season-2/episode-6/';
+        return Downloads.fileLink('/api/download/faselhd/episode?' + new URLSearchParams({page}), 'E06', 720);
+    }""")
+    assert parse_qs(urlsplit(link).query) == {
+        'page': ['https://www.faselhd.si/series/example-123/season-2/episode-6/'],
+        'height': ['720'], 'filename': ['E06']}
     page.keyboard.press('Escape')
     requests.clear()
     with page.expect_request('**/api/faselhd/alternate'):

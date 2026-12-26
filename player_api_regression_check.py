@@ -274,7 +274,7 @@ def test_fasel_uses_current_episode_stream(fasel_http):
     result = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=FASEL_PAGE)))
     assert result['ext'] == 'm3u8' and result['url'] == result['proxy_url']
     assert parse_qs(urlsplit(result['proxy_url']).query) == {'page': [FASEL_PAGE], 'height': ['0']}
-    assert result['download_url'].startswith('/api/faselhd/file?')
+    assert result['download_url'].startswith('/api/download/faselhd/episode?')
     assert 'temporary' not in str(result)
     master = asyncio.run(index.faselhd_playlist(FASEL_PAGE))
     assert b'/api/faselhd/playlist?' in master.body and b'height=720' in master.body
