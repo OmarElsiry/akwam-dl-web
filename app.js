@@ -563,16 +563,16 @@ function renderWatchPanel(source, item, data) {
     wrap._tryDirectMirror = retry => {
         const current = servers[selected];
         if (wrap._filePath || wrap._selectedHeight || (!retry && !pendingRelays.size)) return false;
-        const next = servers[selected + 1];
-        const more = next && next.quality === current.quality && prefersDirect(next.url) &&
-            directMediaUrl(next.url) && !pendingRelays.has(next) && !unavailable.has(next) &&
-            performance.now() - openedAt < 9000;
-        if (!more && !pendingRelays.size) return false;
+        // Publishers can interleave 720p and 480p mirrors. Search the rest of
+        // this edition without changing the order in the server picker.
+        const next = performance.now() - openedAt < 9000 ? servers.findIndex((server, i) =>
+            i > selected && server.quality === current.quality && !pendingRelays.has(server) &&
+            !unavailable.has(server) && prefersDirect(server.url) && directMediaUrl(server.url)) : -1;
+        if (next < 0 && !pendingRelays.size) return false;
         if (retry) pendingRelays.set(current, retry);
         else unavailable.add(current);
-        const first = pendingRelays.keys().next().value;
-        wrap._mirrorDeadline = more ? openedAt + 9000 : 0;
-        select(more ? selected + 1 : servers.indexOf(first), true);
+        wrap._mirrorDeadline = next >= 0 ? openedAt + 9000 : 0;
+        select(next >= 0 ? next : servers.indexOf(pendingRelays.keys().next().value), true);
         return true;
     };
     // A failed player can only advance to another server from this listing.

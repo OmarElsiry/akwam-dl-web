@@ -179,6 +179,20 @@ def resolved_mirrors(viewer):
 
 def selection_and_switch(viewer):
     page = viewer.page
+    # The same edition can appear again after a lower-quality file.
+    viewer.requests.clear()
+    page.evaluate("""url => {
+        openModal('Mixed editions');
+        renderWatchPanel('royaldrama', {url:'https://catalogue.example/movie'}, {
+            servers:[{quality:'720p', url:'https://cdn.example/expired.mp4'},
+                     {quality:'480p', url:'https://cdn.example/low.mp4'},
+                     {quality:'720p', url}]
+        });
+    }""", MOVIE)
+    viewer.verify_direct()
+    assert viewer.requests.index('cdn/expired.mp4') < viewer.requests.index('cdn/film.mp4')
+    assert 'cdn/low.mp4' not in viewer.requests and '/api/resolve-embed' not in viewer.requests
+
     # A manual server selection must never be silently replaced by a mirror.
     viewer.requests.clear()
     page.evaluate("""url => {
