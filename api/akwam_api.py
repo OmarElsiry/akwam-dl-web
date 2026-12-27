@@ -26,7 +26,9 @@ def safe_get(url, **kwargs):
     return get(url, **kwargs)
 
 
+PAGE_HOSTS = {'ak.sv', 'akwam.it', 'akwam.to', 'akwam.ss'}
 _AKWAM_CDN_DOMAINS = ('downet.net', 'dl365s.com')
+_MAX_PLAYER_PAGE = 1024 * 1024
 
 
 def _is_downet_url(url):
@@ -403,23 +405,38 @@ class AkwamAPI:
         except Exception:
             return None
 
-    def get_fresh_stream_url(self, target_url, quality=None):
-        """Fetch direct mp4 URL preserving cookies for CDN access."""
+    def get_fresh_stream_url(self, target_url, quality=None, *, timeout=12):
+        """Read bounded player markup and stop before following a file redirect."""
         if not target_url.startswith('http'):
             target_url = HTTP + target_url
 
         session = Session()
         session.headers.update(HEADERS)
         try:
-            r = session.get(target_url, timeout=12)
-            r.raise_for_status()
-            html = r.content.decode('utf-8', errors='replace')
-
-            media_url = _extract_media_url(html, r.url, quality)
-            if media_url and _is_downet_url(media_url):
-                return session, media_url, r.url
-
-        except Exception:
+            deadline = monotonic() + timeout
+            for _ in range(3):
+                remaining = deadline - monotonic()
+                if remaining <= 0 or urlparse(target_url).netloc not in PAGE_HOSTS:
+                    break
+                with session.get(target_url, timeout=remaining, stream=True, allow_redirects=False) as r:
+                    if r.is_redirect:
+                        target_url = web_link(r.headers['Location'], r.url)
+                        if _is_downet_url(target_url):
+                            return session, target_url, r.url
+                        continue
+                    r.raise_for_status()
+                    if r.headers.get('content-type', '').lower().startswith(('video/', 'application/octet-stream')):
+                        break
+                    body = bytearray()
+                    for chunk in r.iter_content(32768):
+                        if len(body) + len(chunk) > _MAX_PLAYER_PAGE or monotonic() > deadline:
+                            raise ValueError('Akwam player page exceeded its limit')
+                        body.extend(chunk)
+                    media = _extract_media_url(body.decode('utf-8', errors='replace'), r.url, quality)
+                    if media and _is_downet_url(media):
+                        return session, media, r.url
+                    break
+        except (RequestException, ValueError):
             pass
         session.close()
         return None, None, None

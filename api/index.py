@@ -232,7 +232,9 @@ def akwam_resolve_stream(url: str, response: Response, quality: str = "", watch:
     for page in (url, watch):
         if not page:
             continue
-        session, media, _ = akwam.get_fresh_stream_url(page, quality)
+        # Give the matching watch page time to respond before the browser's
+        # nine-second lookup deadline, even if the download page stalls.
+        session, media, _ = akwam.get_fresh_stream_url(page, quality, timeout=3.5 if watch else 7)
         if session is not None:
             session.close()
         if media and media.startswith('https://'):

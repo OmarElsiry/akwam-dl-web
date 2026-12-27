@@ -8,6 +8,7 @@ import httpx
 from fastapi import HTTPException
 
 from . import catalogue_players, faselhd_archive, faselhd_si, mywecima, shahid4u_fans, streamtape
+from .akwam_api import PAGE_HOSTS as AKWAM_PAGE_HOSTS
 from .egydead_api import ARCHIVE_HOSTS
 from .media_files import inspect_media
 from .provider_links import web_link
@@ -15,7 +16,7 @@ from .video_resolver import VIDARA_EMBED, media_extension
 
 
 TITLE_HOSTS = {
-    'akwam': {'ak.sv', 'akwam.it', 'akwam.to', 'akwam.ss'},
+    'akwam': AKWAM_PAGE_HOSTS,
     'egydead': ARCHIVE_HOSTS | {'egydead.ca', 'www.egydead.ca', 'tv11.egydead.live'},
     'sahid4u': {'shfu.cam', 'shahied4u.info', 'shahid4u2.net', 'sahid4u.com',
                 urlsplit(shahid4u_fans.BASE).hostname},

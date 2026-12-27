@@ -3,7 +3,7 @@ import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -132,6 +132,49 @@ def resolved_players(viewer):
     viewer.verify_direct()
     assert '/api/resolve-embed' not in viewer.requests
     print('EgyDead, FaselHD movies and episodes, and Streamtape metadata-only resolution OK')
+
+
+def resolved_mirrors(viewer):
+    page = viewer.page
+    primary = 'https://uqload.vc/e/fixture123'
+    second = 'https://vidmoly.org/embed-fixture.html'
+    relay = '/api/proxy-stream?' + urlencode({'url': MOVIE})
+    resolved = []
+
+    def lookup(route):
+        url = route.request.post_data_json['url']
+        resolved.append(url)
+        if url == primary:
+            return route.fulfill(json={'url': 'https://cdn.example/expired.mp4', 'proxy_url': relay, 'ext': 'mp4'})
+        assert url == second
+        if mode == 'unavailable':
+            return route.fulfill(status=502, json={})
+        if mode == 'relay-only':
+            return route.fulfill(json={'url': relay, 'proxy_url': relay, 'ext':'mp4'})
+        return route.fulfill(json={'url': MOVIE, 'proxy_url':relay, 'ext': 'mp4'})
+
+    pattern = '**/api/resolve-embed'
+    page.route(pattern, lookup)
+    try:
+        for mode in ('direct', 'unavailable', 'relay-only'):
+            resolved.clear()
+            viewer.requests.clear()
+            page.evaluate("""servers => {
+                openModal('Mirrors');
+                renderWatchPanel('wecima', {url:'https://mywecima1.homes/movie/fixture/'}, {servers});
+            }""", [second, primary])
+            viewer.playing()
+            assert resolved == [primary, second], resolved
+            assert 'cdn/expired.mp4' in viewer.requests
+            if mode == 'direct':
+                assert 'cdn/film.mp4' in viewer.requests and not PROXIES.intersection(viewer.requests)
+            else:
+                assert '/api/proxy-stream' in viewer.requests
+                expect(page.locator('.player-resolve-btn')).to_have_attribute('data-src', primary)
+            viewer.close_player()
+    finally:
+        page.unroute(pattern, lookup)
+    print('A second player gets a direct attempt before the original relay, including a failed lookup OK')
 
 
 def selection_and_switch(viewer):
@@ -328,6 +371,7 @@ def run(engine='chromium'):
             viewer = Viewer(browser, root, site)
             direct_catalogues(viewer)
             resolved_players(viewer)
+            resolved_mirrors(viewer)
             selection_and_switch(viewer)
             hls_recovery(viewer, upstream)
             file_recovery(viewer)

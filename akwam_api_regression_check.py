@@ -146,6 +146,38 @@ class AkwamMediaTests(unittest.TestCase):
         self.assertFalse(_is_downet_url('https://downet.net.example/video.mp4'))
         self.assertFalse(_is_downet_url('https://dl365s.com.example/video.mp4'))
 
+    def test_resolver_stops_at_cdn_redirect_and_rejects_other_hosts(self):
+        page = 'https://akwam.ss/download/123/fixture'
+        media = 'https://s1.dl365s.com/video.mp4?k=a%26b'
+        for target in (media, 'https://other.example/redirect', 'https://s1.dl365s.com.example/file.mp4'):
+            redirect = Response()
+            redirect.status_code = 302
+            redirect.url = page
+            redirect.headers['Location'] = target
+            redirect._content_consumed = True
+            with self.subTest(target=target), patch.object(Session, 'get', return_value=redirect) as get:
+                session, actual, referer = AkwamAPI().get_fresh_stream_url(page)
+                get.assert_called_once()
+                self.assertFalse(get.call_args.kwargs['allow_redirects'])
+                self.assertTrue(get.call_args.kwargs['stream'])
+                if target == media:
+                    self.assertEqual((actual, referer), (media, page))
+                    session.close()
+                else:
+                    self.assertIsNone(actual)
+
+    def test_resolver_does_not_read_video_content_as_markup(self):
+        page = 'https://akwam.ss/download/123/fixture'
+        video = Response()
+        video.status_code = 200
+        video.url = page
+        video.headers['Content-Type'] = 'video/mp4'
+        video.raw = Mock()
+        video.iter_content = Mock(side_effect=AssertionError('Unexpected media read'))
+        with patch.object(Session, 'get', return_value=video):
+            self.assertEqual(AkwamAPI().get_fresh_stream_url(page), (None, None, None))
+            video.raw.close.assert_called_once()
+
     def test_tls_fallback_is_limited_to_downet(self):
         response = Mock()
         session = Mock()

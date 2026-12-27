@@ -43,15 +43,15 @@ def test_akwam_direct_reads_only_the_selected_edition_and_closes_the_session(mon
         def close(self):
             calls.append('closed')
 
-    def resolve(url, quality):
-        calls.append((url, quality))
+    def resolve(url, quality, *, timeout):
+        calls.append((url, quality, timeout))
         return Session(), media if url == watch else None, url
 
     monkeypatch.setattr(index.akwam, 'get_fresh_stream_url', resolve)
     response = Response()
     assert index.akwam_resolve_stream(primary, response, '720p', watch) == {'url': media, 'referer': watch}
     assert response.headers['cache-control'] == 'private, no-store'
-    assert calls == [(primary, '720p'), 'closed', (watch, '720p'), 'closed']
+    assert calls == [(primary, '720p', 3.5), 'closed', (watch, '720p', 3.5), 'closed']
     calls.clear()
     for bad, quality in [('https://other.example/download/123', '720p'), (primary, '720p extra'),
                          ('https://ak.sv@other.example/watch/123', '720p'), ('https://ak.sv/movie/123', '')]:
@@ -61,7 +61,7 @@ def test_akwam_direct_reads_only_the_selected_edition_and_closes_the_session(mon
     assert not calls
     with pytest.raises(HTTPException) as error:
         index.akwam_resolve_stream(primary, Response(), '720p', watch.replace('123', '456'))
-    assert error.value.status_code == 502 and calls == [(primary, '720p'), 'closed']
+    assert error.value.status_code == 502 and calls == [(primary, '720p', 7), 'closed']
 
 
 def test_shahid_file_redirect_uses_the_playback_request(monkeypatch):

@@ -264,6 +264,8 @@ function playableServers(data, pageUrl) {
     const priority = ({url}) => {
         if (isMediaFile(url)) return 0;
         const host = new URL(url).hostname;
+        // This player publishes a browser-readable HLS playlist on Wecima.
+        if (wecima && host.startsWith('uqload.') && hasNativePlayer(url)) return 0.4;
         // Prefer a native, seekable stream with prompt failover over a stalled
         // cross-origin frame. An OK embed also works without a separate resolver.
         if (wecima && /(^|\.)vidmoly\./i.test(host)) return 0.5;
@@ -284,7 +286,7 @@ function playableServers(data, pageUrl) {
         if (host === 'streamwish.fun' && hasNativePlayer(url)) return 1.05;
         if (isStreamtapePlayer(url)) return 1.1;
         if (isVidaraPlayer(url)) return 1.2;
-        if (/(^|\.)uqload\./i.test(host)) return new URL(url).pathname.startsWith('/e/') ? 1.4 : 1;
+        if (/(^|\.)uqload\./i.test(host)) return 1;
         if (needsHostPage(url)) return 2;
         if (/(^|\.)vidmoly\./i.test(host)) return 3;
         if (/(^|\.)(?:hgcloud|morencius|bysezoxexe)\./i.test(host)) return 6;
@@ -479,17 +481,23 @@ function renderWatchPanel(source, item, data) {
     const play = wrap.querySelector('.player-resolve-btn');
     const download = wrap.querySelector('.player-download-btn');
     let selected = 0;
-    const failedFiles = new Map();
+    const pendingRelays = new Map();
+    const unavailable = new Set();
+    const resetAttempts = () => {
+        pendingRelays.clear();
+        unavailable.clear();
+        wrap._mirrorDeadline = 0;
+    };
     const openedAt = performance.now();
     const select = (index, automatic = false) => {
         const server = servers[index];
         if (!server || (index === selected && wrap.querySelector('video.player-direct-video'))) return;
-        if (!automatic) failedFiles.clear();
+        if (!automatic) resetAttempts();
         selected = index;
         wrap._titleDownload = Downloads.titlePath(source, item, server);
         markSelection();
-        const fallback = failedFiles.get(server);
-        failedFiles.delete(server);
+        const fallback = pendingRelays.get(server);
+        pendingRelays.delete(server);
         switchPlayerServer(wrap, server, automatic, fallback);
     };
     let markSelection = () => {};
@@ -549,26 +557,30 @@ function renderWatchPanel(source, item, data) {
         bindPicker();
     };
     if (source !== 'akwam') Downloads.attachPanel(source, item, true, checkEditions ? addEditions : null);
-    wrap.addEventListener('playing', () => failedFiles.clear(), true);
-    // During automatic startup, exhaust immediately available files of the
-    // same edition before relaying any of them. Keep the original relay order.
+    wrap.addEventListener('playing', resetAttempts, true);
+    // Try the same edition on other listed players before sending video
+    // through the app. Give alternate lookups a shared startup budget.
     wrap._tryDirectMirror = retry => {
         const current = servers[selected];
-        if (wrap._filePath || wrap._selectedHeight || !publishedMedia(current.url)) return false;
+        if (wrap._filePath || wrap._selectedHeight || (!retry && !pendingRelays.size)) return false;
         const next = servers[selected + 1];
-        const more = next && next.quality === current.quality && publishedMedia(next.url) &&
-            directMediaUrl(next.url) && performance.now() - openedAt < 9000;
-        if (!more && !failedFiles.size) return false;
-        failedFiles.set(current, retry);
-        const first = failedFiles.keys().next().value;
+        const more = next && next.quality === current.quality && prefersDirect(next.url) &&
+            directMediaUrl(next.url) && !pendingRelays.has(next) && !unavailable.has(next) &&
+            performance.now() - openedAt < 9000;
+        if (!more && !pendingRelays.size) return false;
+        if (retry) pendingRelays.set(current, retry);
+        else unavailable.add(current);
+        const first = pendingRelays.keys().next().value;
+        wrap._mirrorDeadline = more ? openedAt + 9000 : 0;
         select(more ? selected + 1 : servers.indexOf(first), true);
         return true;
     };
     // A failed player can only advance to another server from this listing.
     wrap._tryNextServer = () => {
-        const next = selected + 1;
+        let next = selected + 1;
+        while (unavailable.has(servers[next])) next++;
         if (!servers[next]) return false;
-        select(next, wrap._autoAdvance || failedFiles.has(servers[next]));
+        select(next, wrap._autoAdvance || pendingRelays.has(servers[next]));
         return true;
     };
     if (source === 'faselhd' && (item.type || data.type) === 'movie') {
@@ -919,6 +931,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         if (!wrap.isConnected || button.dataset.src !== embedUrl) return;
         wrap._cachedMedia = null;
         if (initial && !started && fallbackBeforePlayback(wrap)) return;
+        if (initial && !started && !fallback && wrap._tryDirectMirror?.(null)) return;
         if (needsHostPage(embedUrl) && !isMediaFile(embedUrl)) {
             if (initial && !started && wrap._autoAdvance && wrap._tryNextServer?.()) return;
             frame.src = 'about:blank';
@@ -970,7 +983,9 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
     const faselPlayer = isFaselPlayer(embedUrl);
     if (faselPlayer && !downloadOnly && !fallback) status.textContent = 'Checking the FaselHD stream…';
     const browserPlayer = faselPlayer || isStreamtapePlayer(embedUrl);
-    const timeout = setTimeout(() => controller.abort(), browserPlayer ? 28000 : wrap._filePath || quickFallback ? 9000 : 35000);
+    const mirrorTime = initial && !fallback && wrap._mirrorDeadline ? Math.max(1, wrap._mirrorDeadline - performance.now()) : 0;
+    const resolveTimeout = browserPlayer ? 28000 : wrap._filePath || quickFallback ? 9000 : 35000;
+    const timeout = setTimeout(() => controller.abort(), mirrorTime || resolveTimeout);
     try {
         const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller, downloadOnly, fallback);
         if (wrap[slot] !== controller || button.dataset.src !== embedUrl || !wrap.isConnected) return;
@@ -986,6 +1001,9 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         }
         const isHls = data.ext === 'm3u8' || /(?:\.m3u8?|\/master\.txt|\/hls-proxy)$/i.test(
             new URL(playbackUrl, location.href).pathname);
+        if (initial && !direct && !fallback && wrap._tryDirectMirror?.({
+            media:data, position:wrap._resumeAt || 0, rate:1, volume:1, muted:false, tryFragments:isHls
+        })) return;
         const oldVideo = wrap.querySelector('video.player-direct-video');
         if (oldVideo) {
             teardownPlayerVideo(oldVideo);
@@ -1106,7 +1124,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         const checkProgress = () => {
             if (video._tearingDown || video._reconnectTimer || video.readyState >= 3) return;
             clearTimeout(video._playbackTimer);
-            video._playbackTimer = setTimeout(() => reconnect('Playback timed out'), direct ? 9000 : 30000);
+            const remaining = mirrorTime && !started ? Math.max(1, wrap._mirrorDeadline - performance.now()) : 0;
+            video._playbackTimer = setTimeout(() => reconnect('Playback timed out'), remaining || (direct ? 9000 : 30000));
             if (performance.now() - start > 8000) status.textContent = 'Buffering video…';
         };
         video.addEventListener('progress', checkProgress);
