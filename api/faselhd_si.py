@@ -324,7 +324,10 @@ async def _capture(player, page):
 
     async def restrict(route):
         parts = urlsplit(route.request.url)
-        if parts.scheme == 'https' and parts.netloc in ('vidcore.io', 'vidcore.to', _CDN):
+        # Only the master is needed to identify the stream. The viewer will
+        # choose the rendition and fetch its fragments after resolution.
+        if parts.scheme == 'https' and (parts.netloc in ('vidcore.io', 'vidcore.to')
+                                        or (parts.netloc == _CDN and _MASTER.fullmatch(parts.path))):
             await route.continue_()
         else:
             await route.abort()

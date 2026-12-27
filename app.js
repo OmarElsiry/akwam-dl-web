@@ -207,6 +207,21 @@ function isMediaFile(url) {
     return /(?:\.(?:mp4|webm|mkv|mov|m4v|m3u8?)|\/master\.txt)$/i.test(new URL(url).pathname);
 }
 
+function directMediaUrl(raw) {
+    const remote = remoteMediaUrl(raw);
+    if (!remote.startsWith('https://')) return '';
+    const host = new URL(remote).hostname.replace(/\.$/, '');
+    // Provider data must not make the browser open a local or credentialed URL.
+    if (!host.includes('.') || /(?:^|\.)(?:local|localhost|internal)$/.test(host) ||
+            /^(?:0|10|127|169\.254|172\.(?:1[6-9]|2\d|3[01])|192\.168)\./.test(host)) return '';
+    return remote;
+}
+
+function publishedMedia(url) {
+    const {hostname, searchParams} = new URL(url);
+    return isMediaFile(url) || (hostname === 'mycima-my.com' && searchParams.has('secure_stream'));
+}
+
 function isFileMirror(url) {
     return ['www.mp4upload.com', 'mp4upload.com', 'mp4plus.org'].includes(new URL(url).hostname) ||
         /^https:\/\/mp4plus\.(?:cyou|space)\/embed-[a-zA-Z0-9]{12}\.html$/.test(url);
@@ -406,13 +421,17 @@ function adaptiveQualities(wrap, video, Hls) {
             const cap = data.levels.findIndex(level => level.height === targetHeight);
             if (cap >= 0) hls.autoLevelCapping = cap;
         }
+        const selected = data.levels.findIndex(level => level.height === wrap._selectedHeight);
+        if (wrap._selectedHeight > 0 && selected >= 0) hls.loadLevel = selected;
+        else wrap._selectedHeight = 0;
         if (heights.length < 2) return;
         const tools = wrap.querySelector('.player-resolve-tools');
         tools.querySelector('.playback-picker')?.remove();
-        qualityPicker(tools, 'Playback quality', ['Auto', ...heights.map(n => n + 'p')], value => {
+        const picker = qualityPicker(tools, 'Playback quality', ['Auto', ...heights.map(n => n + 'p')], value => {
             wrap._selectedHeight = parseInt(value, 10) || 0;
-            hls.nextLevel = hls.levels.findIndex(level => level.height === wrap._selectedHeight);
+            hls.nextLevel = wrap._selectedHeight ? hls.levels.findIndex(level => level.height === wrap._selectedHeight) : -1;
         });
+        if (wrap._selectedHeight) picker.value = wrap._selectedHeight + 'p';
     });
 }
 
@@ -460,13 +479,18 @@ function renderWatchPanel(source, item, data) {
     const play = wrap.querySelector('.player-resolve-btn');
     const download = wrap.querySelector('.player-download-btn');
     let selected = 0;
+    const failedFiles = new Map();
+    const openedAt = performance.now();
     const select = (index, automatic = false) => {
         const server = servers[index];
         if (!server || (index === selected && wrap.querySelector('video.player-direct-video'))) return;
+        if (!automatic) failedFiles.clear();
         selected = index;
         wrap._titleDownload = Downloads.titlePath(source, item, server);
         markSelection();
-        switchPlayerServer(wrap, server, automatic);
+        const fallback = failedFiles.get(server);
+        failedFiles.delete(server);
+        switchPlayerServer(wrap, server, automatic, fallback);
     };
     let markSelection = () => {};
     const bindPicker = () => {
@@ -525,11 +549,26 @@ function renderWatchPanel(source, item, data) {
         bindPicker();
     };
     if (source !== 'akwam') Downloads.attachPanel(source, item, true, checkEditions ? addEditions : null);
+    wrap.addEventListener('playing', () => failedFiles.clear(), true);
+    // During automatic startup, exhaust immediately available files of the
+    // same edition before relaying any of them. Keep the original relay order.
+    wrap._tryDirectMirror = retry => {
+        const current = servers[selected];
+        if (wrap._filePath || wrap._selectedHeight || !publishedMedia(current.url)) return false;
+        const next = servers[selected + 1];
+        const more = next && next.quality === current.quality && publishedMedia(next.url) &&
+            directMediaUrl(next.url) && performance.now() - openedAt < 9000;
+        if (!more && !failedFiles.size) return false;
+        failedFiles.set(current, retry);
+        const first = failedFiles.keys().next().value;
+        select(more ? selected + 1 : servers.indexOf(first), true);
+        return true;
+    };
     // A failed player can only advance to another server from this listing.
     wrap._tryNextServer = () => {
         const next = selected + 1;
         if (!servers[next]) return false;
-        select(next, wrap._autoAdvance);
+        select(next, wrap._autoAdvance || failedFiles.has(servers[next]));
         return true;
     };
     if (source === 'faselhd' && (item.type || data.type) === 'movie') {
@@ -610,12 +649,14 @@ function teardownPlayerContent(root = dom.mainModal) {
         clearStartupFallback(wrap);
         if (wrap._resolveController) wrap._resolveController.abort();
         wrap._resolveController = null;
+        wrap._downloadController?.abort();
+        wrap._downloadController = null;
     });
     root.querySelectorAll('video').forEach(teardownPlayerVideo);
     root.querySelectorAll('iframe').forEach(frame => { frame.src = 'about:blank'; });
 }
 
-function switchPlayerServer(wrap, {name, url}, automatic = false) {
+function switchPlayerServer(wrap, {name, url}, automatic = false, fallback = null) {
     // Servers were validated and deduplicated by playableServers.
     clearStartupFallback(wrap);
     const frame = wrap.querySelector('iframe');
@@ -627,6 +668,8 @@ function switchPlayerServer(wrap, {name, url}, automatic = false) {
     video?.remove();
     wrap._resolveController?.abort();
     wrap._resolveController = null;
+    wrap._downloadController?.abort();
+    wrap._downloadController = null;
     wrap._cachedMedia = null;
     wrap._downloadFrame = null;
 
@@ -652,7 +695,7 @@ function switchPlayerServer(wrap, {name, url}, automatic = false) {
     play.disabled = false;
     play.hidden = false;
     play.textContent = 'Play direct';
-    if (prefersDirect(url)) window.vortexResolvePlayerStream(play, false, automatic);
+    if (prefersDirect(url)) window.vortexResolvePlayerStream(play, false, automatic, fallback);
 }
 
 let hlsLibraryPromise = null;
@@ -721,8 +764,7 @@ async function requestVideoDownload(path, status, wrap, title = dom.modalTitle.t
     setTimeout(() => target.remove(), 120000);
 }
 
-// The resolver can supply the same playlists the HLS loader would fetch
-// individually. All video fragments still use the normal network loader.
+// Reuse playlists already read by the resolver instead of fetching them again.
 function faselPlaylistLoader(Hls, playlists) {
     return class extends Hls.DefaultConfig.loader {
         load(context, config, callbacks) {
@@ -744,15 +786,94 @@ function faselPlaylistLoader(Hls, playlists) {
     };
 }
 
-async function resolvePlayerMedia(wrap, embedUrl, referer, controller, downloadOnly) {
+// A playlist can require the server while the large fragments live on an
+// accessible CDN. Try the original fragment once per request. A failed host
+// stays on the relay for this player only, without sending our session or ref.
+function directFragmentLoader(Hls, setDelivery) {
+    const blocked = new Set();
+    const Loader = Hls.DefaultConfig.loader;
+    return class extends Loader {
+        constructor(options) {
+            super(options);
+            this.options = options;
+        }
+        load(context, config, callbacks) {
+            const url = new URL(context.url, location.href);
+            const direct = url.origin === location.origin &&
+                ['/api/hls-seg', '/api/media-proxy'].includes(url.pathname) &&
+                directMediaUrl(url.searchParams.get('url'));
+            const host = direct && new URL(direct).origin;
+            if (!host || blocked.has(host)) return super.load(context, config, callbacks);
+
+            this.context = context;
+            const cdn = this.cdn = new Loader(this.options);
+            // hls.js retains the original stats object for adaptive bitrate.
+            const fresh = cdn.stats;
+            cdn.stats = this.stats;
+            const relay = () => {
+                if (this.cdn !== cdn) return;
+                this.cdn = null;
+                cdn.destroy();
+                blocked.add(host);
+                setDelivery('fallback');
+                Object.assign(this.stats, fresh);
+                super.load(context, config, callbacks);
+            };
+            const loadPolicy = {...config.loadPolicy, maxTimeToFirstByteMs: 5000,
+                errorRetry: null, timeoutRetry: null};
+            cdn.load({...context, url:direct, headers:{}}, {...config, loadPolicy}, {
+                onAbort: callbacks.onAbort, onTimeout: relay, onError: relay,
+                onSuccess: (response, stats, _, xhr) => {
+                    if (this.cdn !== cdn) return;
+                    if (!response.data.byteLength || /^text\/html/i.test(xhr.getResponseHeader('Content-Type')) ||
+                            (context.rangeEnd && response.data.byteLength !== context.rangeEnd - context.rangeStart)) {
+                        return relay();
+                    }
+                    setDelivery('hybrid');
+                    callbacks.onProgress?.(stats, context, response.data, xhr);
+                    callbacks.onSuccess(response, stats, context, xhr);
+                }
+            });
+        }
+        abort() {
+            if (this.cdn) this.cdn.abort();
+            else super.abort();
+        }
+        destroy() {
+            this.cdn?.destroy();
+            this.cdn = null;
+            super.destroy();
+        }
+    };
+}
+
+async function resolvePlayerMedia(wrap, embedUrl, referer, controller, downloadOnly, fallback) {
+    if (fallback?.media.proxy_url) return fallback.media;
     if (wrap._filePath) {
         const path = wrap._filePath;
-        return { url: embedUrl, proxy_url: path, download_url: path, ext: 'mp4' };
+        const media = {proxy_url: path, download_url: path, ext: 'mp4'};
+        if (!downloadOnly && !fallback) {
+            // The selected page may list multiple qualities. Ask only for this
+            // edition's URL and keep the original range endpoint for recovery.
+            try {
+                const response = await fetch(path.replace('/api/akwam-stream?', '/api/akwam-resolve-stream?'),
+                    {signal: controller.signal, cache:'no-store'});
+                if (response.ok) media.url = (await response.json()).url;
+            } catch { /* The relay can open a fresh provider session. */ }
+        }
+        return media;
+    }
+    if (!downloadOnly && !fallback && publishedMedia(embedUrl) && directMediaUrl(embedUrl)) {
+        // Do not start a resolver, a HEAD probe or a download just to play a
+        // published URL. Native file playback works even without fetch CORS.
+        return {url:embedUrl};
     }
     const cached = wrap._cachedMedia;
     if (cached?.source === embedUrl && Date.now() - cached.at < 60000) return cached.data;
     const request = {url: embedUrl, referer: referer || null};
-    if (!downloadOnly && isFaselPlayer(embedUrl) && window.MediaSource) request.preload_playlists = true;
+    if (!downloadOnly && !fallback && (isFaselPlayer(embedUrl) || isStreamtapePlayer(embedUrl))) {
+        request.direct_first = true;
+    }
     const response = await fetch('/api/resolve-embed', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(request),
@@ -762,13 +883,13 @@ async function resolvePlayerMedia(wrap, embedUrl, referer, controller, downloadO
     if (!response.ok || !(data.proxy_url || data.url)) {
         throw new Error(response.status === 504 ? 'Host timed out' : 'No video returned by this host');
     }
-    if (wrap._resolveController === controller) {
+    if (!controller.signal.aborted) {
         wrap._cachedMedia = { source: embedUrl, at: Date.now(), data };
     }
     return data;
 }
 
-window.vortexResolvePlayerStream = async function(button, downloadOnly = false, initial = false) {
+window.vortexResolvePlayerStream = async function(button, downloadOnly = false, initial = false, fallback = null) {
     const embedUrl = safeRemoteUrl(button.dataset.src);
     const referer = safeRemoteUrl(button.dataset.referer);
     const frameId = button.dataset.frameId;
@@ -777,10 +898,11 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
     const status = wrap?.querySelector('.player-resolve-status');
     if (!embedUrl || !frame || !wrap) return;
 
-    if (wrap._resolveController) wrap._resolveController.abort();
+    const slot = downloadOnly ? '_downloadController' : '_resolveController';
+    wrap[slot]?.abort();
     const controller = new AbortController();
-    wrap._resolveController = controller;
-    button.disabled = true;
+    wrap[slot] = controller;
+    if (!downloadOnly) button.disabled = true;
     const download = wrap.querySelector('.player-download-btn');
     download.disabled = true;
     if (!downloadOnly) {
@@ -788,7 +910,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         wrap.querySelector('.player-standby').hidden = false;
         wrap.querySelector('.player-open-link').hidden = false;
     }
-    status.textContent = downloadOnly ? 'Preparing download…' : 'Connecting to the player…';
+    status.textContent = downloadOnly ? 'Preparing download…' :
+        fallback ? 'Switching to server fallback…' : 'Connecting to the player…';
     let cleanupDirect = null;
     let started = false;
     const recover = message => {
@@ -845,17 +968,24 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
     const quickFallback = initial && (wrap._autoAdvance || wrap._nextServer) && (hasNativePlayer(embedUrl) ||
         (wrap._autoAdvance && needsHostPage(embedUrl)) || /(^|\.)vidmoly\./i.test(new URL(embedUrl).hostname));
     const faselPlayer = isFaselPlayer(embedUrl);
-    if (faselPlayer && !downloadOnly) status.textContent = 'Checking the FaselHD stream…';
+    if (faselPlayer && !downloadOnly && !fallback) status.textContent = 'Checking the FaselHD stream…';
     const browserPlayer = faselPlayer || isStreamtapePlayer(embedUrl);
-    const timeout = setTimeout(() => controller.abort(), browserPlayer ? 28000 : quickFallback ? 9000 : 35000);
+    const timeout = setTimeout(() => controller.abort(), browserPlayer ? 28000 : wrap._filePath || quickFallback ? 9000 : 35000);
     try {
-        const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller, downloadOnly);
-        if (wrap._resolveController !== controller || button.dataset.src !== embedUrl) return;
+        const data = await resolvePlayerMedia(wrap, embedUrl, referer, controller, downloadOnly, fallback);
+        if (wrap[slot] !== controller || button.dataset.src !== embedUrl || !wrap.isConnected) return;
         if (downloadOnly) {
-            requestVideoDownload(data.download_url, status, wrap);
+            await requestVideoDownload(data.download_url, status, wrap);
             return;
         }
 
+        const direct = !fallback && directMediaUrl(data.direct_url || data.url);
+        const playbackUrl = direct || data.proxy_url;
+        if (!playbackUrl || (!direct && new URL(playbackUrl, location.href).origin !== location.origin)) {
+            throw new Error('No playable source');
+        }
+        const isHls = data.ext === 'm3u8' || /(?:\.m3u8?|\/master\.txt|\/hls-proxy)$/i.test(
+            new URL(playbackUrl, location.href).pathname);
         const oldVideo = wrap.querySelector('video.player-direct-video');
         if (oldVideo) {
             teardownPlayerVideo(oldVideo);
@@ -864,29 +994,71 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
 
         const video = document.createElement('video');
         video.className = 'player-direct-video';
+        video.dataset.delivery = direct ? 'direct' : 'fallback';
         video.controls = true;
-        video.autoplay = true;
+        video.autoplay = !fallback?.paused;
         video.playsInline = true;
+        if (fallback) {
+            video.defaultPlaybackRate = video.playbackRate = fallback.rate;
+            if (video.volume !== fallback.volume) video.volume = fallback.volume;
+            video.defaultMuted = fallback.muted;
+            video.muted = fallback.muted;
+        }
         video.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;background:var(--video-bg);object-fit:contain;';
         frame.style.display = 'none';
         frame.src = 'about:blank';
         frame.insertAdjacentElement('afterend', video);
 
-        const playbackUrl = data.proxy_url || data.url;
-        const isHls = data.ext === 'm3u8' || /(?:m3u8|hls-proxy)/i.test(playbackUrl);
+        let resumeAt = fallback?.position ?? wrap._resumeAt ?? 0;
+        let position = resumeAt;
+        let paused = !!fallback?.paused;
+        let rate = video.playbackRate;
+        let fragmentRequested = false;
+        const rememberPosition = () => {
+            if (!video._tearingDown && !video.ended && video.currentTime > 0) position = video.currentTime;
+        };
+        video.addEventListener('timeupdate', rememberPosition);
+        video.addEventListener('seeking', rememberPosition);
+        video.addEventListener('ratechange', () => {
+            // An emptied media element resets its speed before reporting the
+            // error. Preserve a viewer's selection for this file and its retry.
+            if (video.readyState) rate = video.playbackRate;
+        });
+        video.addEventListener('pause', () => {
+            if (started && !video.error && !video.ended && video.readyState) {
+                paused = true;
+                video.autoplay = false;
+            }
+        });
         const fail = message => {
-            if (video._tearingDown) return;
-            wrap._selectedHeight = 0;
+            if (video._tearingDown || !video.isConnected || button.dataset.src !== embedUrl) return;
+            rememberPosition();
+            const retry = {media:data, position, paused, rate, tryFragments:isHls && !fragmentRequested,
+                volume:video.volume, muted:video.muted};
             wrap.querySelector('.playback-picker')?.remove();
             teardownPlayerVideo(video);
             video.remove();
+            if (direct) {
+                // One way only. Close every direct request before opening the
+                // same edition through the app. Never race both video streams.
+                if (initial && !started && wrap._tryDirectMirror?.(retry)) return;
+                return window.vortexResolvePlayerStream(button, false, initial && !started, retry);
+            }
+            wrap._selectedHeight = 0;
             recover(message);
         };
         cleanupDirect = fail;
         button.hidden = true;
         const art = state.activeItem && featuredMatch(state.activeItem)?.backdrop;
         if (art) video.poster = art;
-        if (status) status.textContent = 'Starting playback…';
+        const delivery = () => ({direct:'Direct stream', hybrid:'Direct video · Server playlist',
+            fallback:'Server fallback'})[video.dataset.delivery];
+        const setDelivery = mode => {
+            if (video._tearingDown || video.dataset.delivery === mode) return;
+            video.dataset.delivery = mode;
+            if (started) status.textContent = delivery();
+        };
+        status.textContent = direct ? 'Connecting directly…' : 'Starting server fallback…';
         // A long MP4 can still be fetching its index at this point. Offer the
         // smaller edition without interrupting a quality the viewer chose.
         const suggestLowerQuality = () => {
@@ -905,14 +1077,13 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         // Large MP4 indexes can take several requests to load on a slow connection.
         // Keep the timeout for a stalled connection, not a steadily arriving file.
         let start = performance.now();
-        let resumeAt = wrap._resumeAt || 0;
         let reconnected = false;
         // A dropped MP4 range can end the media element even though the file
         // is still available. Refresh the same edition once, including on seek.
         const reconnect = message => {
             if (video._tearingDown || video._reconnectTimer) return;
             if (!video.error && video.paused && started) return;
-            if (!wrap._filePath || reconnected || video.error?.code === 3 || video.error?.code === 1) {
+            if (direct || !wrap._filePath || reconnected || video.error?.code === 3 || video.error?.code === 1) {
                 return fail(message);
             }
             const entries = performance.getEntriesByName?.(video.currentSrc || video.src) || [];
@@ -920,12 +1091,14 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             if (code >= 400 && code < 500) return fail(message);
             clearTimeout(video._playbackTimer);
             reconnected = true;
-            resumeAt = video.currentTime || resumeAt;
+            resumeAt = video.currentTime || position;
             status.textContent = 'Reconnecting to Akwam…';
             video._reconnectTimer = setTimeout(() => {
                 video._reconnectTimer = null;
                 if (video._tearingDown || !video.isConnected) return;
                 start = performance.now();
+                video.autoplay = !paused;
+                video.defaultPlaybackRate = rate;
                 video.load();
                 checkProgress();
             }, 700);
@@ -933,13 +1106,15 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         const checkProgress = () => {
             if (video._tearingDown || video._reconnectTimer || video.readyState >= 3) return;
             clearTimeout(video._playbackTimer);
-            video._playbackTimer = setTimeout(() => reconnect('Direct playback timed out'), 30000);
+            video._playbackTimer = setTimeout(() => reconnect('Playback timed out'), direct ? 9000 : 30000);
             if (performance.now() - start > 8000) status.textContent = 'Buffering video…';
         };
         video.addEventListener('progress', checkProgress);
         checkProgress();
 
         video.addEventListener('loadedmetadata', () => {
+            // WebKit can reset the initial mute setting when attaching a source.
+            if (fallback?.muted && !video._tearingDown) video.muted = true;
             if (!video._tearingDown && !video.seeking && video.currentTime < 0.25 &&
                     resumeAt > 0 && resumeAt < video.duration) {
                 video.currentTime = resumeAt;
@@ -952,15 +1127,16 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             video._reconnectTimer = null;
             clearStartupFallback(wrap);
             started = true;
+            paused = false;
             clearSuggestionTimer();
             clearTimeout(video._playbackTimer);
-            status.textContent = '';
+            status.textContent = delivery();
         });
         video.addEventListener('waiting', () => {
             if (started && !video._tearingDown) {
                 status.textContent = 'Buffering video…';
                 suggestLowerQuality();
-                if (wrap._filePath && !video.paused) checkProgress();
+                if ((direct || wrap._filePath) && !video.paused) checkProgress();
             }
         });
         video.addEventListener('canplay', () => {
@@ -968,40 +1144,56 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             clearStartupFallback(wrap);
             clearSuggestionTimer();
             clearTimeout(video._playbackTimer);
-            status.textContent = 'Ready';
+            status.textContent = delivery();
+            if (paused || !video.paused) return;
             video.play().catch(() => {
                 if (!video._tearingDown) status.textContent = 'Press play to start.';
             });
         }, { once: true });
-        video.addEventListener('error', () => reconnect('Direct playback failed'));
+        video.addEventListener('error', () => reconnect('Playback failed'));
 
         // Desktop Chromium reports "maybe" for HLS even on builds that cannot
         // load these playlists natively. Prefer hls.js when MSE is available.
         const mse = window.MediaSource?.isTypeSupported('video/mp4; codecs="avc1.42E01E"');
         if (isHls && (mse || !video.canPlayType('application/vnd.apple.mpegurl'))) {
             const Hls = await loadHlsLibrary();
-            if (wrap._resolveController !== controller || button.dataset.src !== embedUrl) {
-                video.remove();
-                return;
-            }
+            if (wrap[slot] !== controller || video._tearingDown || !video.isConnected) return;
             if (!Hls.isSupported()) throw new Error('HLS is not supported in this browser');
             const options = {enableWorker: true};
-            if (wrap._refreshMovie && resumeAt > 0) options.startPosition = resumeAt;
+            if (resumeAt > 0) options.startPosition = resumeAt;
+            // Keep the relay's read-ahead short if a viewer pauses or leaves.
+            if (!direct) Object.assign(options, {maxBufferLength: 15, maxMaxBufferLength: 30});
+            if (fallback?.tryFragments) options.fLoader = directFragmentLoader(Hls, setDelivery);
             if (faselPlayer) {
-                if (data.playlists) options.pLoader = faselPlaylistLoader(Hls, data.playlists);
+                if (!direct && data.playlists) options.pLoader = faselPlaylistLoader(Hls, data.playlists);
+                options.lowLatencyMode = false;
+            }
+            if (direct) {
+                // A URL inside a remote playlist is also provider input.
+                options.xhrSetup = (_xhr, url) => {
+                    if (!directMediaUrl(url)) throw new Error('Invalid HLS resource');
+                };
+                // Don't spend the library's full retry budget on a URL the
+                // browser cannot read. The relay keeps the normal retry policy.
+                for (const policy of ['manifestLoadPolicy', 'playlistLoadPolicy', 'fragLoadPolicy', 'keyLoadPolicy']) {
+                    const defaults = Hls.DefaultConfig[policy].default;
+                    options[policy] = {default: {...defaults, maxTimeToFirstByteMs: 7000,
+                        timeoutRetry: null, errorRetry: null}};
+                }
+            } else if (faselPlayer) {
                 // A new worker may have to load the player before serving a playlist.
                 for (const policy of ['manifestLoadPolicy', 'playlistLoadPolicy']) {
                     const defaults = Hls.DefaultConfig[policy].default;
                     options[policy] = {default: {...defaults, maxTimeToFirstByteMs: 30000,
                         maxLoadTimeMs: Math.max(45000, defaults.maxLoadTimeMs)}};
                 }
-                options.lowLatencyMode = false;
             }
             const hls = new Hls(options);
             video._hls = hls;
+            hls.on(Hls.Events.FRAG_LOADING, () => { fragmentRequested = true; });
             adaptiveQualities(wrap, video, Hls);
             hls.on(Hls.Events.ERROR, (_event, detail) => {
-                if (started && !video._tearingDown && [401, 403, 410].includes(detail.response?.code) &&
+                if (!direct && started && !video._tearingDown && [401, 403, 410].includes(detail.response?.code) &&
                         wrap._refreshMovie?.()) return;
                 if (detail.fatal) fail('HLS playback failed');
             });
@@ -1011,17 +1203,17 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             video.src = playbackUrl;
         }
     } catch (error) {
-        if (wrap._resolveController !== controller) return;
+        if (wrap[slot] !== controller) return;
         const message = error.name === 'AbortError' ? 'Host resolution timed out' : (error.message || 'Direct playback failed');
         if (downloadOnly) status.textContent = 'Download unavailable. Check the other file options.';
         else if (cleanupDirect) cleanupDirect(message);
         else recover(message);
     } finally {
         clearTimeout(timeout);
-        if (wrap._resolveController === controller) {
-            wrap._resolveController = null;
-            button.disabled = false;
-            download.disabled = false;
+        if (wrap[slot] === controller) {
+            wrap[slot] = null;
+            if (!downloadOnly) button.disabled = false;
+            download.disabled = !!(wrap._resolveController || wrap._downloadController);
         }
     }
 };
@@ -2604,8 +2796,7 @@ async function resolveFinalUrl(choice, resumeAt, useSmaller) {
     const link = /^https?:/i.test(page) ? page : 'https://' + page;
     const active = state.activeItem;
     const version = modalVersion;
-    // The Akwam stream endpoint resolves the selected file itself. Loading the
-    // same provider page here would add another round trip before every play.
+    // Keep the selected edition for both a browser URL and its range fallback.
     const file = Downloads.akwamPath(choice);
     const data = file ? {} : await apiResolve(link).catch(() => ({}));
     if (version !== modalVersion) return;

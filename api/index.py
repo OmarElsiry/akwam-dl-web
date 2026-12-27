@@ -149,6 +149,7 @@ class LinkRequest(BaseModel):
 class ResolveEmbedRequest(BaseModel):
     url: str
     preload_playlists: bool = False
+    direct_first: bool = False
     quality: Optional[str] = None  # 'best', '1080p', '720p', '480p'
     # Forwarded end-user session (from the partner site) so gated players
     # (Mixdrop / vinovo / shaaheid4u) can load their source server-side.
@@ -198,33 +199,45 @@ def resolve(req: LinkRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-def _resolve_watch_url(target_url: str):
-    return akwam.resolve_direct_url(target_url), target_url
+
+def _akwam_pages(url, quality, watch):
+    """Keep both playback paths on the same publisher and edition."""
+    try:
+        parsed = _up.urlsplit(url)
+        other = _up.urlsplit(watch) if watch and quality else None
+    except ValueError as exc:
+        raise HTTPException(400, "Invalid Akwam URL") from exc
+    hostname = (parsed.hostname or '').lower().rstrip('.')
+    if parsed.scheme not in ('http', 'https') or not hostname:
+        raise HTTPException(status_code=400, detail="Invalid Akwam URL")
+    if (parsed.netloc not in file_choices.TITLE_HOSTS['akwam']
+            or not re.match(r'^/(?:watch|link|download)/\d+(?:/|$)', parsed.path)):
+        raise HTTPException(status_code=403, detail="Only Akwam pages are allowed")
+    if quality and quality != file_choices.quality_label(quality):
+        raise HTTPException(400, "Invalid quality")
+    if (other and other.netloc in file_choices.TITLE_HOSTS['akwam'] and other.scheme in ('http', 'https')
+            and parsed.path.startswith('/download/')
+            and other.path == '/watch/' + parsed.path.removeprefix('/download/')):
+        return watch
+    return ''
 
 
 @app.get("/api/akwam-resolve-stream")
-async def akwam_resolve_stream(url: str):
-    """Resolve an Akwam watch/download URL to a direct MP4 URL.
-
-    The new Akwam site embeds direct MP4 URLs in the HTML of watch/download
-    pages — no JavaScript execution needed.
-    """
-    if not url:
-        raise HTTPException(status_code=400, detail="Missing 'url' parameter")
-
-    if not url.startswith('http'):
+def akwam_resolve_stream(url: str, response: Response, quality: str = "", watch: str = ""):
+    """Read only the selected file's page. The viewer opens the media connection."""
+    if url and not url.startswith('http'):
         url = 'https://' + url
-
-    loop = asyncio.get_event_loop()
-    mp4_url, referer = await loop.run_in_executor(None, _resolve_watch_url, url)
-
-    if not mp4_url:
-        raise HTTPException(
-            status_code=502,
-            detail="Could not resolve a streamable URL from Akwam"
-        )
-
-    return {"url": mp4_url, "referer": referer}
+    watch = _akwam_pages(url, quality, watch)
+    response.headers['Cache-Control'] = 'private, no-store'
+    for page in (url, watch):
+        if not page:
+            continue
+        session, media, _ = akwam.get_fresh_stream_url(page, quality)
+        if session is not None:
+            session.close()
+        if media and media.startswith('https://'):
+            return {"url": media, "referer": page}
+    raise HTTPException(502, "Could not resolve a streamable URL from Akwam")
 
 
 # A browser can request the rest of a multi-gigabyte film in one open-ended
@@ -242,6 +255,12 @@ def _playback_range(value):
     return f'bytes={start}-{start + PLAYBACK_WINDOW - 1}'
 
 
+def _browser_range(request):
+    """Bound open-ended playback reads, preserving explicit ranges and file clients."""
+    value = request.headers.get('range')
+    return _playback_range(value) if request.headers.get('sec-fetch-dest') == 'video' else value
+
+
 @app.get("/api/akwam-stream")
 async def akwam_stream(url: str, request: Request, download: str = "", quality: str = "", watch: str = ""):
     """Resolve an Akwam page and proxy its media with byte-range support.
@@ -251,24 +270,7 @@ async def akwam_stream(url: str, request: Request, download: str = "", quality: 
     TLS workaround scoped to ``*.downet.net``; this endpoint exposes that
     working connection as a normal same-origin video stream.
     """
-    from urllib.parse import urlparse
-
-    parsed = urlparse(url)
-    hostname = (parsed.hostname or '').lower().rstrip('.')
-    if parsed.scheme not in ('http', 'https') or not hostname:
-        raise HTTPException(status_code=400, detail="Invalid Akwam URL")
-    if (parsed.netloc not in file_choices.TITLE_HOSTS['akwam']
-            or not re.match(r'^/(?:watch|link|download)/\d+(?:/|$)', parsed.path)):
-        raise HTTPException(status_code=403, detail="Only Akwam pages are allowed")
-    if quality and quality != file_choices.quality_label(quality):
-        raise HTTPException(400, "Invalid quality")
-    if watch:
-        other = urlparse(watch)
-        if (other.netloc not in file_choices.TITLE_HOSTS['akwam'] or other.scheme not in ('http', 'https')
-                or not parsed.path.startswith('/download/')
-                or other.path != '/watch/' + parsed.path.removeprefix('/download/')):
-            watch = ''  # No matching backup published for this file.
-
+    watch = _akwam_pages(url, quality, watch)
     requested = request.headers.get('range')
     # The download worker requests explicit, bounded ranges. Only use the
     # parallel reader for these small transfers, preserving normal file GETs
@@ -860,7 +862,9 @@ async def _resolve_video(req: ResolveEmbedRequest):
             return ResolvedVideo(url=req.url, ext='mp4', media_referer=ref), True
         if embed_hostname == 'www.faselhd.si':
             source = await faselhd_si.playlist(req.url)
-            playlists = await _fasel_preload(req.url, source) if req.preload_playlists else None
+            playlists = None
+            if req.direct_first or req.preload_playlists:
+                playlists = await _fasel_preload(req.url, source, master_only=req.direct_first)
             return ResolvedVideo(url=source.master, ext='m3u8', media_referer=source.ref,
                                  preloaded_playlists=playlists), True
         if embed_hostname == 'streamtape.cc':
@@ -919,14 +923,23 @@ def _media_ref(req, result, specific):
 
 
 @app.post("/api/resolve-embed")
-async def resolve_embed(req: ResolveEmbedRequest):
+async def resolve_embed(req: ResolveEmbedRequest, http_response: Response = None):
+    if http_response is not None:
+        http_response.headers['Cache-Control'] = 'private, no-store'
     if streamtape.EMBED.fullmatch(req.url):
         # The CDN session cannot move between workers. Validate the player
         # and its file in the range/download request, where it will be used.
         proxy = '/api/proxy-stream?' + _up.urlencode({'url': req.url})
-        return {'url': proxy, 'proxy_url': proxy, 'ext': 'mp4', 'title': None, 'quality': None,
+        data = {'url': proxy, 'proxy_url': proxy, 'ext': 'mp4', 'title': None, 'quality': None,
                 'filesize': None, 'formats': None,
                 'download_url': '/api/download/faselhd/streamtape?' + _up.urlencode({'page': req.url})}
+        if req.direct_first:
+            try:
+                data['direct_url'] = await streamtape.browser_file(req.url)
+            except Exception:
+                # The existing range route can reopen the player on another worker.
+                pass
+        return data
     try:
         result, used_specific_resolver = await _resolve_video(req)
         embed = egydead_ca.EMBED_URL.fullmatch(req.url)
@@ -944,6 +957,8 @@ async def resolve_embed(req: ResolveEmbedRequest):
             # later request can reach a different worker, even within a region.
             response['proxy_url'] = _fasel_playlist_url(req.url)
             response['url'] = response['proxy_url']
+            if req.direct_first:
+                response['direct_url'] = result.url
             kind = 'movie' if faselhd_si.WATCH.fullmatch(req.url) else 'episode'
             response['download_url'] = f'/api/download/faselhd/{kind}?' + _up.urlencode({'page': req.url})
             if result.preloaded_playlists:
@@ -1278,7 +1293,7 @@ async def proxy_stream(url: str, request: Request, referer: str = ""):
         raise HTTPException(status_code=403, detail="Access denied")
 
     # Forward Range header for seeking support
-    range_header = request.headers.get('range')
+    range_header = _browser_range(request)
     ref = url
     if referer:
         ref_parsed = urlparse(referer)
@@ -1510,7 +1525,7 @@ async def _fasel_rendition(url, ref):
     return await _fasel_segment(url, ref, {**headers, 'Accept-Encoding': 'identity'}, playlist=True)
 
 
-async def _fasel_preload(page, source):
+async def _fasel_preload(page, source, *, master_only=False):
     """Send startup playlists together while this worker has the player open.
 
     A separate HTTP request can otherwise start another cold browser for
@@ -1518,6 +1533,10 @@ async def _fasel_preload(page, source):
     """
     variants = source.variants()
     cached = {_fasel_playlist_url(page): _fasel_master(page, source, variants)}
+    # A direct-first client has no use for multiple proxied renditions at
+    # startup. Reuse the already available master if the client needs to retry.
+    if master_only:
+        return cached
 
     async def load(height):
         try:
@@ -1741,7 +1760,7 @@ async def media_proxy(sid: str, url: str, request: Request):
         'Accept': '*/*',
         'Accept-Encoding': 'identity',
     }
-    range_hdr = request.headers.get('Range')
+    range_hdr = _browser_range(request)
     if range_hdr:
         headers['Range'] = range_hdr
 

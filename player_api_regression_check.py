@@ -1,16 +1,67 @@
 """Offline player checks for the public page layouts and CDN range handling."""
 import asyncio
 import json
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from starlette.requests import Request
 
 from api import catalogue_players as players, egydead_index, faselhd_archive, faselhd_si, file_choices, index, streamtape
+from api.browser_extractor import _metadata_request
 from api.faselhd_api import add_fasel_player, title_identity
 from api.public_catalogue import CatalogueUnavailable
+
+
+def test_embed_metadata_capture_stops_before_reading_media():
+    files = {}
+    for path, kind in [('video.mp4?key=a%26b', 'media'), ('clip.ts', 'xhr'), ('init.mp4', 'fetch'),
+                       ('part.m4s', 'fetch'), ('master.m3u8', 'xhr'), ('app.js', 'script')]:
+        route = Mock()
+        route.request.url = 'https://cdn.example/' + path
+        route.request.resource_type = kind
+        route.request.frame.url = 'https://player.example/embed'
+        _metadata_request(route, files)
+        if path in ('master.m3u8', 'app.js'):
+            route.continue_.assert_called_once()
+            route.abort.assert_not_called()
+        else:
+            route.abort.assert_called_once()
+            route.continue_.assert_not_called()
+    assert files == {'https://cdn.example/video.mp4?key=a%26b': 'https://player.example/embed'}
+
+
+def test_akwam_direct_reads_only_the_selected_edition_and_closes_the_session(monkeypatch):
+    primary = 'https://ak.sv/download/123/fixture'
+    watch = primary.replace('/download/', '/watch/')
+    media = 'https://s1.dl365s.com/fixture-720p.mp4?token=a%26b'
+    calls = []
+
+    class Session:
+        def close(self):
+            calls.append('closed')
+
+    def resolve(url, quality):
+        calls.append((url, quality))
+        return Session(), media if url == watch else None, url
+
+    monkeypatch.setattr(index.akwam, 'get_fresh_stream_url', resolve)
+    response = Response()
+    assert index.akwam_resolve_stream(primary, response, '720p', watch) == {'url': media, 'referer': watch}
+    assert response.headers['cache-control'] == 'private, no-store'
+    assert calls == [(primary, '720p'), 'closed', (watch, '720p'), 'closed']
+    calls.clear()
+    for bad, quality in [('https://other.example/download/123', '720p'), (primary, '720p extra'),
+                         ('https://ak.sv@other.example/watch/123', '720p'), ('https://ak.sv/movie/123', '')]:
+        with pytest.raises(HTTPException) as error:
+            index.akwam_resolve_stream(bad, Response(), quality, watch)
+        assert error.value.status_code in (400, 403)
+    assert not calls
+    with pytest.raises(HTTPException) as error:
+        index.akwam_resolve_stream(primary, Response(), '720p', watch.replace('123', '456'))
+    assert error.value.status_code == 502 and calls == [(primary, '720p'), 'closed']
 
 
 def test_shahid_file_redirect_uses_the_playback_request(monkeypatch):
@@ -301,6 +352,22 @@ def fasel_http(monkeypatch):
     faselhd_si._sources.clear()
 
 
+@pytest.mark.parametrize('page', [FASEL_PAGE, MOVIE_WATCH])
+def test_fasel_direct_returns_only_the_existing_master(fasel_http, monkeypatch, page):
+    async def unexpected(*args):
+        pytest.fail('Direct playback must not prefetch any rendition or segment')
+
+    monkeypatch.setattr(index, '_fasel_rendition', unexpected)
+    response = Response()
+    req = index.ResolveEmbedRequest(url=page, direct_first=True, preload_playlists=True)
+    data = asyncio.run(index.resolve_embed(req, response))
+    assert data['direct_url'] == FASEL_MASTER
+    assert data['url'] == data['proxy_url'] == index._fasel_playlist_url(page)
+    assert list(data['playlists']) == [data['proxy_url']]
+    assert 'temporary' not in data['download_url'] and 'temporary' not in data['proxy_url']
+    assert response.headers['cache-control'] == 'private, no-store'
+
+
 def test_fasel_uses_current_episode_stream(fasel_http):
     result = asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=FASEL_PAGE)))
     assert result['ext'] == 'm3u8' and result['url'] == result['proxy_url']
@@ -421,6 +488,16 @@ def test_public_uqload_redirect_and_packed_source(monkeypatch, path):
         with pytest.raises(CatalogueUnavailable):
             players.uqload_media(src)
         assert called == [src]
+
+
+@pytest.mark.parametrize('dest,requested,expected', [
+    ('video', 'bytes=50-', 'bytes=50-8388657'), ('video', 'bytes=4-8', 'bytes=4-8'),
+    ('video', 'bytes=-32', 'bytes=-32'), ('document', 'bytes=50-', 'bytes=50-'),
+])
+def test_relay_bounds_only_open_ended_browser_playback(dest, requested, expected):
+    request = Request({'type': 'http', 'headers': [(b'sec-fetch-dest', dest.encode()),
+                                                  (b'range', requested.encode())]})
+    assert index._browser_range(request) == expected
 
 
 def test_retry_ignored_or_incorrect_range_without_reading_the_whole_movie():
@@ -868,6 +945,30 @@ def test_fasel_archive_rejects_other_releases(fault):
             mock[player] = mock[player].replace('mp4plus.space', 'mp4plus.space.evil.example')
         with pytest.raises(ValueError):
             verify('Example', '2022', client)
+
+
+def test_streamtape_browser_uses_matching_redirect_without_opening_video(monkeypatch):
+    page = 'https://streamtape.cc/e/fixture123'
+    player_file = 'https://streamtape.cc/get_video?id=fixture123&key=a%26b'
+    req = index.ResolveEmbedRequest(url=page, direct_first=True)
+
+    async def source(url):
+        assert url == page
+        return target
+
+    async def unexpected(*args):
+        pytest.fail('The server must not open a video during direct resolution')
+
+    monkeypatch.setattr(streamtape, '_source', source)
+    monkeypatch.setattr(streamtape, '_video_url', unexpected)
+    target = player_file
+    data = asyncio.run(index.resolve_embed(req))
+    assert data.pop('direct_url') == player_file
+    assert data == asyncio.run(index.resolve_embed(index.ResolveEmbedRequest(url=page)))
+    for target in (player_file.replace('fixture123', 'fixture999'), player_file + '&id=other',
+                   player_file.replace('streamtape.cc', 'other.example')):
+        # Invalid browser targets keep the original same-file relay available.
+        assert asyncio.run(index.resolve_embed(req)) == data
 
 
 def test_streamtape_requires_matching_player_and_media(monkeypatch):

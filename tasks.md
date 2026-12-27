@@ -2,6 +2,20 @@
 
 The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Third-party files and speeds can change. The latest production checks are listed first.
 
+## Direct playback on all six providers · 27 December 2026
+
+The player opens a published HTTPS file or playlist on the viewer’s device. Some players still require the app to look up a temporary URL. During automatic startup the player can try another published file of the same quality. A manual selection stays on that server. A failed connection or nine seconds without playback progress can trigger recovery.
+
+| Player status | What passes through the app |
+| --- | --- |
+| Direct stream | Page and player metadata. The browser fetches the video from its source. |
+| Direct video · Server playlist | HLS playlists and any required supporting requests. The browser fetches video fragments from the CDN. |
+| Server fallback | Video requests that the source cannot serve directly to this browser. |
+
+Downloads and explicit file checks still use the app. Opening **Quality & download options** on Shahid4u checks the other editions on demand.
+
+Run `python direct_playback_regression_check.py` with FFmpeg and Playwright Chromium installed. Pass `firefox` or `webkit` for the other browser engines. The check uses generated files, verifies which requests reach the app, and exercises playback, seeks, disconnections, quality selection and cancellation without streaming from a live deployment.
+
 ## Live homepage and browse pages · 26 December 2026
 
 Home, Movies, Series and Arabic cinema use the public listings of Akwam, EgyDead, Sahid4u, Wecima, FaselHD and Royal Drama. The homepage alternates providers, takes up to three movies and three shows from each, and rotates the featured films hourly. The Arabic cinema section uses the Arabic film lists from Akwam, Sahid4u and Wecima. Its existing `?view=egypt` bookmark still works.

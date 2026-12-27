@@ -202,7 +202,8 @@ const Downloads = (() => {
         source = source.toLowerCase();
         const panel = document.createElement('details');
         panel.className = 'downloads-section';
-        panel.innerHTML = `<summary>${icon('download')}Download options${icon('next')}</summary>
+        const label = onEditions ? 'Quality & download options' : 'Download options';
+        panel.innerHTML = `<summary>${icon('download')}${label}${icon('next')}</summary>
             <div class="file-list"></div><p role="status" class="file-message"></p>`;
         const container = dom.modalList.querySelector('.watch-container');
         container.insertBefore(panel, container.querySelector('.player-alternatives, .btn-open-page'));
@@ -210,7 +211,7 @@ const Downloads = (() => {
         const status = panel.querySelector('.file-message');
         let pending = false;
         const load = async () => {
-            if ((!panel.open && !onEditions) || pending || list.childElementCount) return;
+            if (!panel.open || pending || list.childElementCount) return;
             const signal = start();
             pending = true;
             status.textContent = 'Checking available files…';
@@ -247,7 +248,6 @@ const Downloads = (() => {
         };
         panel.ontoggle = load;
         if (!hasPlayer) panel.open = true;
-        else if (onEditions) load();
         return panel;
     }
 

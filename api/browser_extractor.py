@@ -66,6 +66,7 @@ def _manifest_candidate_score(url: str) -> int:
 
 # Full-file video extensions (exclude HLS segments like .ts/.woff2).
 _VIDEO_FILE_EXTS = ('.mp4', '.mkv', '.webm', '.m4v', '.mov')
+_FRAGMENT_EXTS = ('.ts', '.m4s', '.m4a', '.aac', '.cmfv', '.cmfa')
 _AD_DOMAINS = (
     'doubleclick', 'googlesyndication', 'google-analytics',
     'exoclick', 'popads', 'adsterra', 'propellerads',
@@ -87,6 +88,20 @@ def _first_video_file(captured) -> Optional[str]:
     # Prefer the longest URL (real video paths tend to be longer than ads).
     cands.sort(key=len, reverse=True)
     return cands[0]
+
+
+def _metadata_request(route, files):
+    """Record a player file without letting the resolver start streaming it."""
+    request = route.request
+    url = request.url
+    path = urlparse(url).path.lower()
+    if path.endswith(_FRAGMENT_EXTS):
+        return route.abort()
+    if path.endswith(_VIDEO_FILE_EXTS):
+        if request.resource_type == 'media' and not any(ad in url.lower() for ad in _AD_DOMAINS):
+            files[url] = request.frame.url
+        return route.abort()
+    return route.continue_()
 
 
 def capture_hls_manifest(embed_url: str, referer: str = None, cookies: list = None,
@@ -115,7 +130,7 @@ def capture_hls_manifest(embed_url: str, referer: str = None, cookies: list = No
                 timeout=remaining(), args=['--autoplay-policy=no-user-gesture-required'])
             try:
                 context = browser.new_context(
-                    accept_downloads=False,
+                    accept_downloads=False, service_workers='block',
                     user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
                                '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                     viewport={'width': 1280, 'height': 720},
@@ -131,6 +146,7 @@ def capture_hls_manifest(embed_url: str, referer: str = None, cookies: list = No
                     }])
                 page = context.new_page()
                 page.on('popup', lambda popup: popup.close())
+                context.route('**/*', lambda route: _metadata_request(route, files))
 
                 def observe(response):
                     if response.status not in (200, 206):

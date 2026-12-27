@@ -240,7 +240,7 @@ def verify_saved(path):
 
 
 def verify_fasel_player(page, origin, kind):
-    """Serve real fMP4 byte ranges to the player, with and without preloaded playlists."""
+    """Fail the direct HLS connection and exercise both paths for the relay master."""
     film = kind == 'movie'
     published = 'https://www.faselhd.si/' + ('watch/example-123/' if film else 'series/example-123/season-2/episode-6/')
     source = index.faselhd_si.Source(
@@ -260,10 +260,13 @@ def verify_fasel_player(page, origin, kind):
     requests = []
 
     def track(request):
-        requests.append(urlsplit(request.url).path)
+        url = urlsplit(request.url)
+        requests.append(url.path)
+        if url.path == '/api/faselhd/playlist':
+            requests.append('master' if 'height=0' in url.query else 'edition')
         if requests[-1] == '/api/resolve-embed':
             assert request.post_data_json == {'url': published, 'referer': 'https://faselhd.online/fixture/',
-                                              'preload_playlists': True}
+                                              'direct_first': True}
 
     page.goto(origin)
     page.on('request', track)
@@ -284,7 +287,9 @@ def verify_fasel_player(page, origin, kind):
                         const v = document.querySelector('video.player-direct-video');
                         return !v.seeking && !v.paused && v.currentTime > 3.1;
                     }""")
-                    assert ('/api/faselhd/playlist' in requests) == (not cached)
+                    assert ('master' in requests) == (not cached)
+                    assert requests.count('edition') == 1
+                    assert requests.index('/vd/fixture/master.m3u8') < requests.index('edition')
                     assert '/api/hls-seg' in requests and '/api/faselhd/alternate' not in requests
                     page.keyboard.press('Escape')
             if film:
@@ -449,10 +454,15 @@ def verify_direct_editions(page):
             });
         }""", MOVIE)
         quality = page.locator('.server-editions .playback-picker select')
+        page.wait_for_function("() => document.querySelector('video')?.currentTime > 0.1")
+        assert not calls, 'Opening the player must not probe other files through the server'
+        panel = page.locator('.downloads-section summary')
+        expect(panel).to_contain_text('Quality')
+        panel.click()
         expect(quality.locator('option')).to_have_text(['720p', '480p'])
+        panel.click()
         expect(page.locator('#videoServer option')).to_have_text(['Direct', 'Mirror'])
         video = page.locator('video.player-direct-video')
-        page.wait_for_function("() => document.querySelector('video')?.currentTime > 0.1")
         video.evaluate("v => { v.pause(); v.currentTime = 2; v.dataset.start = 'same'; }")
         page.wait_for_function("() => !document.querySelector('video').seeking")
         quality.select_option('720p')
@@ -506,15 +516,15 @@ def run():
                 page.locator('.result-item').first.click()
                 if provider == 'akwam':
                     page.get_by_text('720p', exact=True).first.click()
-                if provider == 'egydead':
-                    expect(page.get_by_role('button', name='MP4', exact=True)).to_have_attribute('aria-pressed', 'true')
-                    assert '/error.mp4' in requested, 'The failed first server must actually be exercised'
                 expect(page.get_by_role('button', name='Download video')).to_be_visible()
                 expect(page.locator('.downloads-section a')).to_have_count(0)
                 page.wait_for_function("""() => {
                     const v = document.querySelector('video');
                     return v && v.videoWidth === 320 && v.currentTime > .15 && !v.paused;
                 }""")
+                if provider == 'egydead':
+                    expect(page.get_by_role('button', name='MP4', exact=True)).to_have_attribute('aria-pressed', 'true')
+                    assert '/error.mp4' in requested, 'Both failed direct URLs must retain their original relay order'
                 page.locator('video').evaluate('(v) => {v.currentTime = 3}')
                 page.wait_for_function("""() => {
                     const v = document.querySelector('video');

@@ -26,11 +26,18 @@ def check_file(client, url, size):
 
 def play(page, client, movie, quality, seek, result):
     """Only pass a native Akwam file whose clock and presented frames advance after a seek."""
-    ranges = []
+    sizes = {}
 
     def capture(response):
-        if urlsplit(response.url).path == '/api/akwam-stream' and response.status == 206:
-            ranges.append((response.url, response.headers.get('content-range', '')))
+        request = response.request
+        if request.resource_type != 'media' or response.status not in (200, 206):
+            return
+        while request.redirected_from:
+            request = request.redirected_from
+        size = (response.headers.get('content-range', '').rsplit('/', 1)[-1] if response.status == 206
+                else response.headers.get('content-length', ''))
+        if size.isdigit():
+            sizes.setdefault(request.url, set()).add(int(size))
 
     page.on('response', capture)
     try:
@@ -65,16 +72,21 @@ def play(page, client, movie, quality, seek, result):
             return v && !v.paused && !v.seeking && v.currentTime > t + 1.5;
         }""", arg=seek, timeout=30000)
         result['presented_after_seek'] = video.evaluate(frames) - before
-        if result['presented_after_seek'] < 3 or not ranges:
+        source, url, delivery = video.evaluate("""v => [v.currentSrc,
+            new URL(v.closest('.embed-frame-wrap')._filePath, location.origin).href, v.dataset.delivery]""")
+        if result['presented_after_seek'] < 3 or not sizes.get(source):
             raise ValueError('No frames or no Akwam media responses')
         result['stage'] = 'source'
-        url, first = ranges[0]
+        if (urlsplit(url).netloc != urlsplit(page.url).netloc or urlsplit(url).path != '/api/akwam-stream'
+                or delivery not in ('direct', 'fallback') or (delivery == 'fallback') != (source == url)):
+            raise ValueError('Wrong playback source')
+        result['delivery'] = delivery
         query = parse_qs(urlsplit(url).query)
         if query.get('quality', ['Original'])[0] != quality:
             raise ValueError('Wrong resolution')
-        size = int(first.rsplit('/', 1)[1])
-        if not all(content_range.endswith(f'/{size}') for _, content_range in ranges):
+        if len(sizes[source]) != 1:
             raise ValueError('Media changed during playback')
+        size = next(iter(sizes[source]))
         result['bytes'] = size
         page.keyboard.press('Escape')
         result['stage'] = 'attachment'

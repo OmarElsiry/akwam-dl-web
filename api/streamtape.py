@@ -22,12 +22,26 @@ _sources = OrderedDict()
 _opening = WeakValueDictionary()
 
 
-async def _video_url(page, file_id, source):
-    """Follow the player's media redirect only for the requested video."""
+def _player_file(file_id, source):
     ref = urlsplit(source)
     if not (ref.scheme == 'https' and ref.netloc == 'streamtape.cc' and ref.path == '/get_video'
             and parse_qs(ref.query).get('id') == [file_id]):
         raise CatalogueUnavailable('Unexpected Streamtape file')
+    return source
+
+
+async def browser_file(page):
+    """Let the viewer follow the player's redirect in their own connection."""
+    match = EMBED.fullmatch(page)
+    if not match:
+        raise CatalogueUnavailable('Invalid Streamtape player')
+    async with asyncio.timeout(20), _slots:
+        return _player_file(match[1], await _source(page))
+
+
+async def _video_url(page, file_id, source):
+    """Follow the player's media redirect only for the requested video."""
+    _player_file(file_id, source)
     headers = {'Referer': page, 'Origin': 'https://streamtape.cc', 'Range': 'bytes=0-65535'}
     async with httpx.AsyncClient(follow_redirects=False, timeout=5, headers=headers,
                                  event_hooks={'request': [check_public_request]}) as client:
