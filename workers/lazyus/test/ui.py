@@ -57,6 +57,79 @@ def quality_listing(source, action):
     return {'html':'<ul id="pm-grid">' + ''.join(cards) + '</ul>'}
 
 
+def check_external_players(page):
+    # These hosts return a successful HTML response with a sandbox refusal
+    # instead of a video. No iframe request should reach them, even on retry.
+    separate = ['mp5.okhd.site', 'rty1.film77.xyz', 'vidspeed.org', 'vidoba.org',
+                'mp4plus.org', 'anafast.org', 'voe.sx']
+    mirrors = ['upzur.com', 'other.example', 'third.example', 'fourth.example', 'fifth.example']
+    servers = separate + mirrors[1:] + mirrors[:1]
+    requests = []
+    item = dict(name='Fixture S02E01', source='wecima', type='episode', url=TITLES['wecima'])
+
+    def fixture(route):
+        u = urlparse(route.request.url)
+        if u.path == '/catalogue/wecima/title' and u.hostname == HOST:
+            html = ''.join(f'<li data-embed="https://{host}/embed-s2e1"></li>' for host in servers)
+            return route.fulfill(json={'page':{'html':f'<ul class="list_servers">{html}</ul>'}})
+        if u.hostname in separate + mirrors:
+            requests.append(u.hostname)
+            return route.fulfill(content_type='text/html', body='<p>Player fixture</p>')
+        route.fallback()
+
+    page.route('**/*', fixture)
+    try:
+        page.evaluate("item => PublicPlayer.open(item)", item)
+        selector = page.locator('select.publisher-quality')
+        expect(selector.locator('option')).to_have_text(mirrors)
+        expect(selector.locator('option:checked')).to_have_text('upzur.com')
+        links = page.locator('.publisher-external a')
+        expect(links).to_have_count(len(separate))
+        assert links.evaluate_all("""nodes => nodes.every(n => n.target === '_blank' &&
+            n.relList.contains('noopener') && n.relList.contains('noreferrer'))""")
+        expect(links.first).to_have_attribute('href', 'https://mp5.okhd.site/embed-s2e1')
+        selector.focus()
+        page.keyboard.press('ArrowDown')
+        expect(page.locator('.publisher-play')).to_be_focused()
+        expect(selector.locator('option:checked')).to_have_text('upzur.com')
+        assert not requests
+        page.keyboard.press('Enter')
+        expect(page.locator('.publisher-next')).to_be_focused()
+        frame = page.locator('iframe.publisher-frame')
+        expect(frame).to_have_attribute('sandbox', 'allow-scripts allow-same-origin allow-presentation')
+        for index, name in enumerate(mirrors + mirrors[:1]):
+            expect(frame).to_have_attribute('src', f'https://{name}/embed-s2e1')
+            expect(page.frame_locator('iframe.publisher-frame').locator('p')).to_have_text('Player fixture')
+            expect(selector.locator('option:checked')).to_have_text(name)
+            if index < len(mirrors):
+                page.locator('.publisher-next').click()
+        assert requests == mirrors + mirrors[:1]
+        # Chromium can report a rectangle for links inside closed details.
+        # Down must skip these links and still reach a visible exit.
+        summary = page.locator('.publisher-external summary')
+        summary.focus()
+        page.keyboard.press('ArrowDown')
+        expect(summary).not_to_be_focused(timeout=800)
+        assert page.locator('#mainModal :focus').is_visible()
+        summary.focus()
+        page.keyboard.press('Enter')
+        page.keyboard.press('ArrowDown')
+        expect(page.locator('.publisher-external a:focus')).to_be_visible()
+        page.locator('#closeModal').click()
+
+        servers = separate
+        page.evaluate("item => PublicPlayer.open(item, true)", item)
+        expect(page.locator('.publisher-external[open] a').first).to_be_visible()
+        expect(page.locator('.publisher-play, .publisher-frame, .publisher-next, .publisher-failed')).to_have_count(0)
+        assert len(page.context.pages) == 1 and not set(requests).intersection(separate)
+        assert page.evaluate("""() => !needsHostPage('https://okhd.site.example/player') &&
+            !needsHostPage('https://notokhd.site/') && needsHostPage('https://mp6.okhd.site/') &&
+            needsHostPage('https://vidspeeds.org/')""")
+        page.locator('#closeModal').click()
+    finally:
+        page.unroute('**/*', fixture)
+
+
 def check_quality(page):
     def listing(route):
         source, action = urlparse(route.request.url).path.split('/')[-2:]
@@ -299,6 +372,7 @@ def check(browser, width, film):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
         assert page.evaluate('Object.keys(publishedListings).length') == 6
         check_quality(page)
+        check_external_players(page)
         check_alternate_sources(page)
         assert page.evaluate('Object.values(publishedListings).flatMap(Object.values).flat().filter(x=>!PublicDirectory.title(x.source,x.url)).map(x=>x.source)') == []
         # Search, open a season and episode using the stored release index.

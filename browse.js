@@ -449,10 +449,10 @@ function panelKeys(event) {
     const start = event.target;
     const panel = start.closest('#drawer, #mainModal');
     if (!panel || start.closest('.watch-ui, video, textarea, [contenteditable]') ||
-        panel === dom.mainModal && !panel.querySelector('.movie-sources, .choice, .series-guide, .guide-navigation')) return;
+        panel === dom.mainModal && !panel.querySelector('.movie-sources, .choice, .series-guide, .guide-navigation, .publisher-video, .publisher-external')) return;
     // Arrows move between controls on a TV remote. Enter or Space opens
     // a native picker and the picker handles arrows until it closes.
-    const select = start.matches('.guide-season, .guide-navigation select');
+    const select = start.matches('.guide-season, .guide-navigation select, .publisher-server select');
     if (start.matches('select') && (!select || CSS.supports('selector(:open)') && start.matches(':open'))) return;
     const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
     if (horizontal && start.matches('input') && (start.value || !start.closest('.guide-toolbar'))) return;
@@ -460,7 +460,8 @@ function panelKeys(event) {
     const origin = start.getBoundingClientRect();
     let target, best = Infinity;
     for (const control of panel.querySelectorAll('button:enabled, a[href], input, summary, select')) {
-        if (control === start || control.closest('.watch-ui')) continue;
+        // A collapsed details element can still give its hidden links layout rectangles.
+        if (control === start || control.closest('.watch-ui, details:not([open]) > :not(summary)')) continue;
         const rect = control.getBoundingClientRect();
         if (!rect.width || !rect.height) continue;
         const dx = (rect.left + rect.right - origin.left - origin.right) / 2;

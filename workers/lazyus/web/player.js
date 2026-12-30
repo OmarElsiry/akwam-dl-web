@@ -210,8 +210,12 @@ const PublicPlayer = (() => {
             }
             // Put an embeddable mirror first when the site also publishes
             // servers that require a separate window.
-            const rank = entry => PublicMedia.direct(entry.url) ? -1 :
-                needsHostPage(entry.url) ? 2 : new URL(entry.url).hostname === 'hgcloud.to' ? 0 : 1;
+            const rank = entry => {
+                if (directServer(entry)) return -1;
+                if (needsHostPage(entry.url)) return 2;
+                const host = new URL(entry.url).hostname;
+                return host === 'hgcloud.to' || (item.source === 'wecima' && host === 'upzur.com') ? 0 : 1;
+            };
             data.servers.sort((a,b) => rank(a) - rank(b));
             return data;
         } catch (error) {
@@ -235,6 +239,35 @@ const PublicPlayer = (() => {
         a.rel = 'noopener noreferrer';
         return a;
     }
+    function focusPlayerControl(control) {
+        control.focus({preventScroll:true});
+        // Wait for the stage to resize. Keep pointer users on the video.
+        requestAnimationFrame(() => {
+            if (document.activeElement === control &&
+                (!CSS.supports('selector(:focus-visible)') || control.matches(':focus-visible'))) {
+                control.scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant'});
+            }
+        });
+    }
+    function separatePlayers(servers, expanded) {
+        const section = element('details', 'publisher-external');
+        section.open = expanded;
+        const toggle = element('summary', '', tr('Open in a new tab', 'فتح في تبويب جديد') + ' · ' + servers.length);
+        toggle.insertAdjacentHTML('beforeend', icon('next'));
+        const links = element('div', 'publisher-actions');
+        const counts = new Map();
+        for (const server of servers) {
+            const host = new URL(server.url).hostname;
+            const count = (counts.get(host) || 0) + 1;
+            counts.set(host, count);
+            const link = external(host + (count > 1 ? ' (' + count + ')' : ''), server.url);
+            link.dir = 'ltr';
+            links.append(link);
+        }
+        section.append(toggle, links);
+        return section;
+    }
+
     let pending, panel;
     function stopPlayer() {
         const previous = pending;
@@ -549,8 +582,15 @@ const PublicPlayer = (() => {
     }
     function render(item, data, playNow = false, {selected, known = new Map(), position = null, expanded = false} = {}) {
         state.activeItem = item;
-        const embeddedMovie = item.type === 'movie' && data.servers.length && !data.servers.some(directServer);
-        openModal(item.name, !!state.modalHistory.length, !!data.servers.length && !embeddedMovie);
+        // Keep the original indices for the quality menu and the Back stack.
+        // Separate-only hosts never enter the iframe or automatic retry queue.
+        const inline = [], separate = [];
+        data.servers.forEach((server, index) => {
+            if (!directServer(server) && needsHostPage(server.url)) separate.push(server);
+            else inline.push(index);
+        });
+        const embeddedMovie = item.type === 'movie' && inline.length && !data.servers.some(directServer);
+        openModal(item.name, !!state.modalHistory.length, !!inline.length && !embeddedMovie);
         const container = dom.modalList;
         const controls = panel = new AbortController();
         const actions = element('div', 'publisher-actions');
@@ -583,16 +623,18 @@ const PublicPlayer = (() => {
             });
             render(match.item, match.data, true, {selected:value, known, position:resume && {...resume, crossSource:true}});
         }
-        if (data.servers.length) {
+        if (inline.length) {
             const stage = element('div', 'publisher-video');
             // An idle third-party player has no preview. Leave room for
             // the direct editions and expand the stage only on demand.
             if (embeddedMovie) stage.classList.add('publisher-compact');
             const picker = element('div', 'publisher-actions');
-            const selector = data.servers.length > 4 ? element('select', 'publisher-quality') : null;
+            const selector = inline.length > 4 ? element('select', 'publisher-quality') : null;
             if (selector) {
-                const label = element('label', 'publisher-server', tr('Server','الخادم'));
-                selector.onchange = () => start(selector.selectedIndex);
+                picker.classList.add('publisher-picker');
+                const label = element('label', 'publisher-server');
+                label.append(element('span', '', tr('Server','الخادم')));
+                selector.onchange = () => start(Number(selector.value));
                 label.append(selector);
                 picker.append(label);
             }
@@ -601,9 +643,12 @@ const PublicPlayer = (() => {
             // publisher embed stays in the separate list of servers.
             const editions = editionsFor(data);
             const ranked = [...editions].sort(preferMedium);
-            const initial = selected ?? ranked[0]?.value ?? 0;
+            const initial = inline.includes(selected) ? selected : ranked[0]?.value ?? inline[0];
             const first = data.servers[initial];
             const original = external(tr('Open player','فتح المشغّل'), first.url);
+            const nextServer = element('button', 'btn-secondary btn-sm publisher-next', tr('Next server','السيرفر التالي'));
+            nextServer.hidden = true;
+            nextServer.onclick = () => start(inline[(inline.indexOf(activeIndex) + 1) % inline.length]);
             const backdrop = featuredMatch(item)?.backdrop;
             const poster = backdrop && packagedArtwork[backdrop];
             // A second change can arrive during a catalogue request or before
@@ -620,9 +665,11 @@ const PublicPlayer = (() => {
                 cancel();
                 stage.replaceChildren(play);
                 original.hidden = false;
+                nextServer.hidden = true;
             }
             source.onclick = resetStage;
             function start(i, tried = new Set()) {
+                const restoreFocus = stage.contains(document.activeElement) || document.activeElement === nextServer;
                 stage.classList.remove('publisher-compact');
                 if (embeddedMovie) {
                     dom.mainModal.classList.add('modal-wide');
@@ -638,10 +685,9 @@ const PublicPlayer = (() => {
                 const current = () => version === modalVersion && pending === controller && !controller.signal.aborted && stage.isConnected;
                 const failed = () => {
                     if (!current()) return;
-                    const next = alternative?.value ??
-                        data.servers.findIndex((server, n) => !tried.has(n) &&
-                            (!needsHostPage(server.url) || PublicMedia.edition(server.url)));
-                    if (next !== -1 && tried.size < 4) return start(next, tried);
+                    const next = alternative?.value ?? inline.find(n => !tried.has(n));
+                    if (next !== undefined && tried.size < 4) return start(next, tried);
+                    const hadFocus = stage.contains(document.activeElement) || document.activeElement === original;
                     stopPlayer();
                     known.delete(item.source);
                     const error = element('div','publisher-prompt publisher-failed');
@@ -653,13 +699,20 @@ const PublicPlayer = (() => {
                     stage.classList.add('publisher-compact');
                     stage.replaceChildren(error);
                     original.hidden = true;
+                    if (hadFocus) focusPlayerControl(retry);
                     if (alternatives) alternatives.reveal();
                 };
                 source.textContent = tr('Open ','فتح ') + publisher;
                 original.href = entry.url;
                 original.hidden = false;
-                if (selector) selector.selectedIndex = i;
-                else [...picker.children].forEach((btn, n) => btn.setAttribute('aria-pressed', String(i === n)));
+                nextServer.hidden = inline.length < 2 || directServer(entry);
+                if (selector) selector.value = String(i);
+                else [...picker.children].forEach((btn, n) => btn.setAttribute('aria-pressed', String(i === inline[n])));
+                // Replacing Play, Retry or a focused frame must not strand a TV remote on the document.
+                if (restoreFocus) {
+                    const control = !nextServer.hidden ? nextServer : selector || picker.querySelector('[aria-pressed="true"]');
+                    focusPlayerControl(control?.isConnected ? control : source);
+                }
                 if (PublicMedia.direct(entry.url) || PublicMedia.edition(entry.url)) {
                     const files = PublicMedia.playback(entry, data, controller.signal);
                     const prompt = element('div', 'publisher-prompt');
@@ -695,7 +748,7 @@ const PublicPlayer = (() => {
                 if (needsHostPage(entry.url)) return failed();
                 // A cross-origin frame's load event cannot tell us whether
                 // playback worked. Keep a first-party exit visible throughout.
-                source.textContent = tr('Not playing? Open ','الفيديو مش شغّال؟ افتح ') + publisher;
+                if (inline.length === 1) source.textContent = tr('Not playing? Open ','الفيديو مش شغّال؟ افتح ') + publisher;
                 const frame = element('iframe', 'publisher-frame');
                 frame.title = item.name + ' · ' + entry.name;
                 frame.sandbox = 'allow-scripts allow-same-origin allow-presentation';
@@ -706,7 +759,8 @@ const PublicPlayer = (() => {
                 frame.src = entry.url;
                 stage.replaceChildren(frame);
             }
-            data.servers.forEach((server, i) => {
+            inline.forEach(i => {
+                const server = data.servers[i];
                 const same = data.servers.filter(other => other.name === server.name);
                 const size = data.downloads.find(d => d.url === server.url.replace('/watch/', '/download/'))?.size;
                 const label = server.name.replace(/^Watch /, tr('Watch ','شاهد '));
@@ -716,8 +770,8 @@ const PublicPlayer = (() => {
                 button.onclick = () => start(i);
                 picker.append(button);
             });
-            if (selector) selector.selectedIndex = initial;
-            if (data.servers.length > 1) container.append(picker);
+            if (selector) selector.value = String(initial);
+            if (inline.length > 1) container.append(picker);
             const play = element('button', (embeddedMovie ? 'btn-secondary' : 'btn-primary') + ' publisher-play',
                 item.source === 'akwam' ? first.name.replace(/^Watch /, tr('Watch ','شاهد ')) : PublicMedia.direct(first.url) ?
                     tr('Play ','تشغيل ') + (Downloads.resolution(first.name) || tr('video','الفيديو')) :
@@ -729,11 +783,14 @@ const PublicPlayer = (() => {
             play.onclick = playFirst;
             stage.append(play);
             container.append(stage);
+            if (selector) picker.append(nextServer);
+            else if (inline.length > 1) actions.prepend(nextServer);
             actions.append(original);
-            if (needsHostPage(first.url)) play.textContent = tr('Watch on ','شاهد على ') + publisher;
+            if (PublicMedia.edition(first.url) === 'egydead') play.textContent = tr('Watch on ','شاهد على ') + publisher;
             if (embeddedMovie) play.insertAdjacentHTML('afterbegin', icon('play'));
         }
         if (data.servers.length && rows.length) container.append(actions);
+        if (separate.length) container.append(separatePlayers(separate, !inline.length));
         if (alternatives) {
             container.append(alternatives.panel);
             if (expanded || !data.servers.some(directServer)) alternatives.reveal();
@@ -756,7 +813,7 @@ const PublicPlayer = (() => {
             appendEpisodeFilter(container, buttons);
             container.append(...buttons);
         }
-        if (!rows.length) {
+        if (!rows.length || (separate.length && !inline.length)) {
             const more = otherSourcesButton(item);
             more.className = 'btn-secondary btn-sm';
             actions.append(more);

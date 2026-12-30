@@ -333,8 +333,9 @@ function playableServers(data, pageUrl) {
         if (host === 'streamwish.fun' && hasNativePlayer(url)) return 1.05;
         if (isStreamtapePlayer(url)) return 1.1;
         if (isVidaraPlayer(url)) return 1.2;
+        if (wecima && host === 'upzur.com') return 1.3;
         if (/(^|\.)uqload\./i.test(host)) return 1;
-        if (needsHostPage(url)) return 2;
+        if (needsHostPage(url)) return host === 'egybestvid.com' || /(^|\.)voe\.sx$/.test(host) ? 2 : 7;
         if (/(^|\.)vidmoly\./i.test(host)) return 3;
         if (/(^|\.)(?:hgcloud|morencius|bysezoxexe)\./i.test(host)) return 6;
         if (/(^|\.)ok\.ru$/i.test(host)) return 5;
@@ -356,7 +357,9 @@ function playableServers(data, pageUrl) {
 // These hosts refuse sandboxed frames. Keep the sandbox for all embedded players
 // and offer the publisher's own page if native playback is unavailable.
 function needsHostPage(url) {
-    return /(^|\.)voe\.sx$/i.test(new URL(url).hostname) || new URL(url).hostname === 'egybestvid.com';
+    const host = new URL(url).hostname;
+    return host === 'egybestvid.com' ||
+        /(^|\.)(?:voe\.sx|okhd\.site|film77\.xyz|vidspeeds?\.org|vidoba\.org|mp4plus\.org|anafast\.org)$/.test(host);
 }
 
 function renderPlayerFrame(id, url, title, referer, serverName = tr('Selected server','الخادم المحدد'), nativeFile = false) {
@@ -1000,7 +1003,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             recovery.className = 'host-recovery';
             const note = document.createElement('p');
             note.setAttribute('role', 'status');
-            const host = new URL(embedUrl).hostname === 'egybestvid.com' ? 'EgyBestVid' : 'Voe';
+            const domain = new URL(embedUrl).hostname;
+            const host = domain === 'egybestvid.com' ? 'EgyBestVid' : /(^|\.)voe\.sx$/.test(domain) ? 'Voe' : domain;
             note.textContent = host + tr(' couldn’t play this video here.',' تعذّر عليه تشغيل الفيديو هنا.');
             const open = wrap.querySelector('.player-open-link');
             const link = open.cloneNode(false);
