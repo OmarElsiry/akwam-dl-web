@@ -476,6 +476,7 @@ a.imdb-link:is(:focus-visible,:hover) { color: var(--light); border-color: var(-
 #results { padding-block: 38px 80px; }
 .results-head { flex-wrap: wrap; margin-bottom: 8px; }
 .results-head h1 { overflow-wrap: anywhere; }
+.results-head h1 bdi { display: inline-block; max-width: 100%; text-wrap: balance; }
 #resultsFilterBar, .search-feedback { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 select, .library-filter, .episode-filter-input, .links-box {
     font-size: 14px;
@@ -589,6 +590,68 @@ select, .library-filter, .episode-filter-input, .links-box {
 }
 .toast-container { position: fixed; bottom: 22px; inset-inline: 14px; display: grid; justify-items: center; gap: 10px; pointer-events: none; z-index: 50; }
 .toast { background: #2b2c2f; border-radius: 10px; padding: 12px 20px; font-size: 14px; border: 1px solid #ffffff20; overflow-wrap: anywhere; }
+
+/* One series card opens the seasons and each episode's available sources. */
+.guide-head, .guide-toolbar, .guide-status, .guide-navigation, .guide-episode, .guide-catalogues {
+    display: flex; align-items: center; gap: 12px; min-width: 0;
+}
+.guide-head { margin-bottom: 17px; }
+.guide-head .poster { width: 52px; border-radius: 7px; }
+.guide-head .poster:empty::before { content: none; }
+.guide-head .poster.missing-art { display: none; }
+.guide-meta { min-width: 0; flex: 1; font-size: 14px; font-weight: 600; }
+.guide-info .imdb-detail { margin-top: 5px; gap: 4px 10px; font-size: 12px; font-weight: 450; }
+.guide-info .imdb-detail a + a { padding: 0; }
+.guide-catalogues, .guide-retry { color: var(--accent); font-size: 14px; font-weight: 600; min-height: 42px; }
+.guide-catalogues { flex: none; gap: 4px; }
+.guide-catalogues .icon, .guide-episode .icon { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.guide-catalogues .icon, .guide-episode[aria-expanded] .icon { transform: rotate(90deg); }
+.guide-catalogues[aria-expanded=true] .icon, .guide-episode[aria-expanded=true] .icon { transform: rotate(-90deg); }
+.guide-links { margin: 0 0 14px; }
+.guide-destination { display: grid; gap: 4px; text-align: start; }
+.guide-destination small { font-size: 12px; color: var(--muted); }
+.guide-chapter { text-align: center; margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+.guide-links .list-item, .guide-choices .list-item { min-height: 44px; padding: 9px 12px; font-size: 14px; }
+.guide-toolbar > :is(select,input), .guide-navigation select {
+    min-height: 44px; font-size: 14px; min-width: 0; color: var(--light); border-radius: 9px;
+}
+.guide-season { flex: 1; font-weight: 650; }
+.guide-toolbar .episode-filter-input { flex: 1.25; }
+.guide-status { min-height: 40px; justify-content: space-between; font-size: 13px; color: var(--muted); }
+.guide-row { background: #1e222b; border: 1px solid transparent; border-radius: 10px; }
+.guide-row + .guide-row { margin-top: 6px; }
+.guide-row:has(.guide-episode[aria-expanded=true]) { border-color: #ffb44185; }
+.guide-episode { padding: 13px 14px; width: 100%; min-height: 52px; border-radius: inherit; text-align: start; }
+.guide-episode:hover, .guide-episode[aria-expanded=true] { background: var(--raised); }
+.guide-episode strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.guide-providers { flex: 1; text-align: right; min-width: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+[dir=rtl] .guide-providers { text-align: left; }
+.guide-choices { padding: 9px; }
+.guide-choices .list-item { background: #2a303b; }
+.guide-choices .list-item:hover { background: #353d4a; }
+.guide-choices .list-item .icon { color: var(--accent); }
+.guide-empty { text-align: center; margin-block: 24px; color: var(--muted); }
+.guide-downloads:not(:empty) { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+.guide-downloads .season-button { font-size: 13px; min-height: 44px; }
+.guide-list + .pagination { margin: 15px auto; }
+.guide-navigation { justify-content: space-between; margin-bottom: 15px; }
+.guide-navigation > :is(select,span) { font-size: 14px; min-width: 0; text-align: center; }
+.guide-navigation .btn-sm { flex: none; min-height: 44px; }
+.guide-navigation .btn-sm:last-child .icon { order: 1; }
+[dir=rtl] .guide-navigation .icon { transform: scaleX(-1); }
+@media (max-width: 540px) {
+    .results-head h1 { font-size: 22px; }
+    .guide-episode, .guide-toolbar, .guide-head, .guide-navigation { gap: 8px; }
+    .guide-head .poster { width: 44px; }
+    .guide-status { font-size: 12px; }
+    .guide-catalogues, .guide-meta { font-size: 13px; }
+    .guide-episode { padding: 10px; }
+    .guide-episode strong { font-size: 14px; }
+    .guide-providers { font-size: 12px; }
+    .guide-navigation .btn-sm { font-size: 13px; padding-inline: 9px; gap: 3px; }
+    .guide-navigation select { padding-inline: 5px; }
+}
+
 
 /* Quality, season and episode lists */
 .list-item, .episode-nav, .episode-filter-bar, .ep-row-main, .quality-tag, .series-poster-banner {

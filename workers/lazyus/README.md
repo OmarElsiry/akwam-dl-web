@@ -12,6 +12,14 @@ Share [lazyus.pages.dev](https://lazyus.pages.dev/). Cloudflare Pages runs the s
 
 The build reuses the main site's layout, navigation, search filters and library. It packages a list of public assets from the repository root. The build never pulls an environment file, a server session or a third-party credential. The two public support images in the existing donation dialog are included.
 
+### Search and series
+
+Search groups matching titles across catalogues before filtering and pagination. A movie and a series remain separate. Conflicting release years keep remakes separate. Dubbed and subtitled options are labeled in the movie's source list. Automatic movie fallback still requires the same year and edition.
+
+For a series, pick a season, then an episode and its source. The guide combines numbered episodes from live listings, individual search hits and saved catalogues. It reads the selected season on demand with at most two concurrent detail requests. An incomplete provider can be retried while other episodes remain selectable. Episode bookmarks keep the provider URL. Previous and next follow the available numbers in the current season, including gaps. Returning from the player restores the season, filter and episode.
+
+Use `S02E03` or `الموسم الثاني الحلقة ٣` after a series title to open the guide on a specific episode. A direct title link or saved bookmark keeps its original destination.
+
 ## IMDb links and ratings
 
 Movie cards and details link to the IMDb title when its ID is known, or to an IMDb title search. The score shown on a matched card comes from a dated [review score on Wikidata](https://www.wikidata.org/wiki/Property:P444) attributed to IMDb. Details show the observation date and link to the Wikidata statement. Scores are snapshots and may differ from the current rating. Ambiguous titles, different release years and unmatched films keep their links without an estimated score.

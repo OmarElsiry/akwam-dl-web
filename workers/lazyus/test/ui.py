@@ -281,15 +281,15 @@ def check(browser, width, film):
         # Search, open a season and episode using the stored release index.
         page.locator('#searchInput').fill('House of the Dragon')
         page.locator('#searchInput').press('Enter')
-        card = page.locator('#resultsGrid .result-item').filter(has_text='House of the Dragon').filter(has_text='EgyDead').first
-        expect(card).to_be_visible()
+        card = page.locator('#resultsGrid .result-item').filter(has_text='House of the Dragon')
+        expect(card).to_have_count(1)
         card.click()
-        if page.locator('#modalList .choice').count():
-            page.locator('#modalList .choice').filter(has_text='EgyDead').first.locator('button').first.click()
-        expect(page.locator('#modalList .list-item').first).to_contain_text('Season')
-        page.locator('#modalList .list-item').first.click()
-        expect(page.locator('#modalList .list-item').first).to_contain_text('E1')
-        page.locator('#modalList .list-item').first.click()
+        expect(page.locator('.guide-season')).to_have_value('1')
+        expect(page.locator('.guide-episode').first).to_contain_text('Episode 1')
+        expect(page.locator('.guide-episode').first).to_contain_text('EgyDead')
+        page.locator('.guide-episode').first.click()
+        if page.locator('.guide-choices').count():
+            page.locator('.guide-choices [data-source=egydead]').click()
         expect(page.locator('.publisher-play')).to_be_visible()
         assert loads == []
         expect(page.locator('button.publisher-play')).to_contain_text('Watch on EgyDead')
@@ -299,6 +299,7 @@ def check(browser, width, film):
         assert page.locator('a[href^="https://egybestvid.com/embed-"]').count() == 1
         expect(page.locator('.publisher-frame')).to_have_count(0)
         page.locator('#modalBackBtn').click()
+        expect(page.locator('.guide-season')).to_have_value('1')
         expect(page.locator('.publisher-frame')).to_have_count(0)
         page.locator('#closeModal').click()
         # Simulate the live catalogue without contacting any provider.

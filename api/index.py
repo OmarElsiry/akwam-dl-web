@@ -85,6 +85,8 @@ def read_root(request: Request):
 @app.get("/discovery.js")
 @app.get("/locale.js")
 @app.get("/browse.js")
+@app.get("/search-titles.js")
+@app.get("/series-guide.js")
 @app.get("/player-controls.js")
 @app.get("/player-controls.css")
 @app.get("/vendor/fonts/manrope.woff2")

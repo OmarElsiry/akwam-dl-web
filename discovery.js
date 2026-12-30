@@ -202,10 +202,10 @@ function createDiscovery(sources, onChange) {
 
     // The home page merges duplicate films. Keep the underlying catalogue
     // links available for a later search or a different playback source.
-    function recentMovies(source) {
+    function recent(source, sections) {
         if (!restored) restore();
         const result = [];
-        for (const section of ['movies', 'arabic']) {
+        for (const section of sections) {
             const row = feeds.get(source + '.' + section)?.[section] || feeds.get(source)?.[section];
             if (row && Date.now() - row.updated * 1000 < MAX_AGE) result.push(...row.items);
         }
@@ -300,5 +300,6 @@ function createDiscovery(sources, onChange) {
         };
     }
 
-    return {setActive, selection, recentMovies};
+    return {setActive, selection, recentMovies:source => recent(source, ['movies','arabic']),
+        recentSeries:source => recent(source, ['series'])};
 }

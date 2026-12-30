@@ -37,7 +37,8 @@ def prepare(root):
         raise ValueError('Check the public catalogue projection')
     (HERE / 'src/egydead.mjs').write_text(
         projection + 'export { requestPage, catalogueData };\n', encoding='utf8')
-    names = ['style.css', 'catalog.js', 'ratings.json', 'locale.js', 'browse.js', 'favicon.svg', 'akwam-worker.js',
+    names = ['style.css', 'catalog.js', 'ratings.json', 'locale.js', 'browse.js', 'search-titles.js', 'series-guide.js',
+             'favicon.svg', 'akwam-worker.js',
              'sahid4u-worker.js', 'faselhd-worker.js', 'downloads.js', 'player-controls.js', 'player-controls.css']
     for path in names:
         write(path, (root / path).read_bytes())

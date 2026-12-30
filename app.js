@@ -6,6 +6,8 @@ const state = {
     refreshSearchText: null,
     sessionLibrary: false,
     groups:        new Map(),
+    openResult:    null,
+    searching:     false,
     searchPage:    1,
     drawerPage:    1,
     view:          'home',
@@ -137,7 +139,8 @@ function applyResultFilters(requested = state.searchPage, arriving = false) {
     const type = dom.filterType.value;
     const sort = dom.filterSort.value;
     const entries = [...state.groups.values()];
-    const matching = entries.filter(({group}) => type === 'all' || group[0].type === type);
+    const matching = entries.filter(entry => type === 'all' || entry.type === type ||
+        entry.group.some(item => item.type === type));
     const byTitle = sort === 'az' && new Intl.Collator(tr('en','ar'), {sensitivity:'base'});
     matching.sort((a,b) => {
         if (byTitle) return byTitle.compare(a.title, b.title);
@@ -169,7 +172,7 @@ function applyResultFilters(requested = state.searchPage, arriving = false) {
     rows.forEach((entry, index) => {
         if (!entry.shell) {
             entry.shell = titleCard(entry.group[0], 'result-item');
-            if (entry.group.length > 1) updateGroup(entry);
+            updateGroup(entry);
         }
         const {shell} = entry;
         if (shell !== dom.resultsGrid.children[index]) dom.resultsGrid.insertBefore(shell, dom.resultsGrid.children[index]);
@@ -704,6 +707,8 @@ function teardownPlayerVideo(video) {
 }
 
 function teardownPlayerContent(root = dom.mainModal) {
+    SeriesGuide.cancel();
+    if (state.openResult) delete state.openResult.refresh;
     if (!root) return;
     clearArtwork(root);
     Downloads.cancel();
@@ -1545,6 +1550,7 @@ function setView(view) {
     dom.filterType.value = 'all';
     dom.searchStatus.replaceChildren();
     state.results = [];
+    state.searching = false;
     state.refreshSearchText = null;
     state.groups.clear();
     closeMenus();
@@ -2140,6 +2146,7 @@ function closeModal() {
         dom.modalExpandBtn.setAttribute('aria-pressed', 'false');
     }
     teardownPlayerContent(dom.mainModal);
+    state.openResult = null;
     dom.modalList.replaceChildren();
     dom.overlay.style.display = 'none';
     dom.overlay.setAttribute('aria-hidden', 'true');
@@ -2440,11 +2447,11 @@ function fillPoster(wrap, item, alternates = []) {
     });
 }
 
-function poster(item) {
+function poster(item, alternates = []) {
     const wrap = document.createElement('span');
     wrap.className = 'poster';
     wrap.setAttribute('aria-hidden', 'true');
-    fillPoster(wrap, item);
+    fillPoster(wrap, item, alternates);
     return wrap;
 }
 
@@ -2501,6 +2508,9 @@ function titleCard(item, kind, index = 0) {
     else open.append(badge);
     open.onclick = () => {
         if (kind === 'drawer-item') closeDrawer();
+        if (kind === 'pick' && item.type === 'series' && state.view !== 'library' && typeof PublicPlayer !== 'undefined') {
+            return SeriesGuide.browse(item);
+        }
         handleItemClick(item, item.type);
     };
     const save = saveButton(item);
@@ -2518,8 +2528,8 @@ function titleCard(item, kind, index = 0) {
     return shell;
 }
 
-// Merge only exact movie editions with a known year. Different cuts and seasons
-// keep their own cards. Episodes of a season stay selectable in a single list.
+// Playback fallbacks are stricter than the choices on a search card. Keep
+// original and dubbed editions separate when resolving alternate players.
 function groupKey(item) {
     const {title, year} = titleMeta(item);
     const name = title.toLowerCase().replace(/\s+/g, ' ');
@@ -2543,8 +2553,11 @@ function groupKey(item) {
 // Fetch the selected season only when its card opens. If it fails, keep the
 // episodes already returned by search.
 async function openGroup(entry) {
+    state.openResult = entry;
     const {group} = entry;
     const first = group[0];
+    if (entry.type === 'movie') return showMovieChoices(entry);
+    if (useSeriesGuide(entry)) return SeriesGuide.open(entry);
     if (first.source === 'royaldrama' && first.type === 'episode' && !entry.expanded) {
         state.activeItem = null;
         state.modalHistory = [];
@@ -2571,23 +2584,21 @@ async function openGroup(entry) {
 }
 
 function showChoices(group) {
-    const episodes = group[0].type === 'episode';
+    if (group[0].type === 'movie') return showMovieChoices({group, title:titleMeta(group[0]).title});
     const title = group[0].collection || titleMeta(group[0]).title;
     state.activeItem = null;
     state.modalHistory = [];
     openModal(title);
     const label = document.createElement('h3');
-    if (!episodes) filmRatings.add(dom.modalList, group[0], 'detail');
     label.className = 'panel-label';
-    label.textContent = episodes ? `${group.length} ${tr('episodes','حلقة')} · ${sourceLabels[group[0].source]}` : tr('Choose a source','اختر المصدر');
+    label.textContent = `${group.length} ${tr('episodes','حلقة')} · ${sourceLabels[group[0].source]}`;
     dom.modalList.append(label);
-    const sorted = [...group].sort((a, b) => episodes ? a.episode - b.episode :
-        Number(Boolean(a.catalogue_only)) - Number(Boolean(b.catalogue_only)));
+    const sorted = [...group].sort((a, b) => a.episode - b.episode);
     // An episode opened from grouped search results has the same navigation
     // and back target as an episode opened from a full season.
     function openAt(index) {
         const item = sorted[index];
-        const withPlaylist = episodes && ['sahid4u', 'wecima'].includes(item.source);
+        const withPlaylist = ['sahid4u', 'wecima'].includes(item.source);
         const choice = withPlaylist ? {
             ...item, playlist: { episodes: sorted, index, openAt, seriesTitle: title }
         } : item;
@@ -2601,79 +2612,221 @@ function showChoices(group) {
         row.className = 'choice';
         const open = document.createElement('button');
         open.className = 'list-item';
-        const name = episodes ? tr('Episode ','الحلقة ') + item.episode :
-            [sourceLabels[item.source], catalogueHost(item)].filter(Boolean).join(' · ');
+        const name = tr('Episode ','الحلقة ') + item.episode;
         open.innerHTML = `<span>${escapeHtml(name)}</span>${item.catalogue_only ? '<span class="size-tag">' + tr('Listing only','معلومات فقط') + '</span>' : icon('next')}`;
         open.onclick = () => openAt(index);
         row.append(open, saveButton(item));
-        if (episodes) row.dataset.epSearch = (item.episode + ' ' + name + ' ' + item.name).toLowerCase();
+        row.dataset.epSearch = (item.episode + ' ' + name + ' ' + item.name).toLowerCase();
         rows.push(row);
     }
-    if (episodes) {
-        Downloads.seasonButton(sorted[0].source, sorted, () => showChoices(group), null, title);
-        appendEpisodeFilter(dom.modalList, rows);
-    }
+    Downloads.seasonButton(sorted[0].source, sorted, () => showChoices(group), null, title);
+    appendEpisodeFilter(dom.modalList, rows);
     dom.modalList.append(...rows);
-    if (!episodes && typeof PublicPlayer !== 'undefined') {
-        PublicPlayer.groupEditions(sorted, rows, () => showChoices(group));
+}
+
+// If there is only one provider in the Python build, retain its dedicated
+// season navigation (including any server-side pagination).
+function useSeriesGuide(entry) {
+    if (entry.type !== 'series' || /^https?:\/\//i.test(state.query)) return false;
+    if (typeof PublicPlayer !== 'undefined') return true;
+    return entry.providers.size > 1 || entry.seasons.size > 1 ||
+        entry.group.length > 1 && entry.group.some(row => row.type !== 'episode');
+}
+
+function showMovieChoices(entry) {
+    state.activeItem = null;
+    state.modalHistory = [];
+    openModal(entry.title);
+    const version = modalVersion;
+    const back = () => showMovieChoices(entry);
+    const heading = document.createElement('h3');
+    heading.className = 'panel-label';
+    heading.textContent = tr('Choose a source', 'اختر المصدر');
+    const first = entry.group[0];
+    filmRatings.add(dom.modalList, {...first, name:entry.title, year:entry.year || first.year}, 'detail');
+    dom.modalList.append(heading);
+    const rows = new Map();
+    function refresh() {
+        if (version !== modalVersion) return;
+        dom.modalTitle.textContent = entry.title;
+        const choices = [...entry.group].sort((a, b) => Number(!!a.catalogue_only) - Number(!!b.catalogue_only));
+        const added = [];
+        let lostFocus = false;
+        for (const [item, row] of rows) {
+            if (!choices.includes(item)) {
+                if (row.contains(document.activeElement)) lostFocus = true;
+                row.remove();
+                rows.delete(item);
+            }
+        }
+        for (const item of choices) {
+            const name = sourceLabels[item.source];
+            const lang = SearchTitles.parsed(item).lang;
+            const edition = lang === 'dubbed' ? tr('Dubbed','مدبلج') : lang ? tr('Subtitled','مترجم') : '';
+            const site = catalogueHost(item);
+            const info = edition || site;
+            const number = choices.filter(a => a.source === item.source && SearchTitles.parsed(a).lang === lang);
+            const variant = number.length > 1 ? tr('Version ','نسخة ') + (number.indexOf(item) + 1) : '';
+            const unconfirmed = entry.year && !SearchTitles.parsed(item).year ? tr('Year unknown','السنة غير معروفة') : '';
+            const extra = [variant, unconfirmed].filter(Boolean);
+            const row = rows.get(item) || document.createElement('div');
+            row.dataset.edition = [name, edition, ...extra].filter(Boolean).join(' · ');
+            const label = row.querySelector('.list-item span') || document.createElement('span');
+            label.dir = 'auto';
+            label.textContent = row.classList.contains('has-editions') ? row.dataset.edition :
+                [name, info, ...extra].filter(Boolean).join(' · ');
+            if (rows.has(item)) {
+                for (const button of row.querySelectorAll('.movie-quality')) {
+                    button.setAttribute('aria-label', row.dataset.edition + ' · ' + button.textContent);
+                }
+                continue;
+            }
+            row.className = 'choice';
+            const open = document.createElement('button');
+            open.className = 'list-item';
+            open.innerHTML = item.catalogue_only ? '<span class="size-tag">' + tr('Listing only','معلومات فقط') + '</span>' : icon('next');
+            open.prepend(label);
+            open.onclick = () => {
+                handleItemClick(item, item.type);
+                state.modalHistory.unshift(back);
+                dom.modalBackBtn.style.display = 'flex';
+            };
+            row.append(open, saveButton(item));
+            rows.set(item, row);
+            added.push(item);
+            dom.modalList.append(row);
+        }
+        if (added.length && typeof PublicPlayer !== 'undefined') {
+            PublicPlayer.groupEditions(added, added.map(item => rows.get(item)), back);
+        }
+        if (lostFocus) (dom.modalList.querySelector('.choice .list-item') || dom.closeModal).focus();
     }
+    entry.refresh = refresh;
+    refresh();
 }
 
 function updateGroup(entry) {
     const {shell, group} = entry;
     if (!shell) return;
-    const open = shell.querySelector('.result-item');
+    const guide = useSeriesGuide(entry);
     const first = group[0];
+    const open = shell.querySelector('.result-item');
+    if (entry.type === 'movie' && state.provider === 'all' && state.searching && !/^https?:\/\//i.test(state.query)) {
+        // A viewer can open a cached hit while the other providers are still
+        // responding. Any new choices join this same dialog.
+        open.onclick = () => entry.group.length > 1 || state.searching ?
+            openGroup(entry) : handleItemClick(first, first.type);
+    }
+    if (group.length === 1 && !guide) return;
     const info = shell.querySelector('.title-info');
-    const title = first.collection || titleMeta(first).title;
-    const episodes = first.type === 'episode';
+    const title = entry.title;
+    const episodes = !guide && first.type === 'episode';
+    const count = entry.providers.size;
+    const sources = [...entry.providers].map(source => sourceLabels[source] || sourceLabels.akwam);
+    const sourceCount = count + tr(count === 1 ? ' source' : ' sources', count > 2 && count < 11 ? ' مصادر' : ' مصدر');
     const label = episodes && first.source === 'royaldrama' && !entry.expanded
-        ? tr('View episodes','عرض الحلقات') : `${group.length} ${episodes ? tr('episodes','حلقة') : tr('sources','مصادر')}`;
+        ? tr('View episodes','عرض الحلقات') : episodes ? group.length + tr(' episodes',' حلقة') : sourceCount;
     open.title = title;
     open.onclick = () => openGroup(entry);
     info.querySelector('strong').textContent = title;
-    info.querySelector('.catalogue-only')?.remove();
-    const sources = [...new Set(group.map(item => sourceLabels[item.source] || sourceLabels.akwam))];
+    if (group.some(it => !it.catalogue_only)) info.querySelector('.catalogue-only')?.remove();
     const badge = open.querySelector('.provider-badge');
     badge.textContent = sources[0] + (sources.length > 1 ? ` +${sources.length - 1}` : '');
     badge.title = sources.join(', ');
-    info.querySelector('.metadata').innerHTML = episodes ?
-        `<span>${label}</span>` :
-        `<span>${escapeHtml(titleMeta(first).year)}</span><span class="type-badge">${typeName('movie')}</span><span>${label}</span>`;
-    // Saving a choice must preserve its actual provider, season and URL.
-    const save = shell.querySelector('.fav-toggle');
-    if (save && save === document.activeElement) open.focus({preventScroll:true});
-    if (save && save === state.lastFocus) state.lastFocus = open;
-    save?.remove();
-    // Prefer posters over a cropped landscape still, irrespective of which
-    // search request returned first. Keep the previous image if a swap fails.
-    const candidates = group.filter(it => it.poster || it.thumbnail);
-    const art = candidates.find(it => it.source === 'akwam') ||
-        candidates.find(it => it.source !== 'royaldrama') || candidates[0];
-    if (art) fillPoster(open.querySelector('.poster'), art, candidates);
+    const metadata = info.querySelector('.metadata');
+    metadata.replaceChildren();
+    const add = (value, type = '') => {
+        const line = document.createElement('span');
+        line.className = type;
+        line.textContent = value;
+        metadata.append(line);
+    };
+    if (!episodes) {
+        if (entry.year) add(entry.year);
+        add(typeName(entry.type), 'type-badge');
+    }
+    if (guide && entry.seasons.size > 1) add(entry.seasons.size + tr(' seasons', ' مواسم'));
+    else if (guide && entry.seasons.size === 1) add(tr('Season ', 'الموسم ') + [...entry.seasons][0]);
+    if (!guide || count > 1) add(label);
+    if (group.length > 1) {
+        // Saving a choice must preserve its provider, season and URL.
+        const save = shell.querySelector('.fav-toggle');
+        if (save && save === document.activeElement) open.focus({preventScroll:true});
+        if (save && save === state.lastFocus) state.lastFocus = open;
+        save?.remove();
+    }
+    const artwork = group.filter(it => it.poster || it.thumbnail);
+    const art = artwork.find(it => it.source === 'akwam') ||
+        artwork.find(it => it.source !== 'royaldrama') || artwork[0];
+    if (art && entry.art !== art) {
+        fillPoster(open.querySelector('.poster'), art, artwork);
+        entry.art = art;
+    }
 }
 
 function renderResults(items) {
-    const changed = new Set();
-    const q = state.query.toLowerCase();
-    items.forEach(item => {
-        const key = groupKey(item);
-        let entry = state.groups.get(key);
-        if (entry) {
-            entry.group.push(item);
-            if (!item.catalogue_only && entry.rank >= 4) entry.rank -= 4;
-            changed.add(entry);
-            return;
+    if (typeof PublicPlayer === 'undefined') {
+        for (const item of items) if (item.type === 'episode') groupKey(item);
+    }
+    // Reconcile the whole set when new release years arrive. A previously
+    // undated hit can gain an exact match or become ambiguous between remakes.
+    const previous = state.groups;
+    const next = SearchTitles.group(state.results, state.query);
+    const owners = new Map();
+    for (const entry of previous.values()) for (const item of entry.group) owners.set(item, entry);
+    // Late evidence may combine two already visible cards. Keep the object
+    // referenced by the open dialog (including its player Back callback),
+    // or the card a keyboard user is on, even if its former key disappears.
+    const active = state.openResult || [...previous.values()].find(e => e.shell?.contains(document.activeElement));
+    let destination;
+    if (active && previous.get(active.key) === active && !next.has(active.key)) {
+        const address = SearchTitles.address(active.group[0]);
+        destination = [...next.values()].find(e => e.group.some(item => SearchTitles.address(item) === address));
+    }
+    const used = new Set();
+    for (const [key, fresh] of next) {
+        const entry = destination === fresh ? active : previous.get(key) || owners.get(fresh.group[0]);
+        if (destination && entry === active && destination !== fresh) continue;
+        if (!entry || used.has(entry) || previous.has(entry.key) && next.has(entry.key) && entry.key !== key) continue;
+        used.add(entry);
+        next.set(key, entry);
+        if (entry.key === key && entry.group.length === fresh.group.length &&
+            entry.group.every((row, i) => row === fresh.group[i])) continue;
+        const oldShell = entry.shell;
+        const rebuild = oldShell && (entry.group[0] !== fresh.group[0] ||
+            fresh.group.length === 1 && entry.group.length > 1 || entry.year !== fresh.year);
+        Object.assign(entry, fresh);
+        if (rebuild) {
+            // A late remake can separate the undated hit from this card.
+            // Recreate the provider badge, save action, rating and target.
+            const focused = oldShell.contains(document.activeElement);
+            const restore = state.lastFocus && oldShell.contains(state.lastFocus);
+            clearArtwork(oldShell);
+            entry.shell = titleCard(entry.group[0], 'result-item');
+            oldShell.replaceWith(entry.shell);
+            const button = entry.shell.querySelector('.result-item');
+            if (focused) button.focus({preventScroll:true});
+            if (restore) state.lastFocus = button;
+            entry.art = null;
         }
-        const {title, year} = titleMeta(item);
-        const name = title.toLowerCase();
-        const rank = name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : 3;
-        const episodePenalty = item.type === 'episode' && !/(الحلق|episode|\bs\d+\s*e\d+)/i.test(q) ? 0.85 : 0;
-        state.groups.set(key, {group:[item], title, year, rank:rank + episodePenalty + (item.catalogue_only ? 4 : 0)});
-    });
-    changed.forEach(updateGroup);
+        updateGroup(entry);
+        entry.refresh?.();
+    }
+    for (const old of previous.values()) {
+        if (!old.shell || used.has(old)) continue;
+        const merged = [...next.values()].find(entry => entry.group.includes(old.group[0]));
+        if (merged && !merged.shell) {
+            merged.shell = old.shell;
+            updateGroup(merged);
+        } else {
+            clearArtwork(old.shell);
+            old.shell.remove();
+        }
+    }
+    state.groups = next;
     dom.resultsFilterBar.hidden = false;
     const available = new Set(state.results.map(item => item.type));
+    for (const entry of next.values()) available.add(entry.type);
     for (const option of dom.filterType.options) {
         option.hidden = option.value !== 'all' && !available.has(option.value);
     }
@@ -2766,7 +2919,7 @@ function otherSourcesButton(item) {
         closeModal();
         selectSource('all');
         const title = item.playlist?.seriesTitle || titleMeta(item).title;
-        dom.searchInput.value = title.replace(/\s+(?:الحلقة|الموسم|الحلقه|season|episode)\s+.*/i,'');
+        dom.searchInput.value = item.searchQuery || title.replace(/[\s·]+(?:الحلقة|الموسم|الحلقه|season|episode)\s+.*/i,'');
         syncClearBtn();
         doSearch();
     };
@@ -3648,7 +3801,7 @@ async function searchSource(provider, query, type) {
             ...item, source: provider, type: provider === 'akwam' ? type : item.type || 'movie',
             post_id: item.post_id ?? item.id
         }));
-        if (provider !== 'wecima' || /الحلق[ةه]|\bepisode\b/i.test(query)) return results;
+        if (typeof PublicPlayer !== 'undefined' || provider !== 'wecima' || /الحلق[ةه]|\bepisode\b/i.test(query)) return results;
 
         // Show each complete season once. Keep matching episode hits as a
         // fallback if the season page cannot be loaded.
@@ -3725,6 +3878,7 @@ async function doSearch(push = true) {
     const linked = catalogueLink(raw);
     const link = akwamLink || egyDeadLink(raw) || linked?.url;
     const query = link || raw.slice(0,140);
+    const lookup = link || SearchTitles.titleQuery(query);
     if (!query) {
         dom.searchInput.focus();
         return;
@@ -3745,8 +3899,14 @@ async function doSearch(push = true) {
         providers.flatMap(p => p === 'akwam' ? [[p, 'movie'], [p, 'series']] : [[p, 'movie']]);
     const failed = [];
     let remaining = jobs.length;
+    state.searching = true;
     state.refreshSearchText = () => {
-        dom.resultsTitle.textContent = link ? sourceLabels[state.provider] + tr(' title','') : tr(`Results for “${query}”`, `نتائج البحث عن «${query}»`);
+        if (link) dom.resultsTitle.textContent = sourceLabels[state.provider] + tr(' title','');
+        else {
+            const title = document.createElement('bdi');
+            title.textContent = tr('"','«') + query + tr('"','»');
+            dom.resultsTitle.replaceChildren(tr('Results for ','نتائج البحث عن '), title);
+        }
         if (remaining === jobs.length && !state.groups.size) return;
         const count = state.groups.size;
         dom.searchStatus.textContent = tr(`${count} ${count === 1 ? 'match' : 'matches'}`, `${count} نتيجة`);
@@ -3785,22 +3945,42 @@ async function doSearch(push = true) {
     };
     showLoading(true);
     setSkeletons(true);
-    const seen = new Set();
-    if (!link && typeof PublicDirectory !== 'undefined') {
-        const known = PublicDirectory.exactMovies(query, providers);
-        if (known.length) {
-            setSkeletons(false);
-            if (!all && state.provider === 'wecima') dom.resultsGrid.classList.add('landscape-results');
-            for (const item of known) seen.add(new URL(item.url).href);
-            state.results.push(...known);
-            renderResults(known);
+    const seen = new Map();
+    function append(items) {
+        if (version !== searchVersion) return;
+        const fresh = [];
+        for (const item of items) {
+            const address = SearchTitles.address(item);
+            const index = seen.get(address);
+            if (index != null) {
+                if (!SearchTitles.moreSpecific(state.results[index], item)) continue;
+                state.results[index] = item;
+            } else {
+                seen.set(address, state.results.length);
+                state.results.push(item);
+            }
+            fresh.push(item);
         }
+        if (!fresh.length) return;
+        setSkeletons(false);
+        if (!all && state.provider === 'wecima' && fresh.every(item => catalogueHost(item))) {
+            dom.resultsGrid.classList.add('landscape-results');
+        }
+        renderResults(fresh);
+    }
+    if (!link && typeof PublicDirectory !== 'undefined') {
+        append([...PublicDirectory.exactMovies(query, providers), ...PublicDirectory.exactSeries(lookup, providers)]);
+        PublicDirectory.index().then(index => {
+            if (version !== searchVersion) return;
+            append(PublicDirectory.exactSeries(lookup, providers, index));
+            state.refreshSearchText?.();
+        });
     }
     state.refreshSearchText();
     await Promise.all(jobs.map(async ([source, type]) => {
         let items;
         try {
-            items = await searchSource(source, query, type);
+            items = await searchSource(source, lookup, type);
         } catch {
             items = null;
         }
@@ -3811,23 +3991,12 @@ async function doSearch(push = true) {
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
             failed.push({source, type, link});
-            items = [...(items || []), ...catalogMatches(source, query, type)];
+            items = [...(items || []), ...catalogMatches(source, lookup, type)];
         }
         remaining--;
-        const fresh = items.filter(item => {
-            const address = new URL(item.url).href;
-            if (seen.has(address)) return false;
-            seen.add(address);
-            return true;
-        });
-        if (fresh.length) {
-            setSkeletons(false);
-            state.results.push(...fresh);
-            if (!all && source === 'wecima' && fresh.every(item => catalogueHost(item))) {
-                dom.resultsGrid.classList.add('landscape-results');
-            }
-            renderResults(fresh);
-        }
+        state.searching = remaining > 0;
+        append(items);
+        if (!remaining) for (const entry of state.groups.values()) entry.refresh?.();
         state.refreshSearchText();
     }));
 }

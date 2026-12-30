@@ -16,11 +16,10 @@ const PublicPlayer = (() => {
         })).filter(row => Number.isSafeInteger(row.number)).sort((a,b) => a.number - b.number);
     }
     function episodeNumber(label, href) {
-        const digits = value => value.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632));
-        const path = decodeURIComponent(new URL(href).pathname).split('/').pop();
-        const number = digits(label).match(/(?:(?:ال)?حلق[ةه]|episode|^)\s*[-:#]?\s*(\d{1,5})\b/i)?.[1] ||
-            digits(path).match(/(?:حلق[ةه]|episode)[-_ ]+(\d{1,5})\b/i)?.[1];
-        return Number(number) || undefined;
+        const path = decodeURIComponent(new URL(href).pathname).split('/').filter(Boolean).pop() || '';
+        const simple = SearchTitles.digits(label).match(/^(\d{1,5})(?:\s|$)/);
+        return SearchTitles.numbers(label).episode ?? SearchTitles.numbers(path).episode ??
+            (simple ? Number(simple[1]) : undefined);
     }
     function orderEpisodes(rows) {
         if (rows.every(row => row.number)) rows.sort((a,b) => a.number - b.number);
@@ -47,7 +46,7 @@ const PublicPlayer = (() => {
                         url:record.url.replace(/\/$/, '') + suffix, type:'episode', source:item.source};
                 });
                 if (selection?.[1] === String(season.number)) data.episodes = episodes;
-                else if (!selection) data.seasons.push({name:season.name, episodes});
+                else if (!selection) data.seasons.push({name:season.name, number:season.number, episodes});
             }
         }
         return data;
@@ -60,12 +59,13 @@ const PublicPlayer = (() => {
             for (const season of page.seasons?.data || []) {
                 if (season.title_id !== page.title.id || !Number.isInteger(season.number)) continue;
                 data.seasons.push({name:tr('Season ','الموسم ') + season.number, url:path + '/season/' + season.number,
-                    type:'season', source:item.source});
+                    type:'season', number:season.number, source:item.source});
             }
         }
         for (const ep of page.episodes?.data || []) {
             if (ep.title_id !== page.title.id || !Number.isInteger(ep.season_number) || !Number.isInteger(ep.episode_number)) continue;
-            data.episodes.push({name:name + tr(' · S',' · م') + ep.season_number + tr(' E',' ح') + ep.episode_number, number:ep.episode_number,
+            data.episodes.push({name:name + tr(' · S',' · م') + ep.season_number + tr(' E',' ح') + ep.episode_number,
+                number:ep.episode_number, seasonNumber:ep.season_number,
                 url:path + '/season/' + ep.season_number + '/episode/' + ep.episode_number, source:item.source, type:'episode'});
         }
         for (const entry of (page.episode || page.title).videos || []) push(data.servers, entry.src, item.url);
@@ -82,9 +82,11 @@ const PublicPlayer = (() => {
             sahid4u:'.EpisodesList a[href]'
         };
         const groups = new Map();
+        const seen = new Set(data.episodes.map(ep => ep.url));
         for (const anchor of root.querySelectorAll(episodeSelectors[source])) {
             const href = title(source, anchor.getAttribute('href'));
-            if (!href || href === item.url || data.episodes.some(ep => ep.url === href)) continue;
+            if (!href || href === item.url || seen.has(href)) continue;
+            seen.add(href);
             const parent = anchor.closest('[id^="season-"], .tabcontent');
             const text = clean(anchor.querySelector('.episode, h2')?.textContent || label(anchor, tr('Episode','حلقة')));
             const number = episodeNumber(text, href);
@@ -95,16 +97,29 @@ const PublicPlayer = (() => {
                 groups.get(parent).push(row);
             }
         }
-        if (groups.size > 1) {
+        if (groups.size) {
+            const tabs = [...root.querySelectorAll('.tablinks[onclick], [aria-controls]')];
             for (const [node, episodes] of groups) {
                 orderEpisodes(episodes);
-                const toggle = [...root.querySelectorAll('.tablinks[onclick], [aria-controls]')].find(a =>
+                const toggle = tabs.find(a =>
                     a.getAttribute('aria-controls') === node.id || (a.getAttribute('onclick') || '').includes("'" + node.id + "'"));
-                const number = node.id.match(/\d+/)?.[0] || data.seasons.length + 1;
-                data.seasons.push({name:clean(toggle?.textContent) || tr('Season ','الموسم ') + number, episodes});
+                const name = clean(toggle?.textContent);
+                const id = node.id.match(/^season-(\d{1,3})$/i);
+                const explicit = SearchTitles.labelNumber(name) ?? SearchTitles.numbers(episodes[0].name).season ??
+                    (id ? Number(id[1]) : null);
+                if (groups.size === 1) {
+                    if (explicit != null) episodes.forEach(ep => { ep.seasonNumber = explicit; });
+                } else {
+                    const number = explicit ?? data.seasons.length + 1;
+                    data.seasons.push({name:name || tr('Season ','الموسم ') + number, number, episodes});
+                }
             }
-            data.episodes = [];
-        } else orderEpisodes(data.episodes);
+            if (groups.size > 1) {
+                const grouped = new Set([...groups.values()].flat());
+                data.episodes = data.episodes.filter(ep => !grouped.has(ep));
+            }
+        }
+        orderEpisodes(data.episodes);
         const blocked = root.querySelector('[data-watch-player][data-player-locked="true"]');
         if (blocked) { data.locked = true; return; }
         const players = '#player, #Playerholder, [data-watch-player], .WatchServersList, .video-bibplayer';
@@ -173,7 +188,7 @@ const PublicPlayer = (() => {
         data.servers = available;
         return data;
     }
-    async function detail(item, signal) {
+    async function detail(item, signal, catalogueOnly = false) {
         const value = title(item.source, item.url);
         if (!value) throw new Error('Unknown catalogue address');
         const existing = ['egydead', 'faselhd'].includes(item.source) && (await index()).find(row => row.source === item.source &&
@@ -188,7 +203,7 @@ const PublicPlayer = (() => {
             if (item.source === 'egydead') return checkMoviePlaylists(item, egydead(item, page), signal);
             const data = empty();
             readLinks(item, page, data);
-            if (!data.servers.length && (item.type !== 'series' || (!data.seasons.length && !data.episodes.length)) &&
+            if (!catalogueOnly && !data.servers.length && (item.type !== 'series' || (!data.seasons.length && !data.episodes.length)) &&
                 (item.source === 'wecima' || item.source === 'royaldrama')) {
                 const view = await call('watch').catch(() => null);
                 if (view) readLinks(item, view.page, data);
@@ -264,15 +279,20 @@ const PublicPlayer = (() => {
     // In grouped search results the matching title URLs are already known.
     // Only request metadata from the two catalogues with labelled editions.
     function groupEditions(items, rows, back) {
-        const controls = panel = new AbortController();
-        const known = new Map();
-        for (const provider of ['akwam','sahid4u']) {
-            const i = items.findIndex(item => item.source === provider && item.type === 'movie' &&
-                !item.catalogue_only && isDiscoveryPick(item) && title(provider, item.url));
-            if (i < 0) continue;
-            const item = items[i], row = rows[i];
-            const signal = controls.signal;
-            const timeout = setTimeout(() => controls.abort(), 9500);
+        const controls = panel ||= new AbortController();
+        const editions = new Map();
+        for (const [i, item] of items.entries()) {
+            const provider = item.source, row = rows[i];
+            if (!['akwam','sahid4u'].includes(provider) || item.type !== 'movie' ||
+                item.catalogue_only || !isDiscoveryPick(item) || !title(provider, item.url)) continue;
+            const key = groupKey(item);
+            if (!editions.has(key)) editions.set(key, new Map());
+            const known = editions.get(key);
+            const controller = new AbortController();
+            const stop = () => controller.abort();
+            controls.signal.addEventListener('abort', stop, {once:true});
+            const signal = controller.signal;
+            const timeout = setTimeout(stop, 9500);
             detail(item, signal).then(data => {
                 if (signal.aborted || !row.isConnected || data.seasons.length || data.episodes.length || data.locked) return;
                 const options = editionsFor(data).sort(preferMedium);
@@ -280,7 +300,7 @@ const PublicPlayer = (() => {
                 known.set(provider, {item, data});
                 const buttons = element('div', 'choice-editions');
                 const open = row.querySelector('.list-item');
-                const name = sourceLabels[provider];
+                const name = row.dataset.edition || sourceLabels[provider];
                 row.classList.add('has-editions');
                 open.querySelector('span').textContent = name;
                 open.onclick = () => {
@@ -293,7 +313,10 @@ const PublicPlayer = (() => {
                 });
                 open.after(buttons);
             }).catch(() => { /* The normal title button remains available. */ })
-                .finally(() => clearTimeout(timeout));
+                .finally(() => {
+                    clearTimeout(timeout);
+                    controls.signal.removeEventListener('abort', stop);
+                });
         }
     }
 
@@ -746,7 +769,7 @@ const PublicPlayer = (() => {
         if (!actions.isConnected) container.append(actions);
         if (playNow && playFirst) playFirst();
     }
-    async function open(item, playNow = false) {
+    async function open(item, playNow = false, episodeNavigation = null) {
         state.activeItem = item;
         openModal(item.name, !!state.modalHistory.length);
         const current = modalVersion;
@@ -760,7 +783,12 @@ const PublicPlayer = (() => {
         const timer = setTimeout(() => version.abort(), 11500);
         const data = await detail({...item, url:safe}, version.signal).catch(() => empty());
         clearTimeout(timer);
-        if (version === pending && current === modalVersion) render({...item, url:safe}, data, playNow);
+        if (version !== pending || current !== modalVersion) return;
+        // The guide already owns the complete cross-provider episode list.
+        // Don't repeat a single provider's partial list below the player.
+        if (episodeNavigation) data.episodes = data.seasons = [];
+        render({...item, url:safe}, data, playNow);
+        if (episodeNavigation) episodeNavigation(dom.modalList);
     }
     return {open, detail, groupEditions, cancel};
 })();

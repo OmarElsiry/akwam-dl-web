@@ -154,8 +154,10 @@ const PublicDirectory = (() => {
                 a.getAttribute('title') || a.querySelector('.title')?.textContent || img?.getAttribute('alt') || a.textContent);
             if (source === 'sahid4u') name = name.replace(/\s+شاهد فور يو\s*$/, '');
             if (!name) continue;
-            let type = /الحلق[ةه]|\bepisode\b/i.test(name) ? 'episode' :
-                /مسلسل|الموسم|\b(?:series|season)\b/i.test(name) || href.includes('/series/') ? 'series' : 'movie';
+            const chapter = SearchTitles.numbers(name);
+            let type = /الحلق[ةه]|\bepisode\b/i.test(name) || chapter.episode != null ? 'episode' :
+                /مسلسل|الموسم|\b(?:series|season)\b/i.test(name) || href.includes('/series/') ||
+                chapter.season != null && !/فيلم|\bpart\b/i.test(name) ? 'series' : 'movie';
             if (group === 'series') type = 'series';
             if (group === 'movies' || group === 'arabic') type = 'movie';
             if (source === 'akwam') {
@@ -221,7 +223,25 @@ const PublicDirectory = (() => {
         }
         return uniq(matches);
     }
-    async function search(source, query, type) {
+    function exactSeries(query, sources, records = null) {
+        const needle = SearchTitles.fold(query);
+        if (!needle) return [];
+        const matches = [];
+        const available = records || [...sources.flatMap(source => discovery.recentSeries(source)), ...entries, ...allPicks];
+        for (const item of available) {
+            if (!sources.includes(item.source) || item.type !== 'series' || item.catalogue_only) continue;
+            const {key, year, alias} = SearchTitles.parsed(item);
+            if (key !== needle && alias !== needle && key + ' ' + year !== needle) continue;
+            const canonical = title(item.source, item.url);
+            if (!canonical || !isDiscoveryPick(item)) continue;
+            // A release index can contain hundreds of episodes. Keep that
+            // data in the index, out of result cards and saved bookmarks.
+            const {seasons, ...card} = item;
+            matches.push({...card, url:canonical});
+        }
+        return uniq(matches);
+    }
+    async function search(source, query, type, signal) {
         const q = query.trim();
         const link = /^https?:\/\//i.test(q) ? title(source, q) : '';
         const matches = [...entries, ...(await index())].filter(row => row.source === source &&
@@ -240,7 +260,7 @@ const PublicDirectory = (() => {
             const name = normalize(item.name + ' ' + (item.year || ''));
             return terms.every(word => name.includes(word));
         }) : [];
-        let result = await request(source, 'search', source === 'akwam' ? {q,type} : {q})
+        let result = await request(source, 'search', source === 'akwam' ? {q,type} : {q}, signal)
             .then(({page}) => cards(source, page, 'search')).catch(error => {
                 if (!local.length) throw error;
                 return [];
@@ -248,7 +268,7 @@ const PublicDirectory = (() => {
         if (source === 'faselhd' && result.length === 0 && terms.length > 1) {
             const word = [...terms].sort((a,b) => b.length - a.length)[0];
             if (word.length >= 3) {
-                const secondary = await request(source, 'search', {q:word}).catch(() => null);
+                const secondary = await request(source, 'search', {q:word}, signal).catch(() => null);
                 if (secondary) result = cards(source, secondary.page, 'search')
                     .filter(card => (' ' + normalize(card.name) + ' ').includes(' ' + terms.join(' ') + ' '));
             }
@@ -264,7 +284,7 @@ const PublicDirectory = (() => {
         const key = groupKey(item);
         const match = row => row.source === source && row.type === 'movie' && !row.catalogue_only &&
             groupKey(row) === key && isDiscoveryPick(row) && !!title(source, row.url);
-        const known = state.groups.get(key)?.group.find(match) || discovery.recentMovies(source).find(match) ||
+        const known = state.results.find(match) || discovery.recentMovies(source).find(match) ||
             entries.find(match) || allPicks.find(match) ||
             (['egydead','faselhd'].includes(source) && (await index()).find(match));
         if (known || signal.aborted) return known || undefined;
@@ -272,5 +292,5 @@ const PublicDirectory = (() => {
         const result = await request(source, 'search', params, signal);
         return cards(source, result.page, 'alternate').find(match);
     }
-    return {request, saved, fresh, search, exactMovies, matchingMovie, index, url, title, template, clean};
+    return {request, saved, fresh, search, exactMovies, exactSeries, matchingMovie, index, url, title, template, clean};
 })();

@@ -478,10 +478,14 @@ function cataloguePage(section, view, items) {
 function panelKeys(event) {
     const start = event.target;
     const panel = start.closest('#drawer, #mainModal');
-    if (!panel || start.closest('.watch-ui, video, select, textarea, [contenteditable]') ||
-        panel === dom.mainModal && !panel.querySelector('.movie-sources, .choice-editions')) return;
+    if (!panel || start.closest('.watch-ui, video, textarea, [contenteditable]') ||
+        panel === dom.mainModal && !panel.querySelector('.movie-sources, .choice, .series-guide, .guide-navigation')) return;
+    // Arrows move between controls on a TV remote. Enter or Space opens
+    // a native picker and the picker handles arrows until it closes.
+    const select = start.matches('.guide-season, .guide-navigation select');
+    if (start.matches('select') && (!select || CSS.supports('selector(:open)') && start.matches(':open'))) return;
     const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
-    if (horizontal && start.matches('input')) return;
+    if (horizontal && start.matches('input') && (start.value || !start.closest('.guide-toolbar'))) return;
     const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
     const origin = start.getBoundingClientRect();
     let target, best = Infinity;
@@ -497,6 +501,7 @@ function panelKeys(event) {
         const score = distance + across * (horizontal ? 2 : .28);
         if (score < best) { best = score; target = control; }
     }
+    if (select) event.preventDefault();
     if (target) {
         event.preventDefault();
         target.focus({preventScroll:true});
