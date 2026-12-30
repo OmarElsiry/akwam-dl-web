@@ -51,7 +51,7 @@ def prepare(root):
         write('static/' + image, (root / image).read_bytes())
     for path in ['hls-1.6.13.min.js', 'hls.LICENSE']:
         write('static/' + path, (root / 'vendor' / path).read_bytes())
-    for path in ['directory.js', 'media.js', 'save.js', 'save-worker.js', 'player.js', 'publisher.css', '_headers']:
+    for path in ['directory.js', 'media.js', 'save.js', 'save-worker.js', 'player.js', 'episode-players.js', 'publisher.css', '_headers']:
         write(path, (HERE / 'web' / path).read_bytes())
 
     snapshot = json.loads((HERE / 'snapshot.json').read_text(encoding='utf8'))
@@ -129,7 +129,8 @@ def prepare(root):
     html = replace(html, '</head>', '    <link rel="stylesheet" href="/publisher.css">\n</head>')
     html = replace(html, '<script src="/app.js', '<script src="/listings.js"></script>\n    '
                    '<script src="/directory.js"></script>\n    <script src="/media.js"></script>\n    '
-                   '<script src="/save.js"></script>\n    <script src="/player.js"></script>\n    <script src="/app.js')
+                   '<script src="/save.js"></script>\n    <script src="/episode-players.js"></script>\n    '
+                   '<script src="/player.js"></script>\n    <script src="/app.js')
 
     html = re.sub(r'''onclick="copyToClipboard\('([a-zA-Z0-9]+)', this\)"''', r'data-copy="\1"', html)
 

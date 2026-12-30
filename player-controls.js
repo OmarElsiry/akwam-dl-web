@@ -505,7 +505,7 @@ const PlayerControls = (() => {
         video.controls = false;
         const frame = requestAnimationFrame(() => {
             const focused = document.activeElement;
-            if (stage.isConnected && (focused === document.body || focused.id === 'closeModal')) {
+            if (stage.isConnected && (focused === stage || focused === document.body || focused.id === 'closeModal')) {
                 play.focus({preventScroll:true});
             }
         });

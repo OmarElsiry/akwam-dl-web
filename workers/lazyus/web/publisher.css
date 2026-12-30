@@ -93,3 +93,72 @@ a.publisher-play { text-decoration: none; }
     .publisher-file > .btn-sm { flex: 1 1 auto; padding-inline: 10px; }
     .publisher-file .publisher-save { flex-basis: 100%; }
 }
+
+/* Keep the chapter navigation and the selected provider's controls compact. */
+.modal-wide:has(.episode-player:not(.has-player)) { width: min(100%, 670px); }
+.guide-navigation .guide-chapter { margin: 0; font-weight: 650; }
+.episode-player { display: grid; gap: 12px; align-items: start; }
+.episode-main, .episode-side { min-width: 0; }
+.episode-main .publisher-video { margin: 0; }
+.episode-bar, .episode-provider-head, .episode-options, .episode-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.episode-bar { justify-content: space-between; margin-top: 10px; }
+.episode-bar .episode-next { min-height: 44px; flex: none; }
+.episode-now { min-width: 0; font-size: 14px; font-weight: 620; overflow-wrap: anywhere; }
+.episode-main .publisher-failed button { min-height: 44px; }
+.episode-auto {
+    width: 100%; max-width: none; min-height: 50px; text-align: start;
+    padding-inline: 14px; gap: 9px; font-weight: 700; font-size: 15px;
+}
+.episode-auto bdi { margin-inline-start: auto; text-align: end; font-weight: 550; font-size: 13px; }
+.episode-auto:disabled { background: var(--raised); color: var(--muted); opacity: 1; }
+.episode-heading { justify-content: space-between; font-size: 16px; min-height: 32px; margin-bottom: 4px; }
+.episode-auto:not([hidden]) + .episode-heading { margin-top: 16px; }
+.episode-status, .episode-provider-head > span { font-size: 12px; font-weight: 480; color: var(--muted); }
+.episode-providers { border-block: 1px solid var(--line); }
+.episode-provider { padding-bottom: 12px; }
+.episode-provider-head { min-height: 44px; }
+.episode-provider-head bdi { font-size: 14px; font-weight: 670; overflow-wrap: anywhere; }
+.episode-provider-head .fav-toggle:not(.hero-save) { margin-inline-start: auto; width: 44px; height: 44px; }
+.episode-options { flex-wrap: wrap; }
+.episode-options .btn-sm { min-height: 44px; }
+.episode-option {
+    display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center;
+    gap: 5px; padding: 9px 12px; background: var(--raised);
+    border: 1px solid var(--line); border-radius: 9px;
+    min-height: 44px; min-width: 0; max-width: 100%; font-size: 14px; font-weight: 610;
+    line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+    transition-property: border-color;
+}
+.episode-option .icon { color: var(--accent); width: 15px; height: 15px; }
+.episode-option:is(:hover,:focus-visible) { border-color: var(--accent); }
+.episode-option[aria-pressed=true] { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+.episode-option[aria-pressed=true] .icon { color: currentColor; }
+.episode-outcome:empty { display: none; }
+.episode-outcome { font-weight: 580; font-size: 12px; }
+.episode-option.failed .episode-outcome { color: #ffb7a7; }
+.episode-files .publisher-downloads { border: none; padding-top: 0; margin-top: 6px; }
+.episode-side > .publisher-actions { margin-top: 6px; }
+.episode-side > .publisher-actions .btn-sm { min-height: 44px; }
+@media (min-width: 910px) {
+    .episode-player.has-player { grid-template-columns: minmax(0, 1fr) minmax(310px, 34%); gap: 20px; }
+    .episode-player.has-player .episode-main { position: sticky; top: 0; }
+    .modal-cinema .episode-player.has-player { display: block; }
+    .modal-cinema .episode-player.has-player .episode-main { position: static; margin-bottom: 12px; }
+}
+@media (max-width: 500px) {
+    .guide-navigation { margin-bottom: 10px; }
+    .episode-option { font-size: 13px; padding-inline: 10px; }
+    .episode-auto { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; }
+    .episode-auto .icon { grid-row: 1 / 3; }
+    .episode-auto bdi { margin: 0; text-align: start; }
+    .episode-now { font-size: 13px; }
+    .episode-main .publisher-video { border-radius: 9px; }
+}
+@media (max-width: 400px) {
+    .guide-navigation .btn-sm { min-width: 44px; }
+    .guide-navigation .btn-sm span { display: none; }
+}

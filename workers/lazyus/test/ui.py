@@ -62,8 +62,9 @@ def check_external_players(page):
     # instead of a video. No iframe request should reach them, even on retry.
     separate = ['mp5.okhd.site', 'rty1.film77.xyz', 'vidspeed.org', 'vidoba.org',
                 'mp4plus.org', 'anafast.org', 'voe.sx']
-    mirrors = ['upzur.com', 'other.example', 'third.example', 'fourth.example', 'fifth.example']
+    mirrors = ['upzur.com', 'other.example', 'third.example', 'fourth.example', 'fifth.example', 'sixth.example']
     servers = separate + mirrors[1:] + mirrors[:1]
+    removed = []
     requests = []
     item = dict(name='Fixture S02E01', source='wecima', type='episode', url=TITLES['wecima'])
 
@@ -71,8 +72,9 @@ def check_external_players(page):
         u = urlparse(route.request.url)
         if u.path == '/catalogue/wecima/title' and u.hostname == HOST:
             html = ''.join(f'<li data-embed="https://{host}/embed-s2e1"></li>' for host in servers)
-            return route.fulfill(json={'page':{'html':f'<ul class="list_servers">{html}</ul>'}})
-        if u.hostname in separate + mirrors:
+            return route.fulfill(json={'page':{'html':f'<ul class="list_servers">{html}</ul>',
+                                               'removedPlayers':removed}})
+        if u.hostname in servers:
             requests.append(u.hostname)
             return route.fulfill(content_type='text/html', body='<p>Player fixture</p>')
         route.fallback()
@@ -117,7 +119,30 @@ def check_external_players(page):
         expect(page.locator('.publisher-external a:focus')).to_be_visible()
         page.locator('#closeModal').click()
 
+        # Skip the expired listings and follow detectable errors past four attempts.
+        dead = ['vidaraa.cc', 'uqload.is', 'dhtpre.com']
+        removed = [f'https://{host}/embed-s2e1' for host in dead]
+        servers = dead + mirrors[1:] + ['rubyvidhub.com']
+        remaining = servers[len(dead):]
+        requests.clear()
+        page.evaluate("item => PublicPlayer.open({...item, type:'movie'}, true)", item)
+        expect(selector.locator('option')).to_have_text(remaining)
+        for host in remaining[:-1]:
+            expect(frame).to_have_attribute('src', f'https://{host}/embed-s2e1')
+            expect(page.frame_locator('iframe.publisher-frame').locator('p')).to_have_text('Player fixture')
+            stale = frame.element_handle()
+            frame.dispatch_event('error')
+            stale.evaluate("el => el.dispatchEvent(new Event('error'))")
+        expect(selector.locator('option:checked')).to_have_text('rubyvidhub.com')
+        expect(page.frame_locator('iframe.publisher-frame').locator('p')).to_have_text('Player fixture')
+        assert requests == remaining
+        frame.dispatch_event('error')
+        expect(page.locator('.publisher-failed')).to_be_visible()
+        assert requests == remaining
+        page.locator('#closeModal').click()
+
         servers = separate
+        removed = []
         page.evaluate("item => PublicPlayer.open(item, true)", item)
         expect(page.locator('.publisher-external[open] a').first).to_be_visible()
         expect(page.locator('.publisher-play, .publisher-frame, .publisher-next, .publisher-failed')).to_have_count(0)
@@ -396,18 +421,19 @@ def check(browser, width, film):
         page.mouse.click(bounds['x'] + bounds['width']/2, bounds['y'] + bounds['height']/2)
         expect(page.locator('.guide-season')).to_have_value('1')
         expect(page.locator('.guide-head .rating-detail')).to_have_text(RATINGS['tt11198330'])
-        expect(page.locator('.guide-episode').first).to_contain_text('Episode 1')
-        expect(page.locator('.guide-episode').first).to_contain_text('EgyDead')
+        expect(page.locator('.guide-episode').first).to_have_accessible_name('Episode 1')
         page.locator('.guide-episode').first.click()
-        if page.locator('.guide-choices').count():
-            page.locator('.guide-choices [data-source=egydead]').click()
-        expect(page.locator('.publisher-play')).to_be_visible()
+        # An indexed but expired playlist has only a catalogue destination.
+        egydead = page.locator('.episode-provider[data-source=egydead]')
+        expect(egydead).to_have_accessible_name('EgyDead')
+        expect(egydead).to_contain_text('Playlist unavailable')
         assert loads == []
-        expect(page.locator('button.publisher-play')).to_contain_text('Watch on EgyDead')
-        link = page.locator('a.publisher-source')
+        expect(egydead.locator('.episode-option')).to_have_count(0)
+        link = egydead.locator('.episode-options a')
+        expect(link).to_be_visible()
         assert '/season/1/episode/1' in link.get_attribute('href')
-        assert link.get_attribute('rel') == 'noreferrer'
-        assert page.locator('a[href^="https://egybestvid.com/embed-"]').count() == 1
+        assert link.get_attribute('rel') == 'noopener noreferrer'
+        assert page.locator('a[href^="https://egybestvid.com/embed-"]').count() == 0
         expect(page.locator('.publisher-frame')).to_have_count(0)
         page.locator('#modalBackBtn').click()
         expect(page.locator('.guide-season')).to_have_value('1')

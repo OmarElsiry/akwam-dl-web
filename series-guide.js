@@ -46,6 +46,18 @@ const SeriesGuide = (() => {
         const seasons = new Map(), providers = new Map(), tasks = new Map();
         const hasLater = [...entry.seasons].some(n => n > 1);
         const ordinary = hasLater ? null : 1;
+        // A search hit can omit the season while a publisher's episode tab
+        // identifies it explicitly. Only use that evidence for the same URL.
+        const confirmed = new Map();
+        for (const [url, data] of responses) {
+            if (data.currentSeason != null) confirmed.set(url, data.currentSeason);
+            for (const ep of data.episodes || []) {
+                if (ep.seasonNumber != null) confirmed.set(ep.url, ep.seasonNumber);
+            }
+            for (const part of data.seasons || []) {
+                if (part.number != null) for (const ep of part.episodes || []) confirmed.set(ep.url, part.number);
+            }
+        }
         function season(n) {
             if (!seasons.has(n)) seasons.set(n, new Map());
             return seasons.get(n);
@@ -58,7 +70,9 @@ const SeriesGuide = (() => {
             const s = numeric(ep.seasonNumber) ?? numeric(ep.season_number) ??
                 SearchTitles.numbers(ep.name).season ?? fallback;
             const episodes = season(s);
-            const key = number == null ? url : String(number);
+            // Two unconfirmed seasons can both have an episode 1. Don't
+            // silently switch between them in automatic playback.
+            const key = number == null ? url : s == null ? sourceKey(parent) + ':' + number : String(number);
             if (!episodes.has(key)) episodes.set(key, {key, number, choices:new Map()});
             const row = episodes.get(key);
             const dubbed = parent.dubbed || /مدبلج/.test(ep.name);
@@ -97,7 +111,7 @@ const SeriesGuide = (() => {
         const probes = new Map();
         for (const raw of entry.group) {
             const meta = SearchTitles.parsed(raw);
-            const s = entry.seasonByItem.get(raw) ?? null;
+            const s = entry.seasonByItem.get(raw) ?? confirmed.get(raw.url) ?? null;
             const isEpisode = raw.type === 'episode' || meta.episode != null;
             const item = {...raw, type:isEpisode ? 'episode' : raw.type, dubbed:meta.lang === 'dubbed', seasonNumber:s,
                 number:meta.episode ?? numeric(raw.number)};
@@ -149,8 +163,12 @@ const SeriesGuide = (() => {
                 while (!signal.aborted && queue.length) {
                     const source = queue.shift();
                     const request = new AbortController();
-                    const stop = () => request.abort();
-                    const timer = setTimeout(stop, 10000);
+                    // Back can reopen the guide before the cancelled fetch settles.
+                    const stop = () => {
+                        queue.unshift(source);
+                        request.abort();
+                    };
+                    const timer = setTimeout(() => request.abort(), 10000);
                     signal.addEventListener('abort',stop,{once:true});
                     try {
                         const matches = await PublicDirectory.search(source, name, 'series', request.signal);
@@ -162,7 +180,6 @@ const SeriesGuide = (() => {
                     finally {
                         clearTimeout(timer);
                         signal.removeEventListener('abort',stop);
-                        if (signal.aborted) queue.unshift(source);
                     }
                 }
             }
@@ -181,6 +198,7 @@ const SeriesGuide = (() => {
         openModal(entry.title);
         const controller = active = new AbortController();
         const signal = controller.signal;
+        const hasEpisodePicker = typeof PublicPlayer !== 'undefined';
         const responses = view.responses ||= new Map();
         const running = new Map(), failed = new Set();
         const requested = SearchTitles.numbers(state.view === 'search' ? state.query : '');
@@ -193,7 +211,8 @@ const SeriesGuide = (() => {
         const overview = node('div', 'guide-meta');
         const info = node('div', 'guide-info');
         const count = node('span', 'guide-count');
-        const providerToggle = node('button','guide-catalogues');
+        const providerToggle = node('button','guide-catalogues',tr('Source pages','صفحات المصادر'));
+        providerToggle.insertAdjacentHTML('beforeend', icon('next'));
         const sourceList = node('div','guide-links');
         sourceList.hidden = true;
         sourceList.id = 'guide-links';
@@ -210,7 +229,7 @@ const SeriesGuide = (() => {
         }
         const art = entry.art || artwork.get('akwam') || artwork.values().next().value;
         if (art) top.append(poster(art, [...artwork.values()].filter(hit => hit !== art).slice(0, 2)));
-        top.append(overview, providerToggle);
+        top.append(overview);
         const toolbar = node('div','guide-toolbar');
         const selector = node('select','guide-season');
         selector.setAttribute('aria-label', tr('Season','الموسم'));
@@ -230,10 +249,11 @@ const SeriesGuide = (() => {
         const list = node('div','guide-list');
         const pages = node('nav','');
         const downloads = node('div', 'guide-downloads');
-        box.append(top, sourceList, toolbar, line, list, pages, downloads);
+        box.append(top, toolbar, line, list, pages, providerToggle, sourceList, downloads);
         dom.modalList.append(box);
         let data, rows = [], automatic = !Object.hasOwn(view, 'season');
-        const current = () => !signal.aborted && box.isConnected;
+        let playing;
+        const current = () => !signal.aborted && (box.isConnected || playing?.nav.isConnected);
         const visible = () => {
             const value = SearchTitles.fold(filter.value);
             if (!value) return rows;
@@ -278,19 +298,28 @@ const SeriesGuide = (() => {
             return result;
         }
         function launch(row, item) {
-            view.focus = row.key;
-            view.expanded = row.items.length > 1 ? row.key : null;
-            if (typeof PublicPlayer === 'undefined') {
+            view.focus = view.expanded = row.key;
+            if (!hasEpisodePicker) {
                 openOriginal(item);
                 return;
             }
+            // The guide and its in-flight lookups live across this transition.
+            // The previous player's requests still stop on every episode change.
             state.modalHistory = [back];
-            let known = entry.group;
-            PublicPlayer.open(item, false, container => {
-                const nav = node('div', 'guide-navigation');
-                const chapter = node('div', 'guide-chapter');
-                const player = state.activeItem;
-                const jump = target => {
+            active = null;
+            let picker;
+            try { picker = PublicPlayer.episode(item); }
+            finally { active = controller; }
+            const nav = node('div', 'guide-navigation');
+            const chapter = node('span', 'guide-chapter');
+            const add = (step, name, arrow) => {
+                const button = node('button', 'btn-secondary btn-sm');
+                button.innerHTML = icon(arrow);
+                button.append(node('span','',name));
+                button.setAttribute('aria-label', name);
+                button.onclick = () => {
+                    const target = rows[rows.findIndex(r => r.key === view.focus) + step];
+                    if (!target) return;
                     view.filter = '';
                     view.page = Math.floor(rows.indexOf(target) / titlesPerPage) + 1;
                     const same = target.choices.get(sourceKey(item));
@@ -298,73 +327,43 @@ const SeriesGuide = (() => {
                     view.focus = view.expanded = target.key;
                     back();
                 };
-                const add = (step, name, arrow) => {
-                    const button = node('button', 'btn-secondary btn-sm');
-                    button.innerHTML = icon(arrow);
-                    button.append(name);
-                    button.onclick = () => jump(rows[rows.indexOf(row) + step]);
-                    return button;
-                };
-                const previous = add(-1, tr('Previous','السابقة'), 'back');
-                const next = add(1, tr('Next','التالية'), 'next');
-                const sources = node('select','');
-                const only = node('span','',sourceName(item));
-                sources.setAttribute('aria-label',tr('Episode source','مصدر الحلقة'));
-                sources.onchange = () => launch(row, row.items[sources.selectedIndex]);
-                nav.append(previous, only, next);
-                function showChapter() {
-                    const index = rows.indexOf(row);
-                    previous.disabled = index === 0;
-                    next.disabled = index === rows.length - 1;
-                    chapter.textContent = seasonLabel(view.season) + ' · ' + row.label;
-                    if (row.items.length > 1) {
-                        only.replaceWith(sources);
-                        sources.replaceChildren(...row.items.map((option,i) =>
-                            new Option(sourceName(option), i, false, option === item)));
-                    } else {
-                        sources.replaceWith(only);
-                    }
+                return button;
+            };
+            const previous = add(-1, tr('Previous','السابقة'), 'back');
+            const next = add(1, tr('Next','التالية'), 'next');
+            nav.append(previous, chapter, next);
+            dom.modalList.prepend(nav);
+            playing = {nav, url:item.url, update() {
+                const index = rows.findIndex(r => r.key === view.focus);
+                const episode = rows[index];
+                // Follow late season confirmation by the exact episode URL.
+                const match = episode?.items.find(option => option.url === item.url);
+                previous.disabled = !match || index === 0;
+                next.disabled = !match || index === rows.length - 1;
+                if (match) {
+                    chapter.textContent = seasonLabel(view.season) + ' · ' + episode.label;
+                    dom.modalTitle.textContent = entry.title;
                 }
-                // A slow search can confirm a provisional season after Play.
-                // Only update controls for the very same episode URL. Keep
-                // the media element, playback position and provider intact.
-                function reconcile() {
-                    if (entry.group === known || state.activeItem !== player) return;
-                    known = entry.group;
-                    const updated = collect(entry, responses);
-                    const season = entry.seasonByItem.get(view.unconfirmed) ?? view.season;
-                    const current = updated.seasons.get(season)?.get(row.key);
-                    const choice = current?.choices.get(sourceKey(item));
-                    if (choice?.url !== item.url) return;
-                    view.season = season;
-                    rows = seasonRows(updated, season);
-                    row = current;
-                    item = choice;
-                    player.name = dom.modalTitle.textContent = item.name;
-                    player.searchQuery = item.searchQuery;
-                    showChapter();
-                }
-                showChapter();
-                container.prepend(chapter,nav);
-                if (entry === state.openResult) {
-                    entry.refresh = reconcile;
-                    reconcile();
-                }
-            });
+                picker.update(match || item, responses.get(item.url), running.has(item.url));
+            }};
+            entry.refresh = refresh;
+            playing.update();
         }
         function drawEpisode(row) {
             const wrap = node('div','guide-row');
             const open = node('button','guide-episode');
             open.dataset.key = row.key;
-            const label = node('strong','',row.label);
             const names = row.items.map(sourceName);
-            const hint = node('bdi','guide-providers',names.slice(0,2).join(' · ') + (names.length>2 ? ' +' + (names.length-2) : ''));
+            const summary = names.slice(0,2).join(' · ') + (names.length > 2 ? ' +' + (names.length - 2) : '');
+            const hint = node('bdi','guide-providers',summary);
             hint.dir = 'ltr';
             hint.title = names.join(' · ');
-            open.append(label, hint);
-            open.insertAdjacentHTML('beforeend', icon(row.items.length > 1 ? 'next' : 'play'));
+            hint.setAttribute('aria-hidden','true');
+            open.append(node('strong','',row.label), hint);
+            const expand = row.items.length > 1;
+            open.insertAdjacentHTML('beforeend', icon(expand ? 'next' : 'play'));
             wrap.append(open);
-            if (row.items.length > 1) {
+            if (expand) {
                 open.setAttribute('aria-expanded', String(view.expanded === row.key));
                 if (view.expanded === row.key) {
                     const choices = node('div', 'guide-choices');
@@ -383,7 +382,7 @@ const SeriesGuide = (() => {
             }
             open.onclick = () => {
                 automatic = false;
-                if (row.items.length === 1) return launch(row, row.items[0]);
+                if (!expand) return launch(row, row.items[0]);
                 view.expanded = view.expanded === row.key ? null : row.key;
                 renderRows();
                 focusEpisode(row.key);
@@ -423,7 +422,7 @@ const SeriesGuide = (() => {
             status.textContent = (rows.length ? total + tr(n === 1 ? ' episode' : ' episodes', n > 2 && n < 11 ? ' حلقات' : ' حلقة') : '') +
                 (loading ? (rows.length ? ' · ' : '') + tr('Checking sources…','بنراجع المصادر…') :
                  rows.length ? '' : unavailable ? tr('This season is unavailable. Choose another season.','الموسم ده مش متاح. اختار موسم تاني.') :
-                     tr('No episode list yet. Open a source above.','قائمة الحلقات مش متاحة. اختار مصدر من فوق.'));
+                     tr('No episode list yet. Check the source pages below.','قائمة الحلقات مش متاحة. شوف صفحات المصادر تحت.'));
             retry.hidden = !!running.size || !data.tasks.some(task => failed.has(task.item.url) &&
                 (task.season == null || task.season === view.season));
         }
@@ -438,9 +437,6 @@ const SeriesGuide = (() => {
             }
             const providers = [...data.providers.values()].map(hits => hits.sort((a,b) => rank(a)-rank(b) ||
                 byNumber(a.seasonNumber,b.seasonNumber) || byNumber(a.number,b.number))[0]).sort(order);
-            const n = entry.providers.size;
-            providerToggle.textContent = n + tr(n === 1 ? ' source' : ' sources', n>2 && n<11 ? ' مصادر' : ' مصدر');
-            providerToggle.insertAdjacentHTML('beforeend', icon('next'));
             const links = providers.map(item => {
                 const line = node('div','choice');
                 const source = node('button','list-item');
@@ -516,6 +512,17 @@ const SeriesGuide = (() => {
             if (automatic || (!data.seasons.has(view.season) && view.season !== requested.season)) {
                 view.season = requested.season ?? available.find(n => n > 0) ?? available[0];
             }
+            if (playing) {
+                // The same episode may move out of "Other episodes" when
+                // its tab arrives. Never follow just a matching number.
+                for (const [season, episodes] of data.seasons) {
+                    const row = [...episodes.values()].find(r => [...r.choices.values()].some(c => c.url === playing.url));
+                    if (!row) continue;
+                    view.season = season;
+                    view.focus = view.expanded = row.key;
+                    break;
+                }
+            }
             // Stop looking up an unselected season. Top-level catalogue
             // entries remain useful for finding the other season numbers.
             const tasks = data.tasks.filter(task => task.season == null || task.season === view.season);
@@ -529,6 +536,8 @@ const SeriesGuide = (() => {
                 if (running.size >= 2) break;
                 if (!running.has(task.item.url) && !failed.has(task.item.url)) load(task);
             }
+            rows = seasonRows(data, view.season);
+            if (playing) return playing.update();
             dom.modalTitle.textContent = entry.title;
             filmRatings.add(info, {name:entry.title, type:'series', year:entry.year}, 'detail');
             const n = available.length;
@@ -543,7 +552,6 @@ const SeriesGuide = (() => {
             }
             selector.value = String(view.season ?? '');
             toolbar.hidden = !available.length;
-            rows = seasonRows(data, view.season);
             const previous = document.activeElement;
             const saved = (sourceList.contains(previous) || downloads.contains(previous)) &&
                 (previous.dataset.url || previous.textContent);

@@ -1,5 +1,39 @@
 # Lazyus production checks
 
+## Episode player tasks · 30 December 2026
+
+The report came from the [Series page](https://lazyus.pages.dev/?view=series) with *Dexter: Resurrection*, season 1, episode 1. The checks below cover the local Pages build. Publishing is separate.
+
+- [x] Trace why only FaselHD appears. Compare the season picker, the episode lists and the matching title from each catalogue.
+- [x] Test every player found for this episode. Record confirmed playback separately from a loaded page, an error and an inconclusive result.
+- [x] Keep matching sources together when the first catalogue responds early, including a first season identified by its URL. Keep other seasons, remakes and language editions distinct.
+- [x] Show matching players together and let the viewer choose one directly. Offer an automatic choice that prioritizes direct video and recovers from failure.
+- [x] Show the provider, host or file type, quality and published file size at selection time. Leave unavailable information unclaimed.
+- [x] Make failures recoverable in place. Keep navigation, sharing, saving, downloads and Back attached to the right episode.
+- [x] Check narrow phones, desktop, Arabic, English and keyboard navigation. Test delayed responses, broken players, changes of episode and cancellation.
+
+Opening the original player stopped unfinished provider searches. Akwam's first-season name omitted the season number, and a colon hid matching results on two other catalogues. The original FaselHD chooser also stopped after three players.
+
+### Live sample for season 1, episode 1
+
+| Source | Player or quality | Browser observation |
+| --- | --- | --- |
+| Shahid4u | 720p, size unpublished | Played and continued after seeking to 1:32. The automatic choice selected this stream. |
+| Akwam | 720p · 420.3 MB | Played. Switching from Shahid4u while paused at 1:34 preserved the position and pause state. Playback continued on resume. |
+| Akwam | 1080p · 793.1 MB | Decoded video and started playing, with substantial buffering. |
+| Shahid4u | Embedded player | Redirected to the host's home page. The picker uses the direct stream when both are listed. |
+| FaselHD | vidara.to | Returned 404. The new picker omitted this link after checking the page. |
+| FaselHD | uqload.is | Stayed on the Play prompt. Playback unconfirmed. |
+| FaselHD | lulustream.com | Blank frame. Playback unconfirmed. |
+| FaselHD | mxdrop.sx | An overlay obscured the player. Playback unconfirmed. |
+| FaselHD | dood.yt | Blank frame. Playback unconfirmed. |
+
+Royal Drama returned no usable player. Wecima returned a different season and EgyDead search was unavailable during this check. These are short playback and seek checks of one episode. Availability can change by host, browser and location.
+
+The [offline tests](workers/lazyus/test/episodes.py) use generated media and delayed catalogue responses. They cover 320, 375, 540, 768 and 1440 px widths in Chromium and Firefox. The 540 px case uses the reported 781 px height.
+
+## Sharing and release
+
 Share the [Cloudflare Pages site](https://lazyus.pages.dev/) directly. The [Vercel homepage](https://lazyus.vercel.app/) redirects through the previous Worker. Use [Move library](https://lazyus.vercel.app/?transfer=1) in the browser where titles were saved to import them into Pages. See [Cloudflare checks and deployment](workers/lazyus/README.md) for the release process.
 
 ## Vercel redirect and usage checks

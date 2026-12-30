@@ -601,7 +601,7 @@ select, .library-filter, .episode-filter-input, .links-box {
 .guide-meta { min-width: 0; flex: 1; font-size: 14px; font-weight: 600; }
 .guide-info .rating { margin-bottom: 5px; font-size: 13px; }
 .guide-catalogues, .guide-retry { color: var(--accent); font-size: 14px; font-weight: 600; min-height: 42px; }
-.guide-catalogues { flex: none; gap: 4px; }
+.guide-catalogues { gap: 4px; margin-top: 10px; }
 .guide-catalogues .icon, .guide-episode .icon { width: 16px; height: 16px; flex: none; color: var(--accent); }
 .guide-catalogues .icon, .guide-episode[aria-expanded] .icon { transform: rotate(90deg); }
 .guide-catalogues[aria-expanded=true] .icon, .guide-episode[aria-expanded=true] .icon { transform: rotate(-90deg); }
@@ -610,7 +610,7 @@ select, .library-filter, .episode-filter-input, .links-box {
 .guide-destination small { font-size: 12px; color: var(--muted); }
 .guide-chapter { text-align: center; margin-bottom: 8px; font-size: 14px; font-weight: 600; }
 .guide-links .list-item, .guide-choices .list-item { min-height: 44px; padding: 9px 12px; font-size: 14px; }
-.guide-toolbar > :is(select,input), .guide-navigation select {
+.guide-toolbar > :is(select,input) {
     min-height: 44px; font-size: 14px; min-width: 0; color: var(--light); border-radius: 9px;
 }
 .guide-season { flex: 1; font-weight: 650; }
@@ -619,7 +619,7 @@ select, .library-filter, .episode-filter-input, .links-box {
 .guide-row { background: #1e222b; border: 1px solid transparent; border-radius: 10px; }
 .guide-row + .guide-row { margin-top: 6px; }
 .guide-row:has(.guide-episode[aria-expanded=true]) { border-color: #ffb44185; }
-.guide-episode { padding: 13px 14px; width: 100%; min-height: 52px; border-radius: inherit; text-align: start; }
+.guide-episode { justify-content: space-between; padding: 13px 14px; width: 100%; min-height: 52px; border-radius: inherit; text-align: start; }
 .guide-episode:hover, .guide-episode[aria-expanded=true] { background: var(--raised); }
 .guide-episode strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .guide-providers { flex: 1; text-align: right; min-width: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
@@ -633,7 +633,7 @@ select, .library-filter, .episode-filter-input, .links-box {
 .guide-downloads .season-button { font-size: 13px; min-height: 44px; }
 .guide-list + .pagination { margin: 15px auto; }
 .guide-navigation { justify-content: space-between; margin-bottom: 15px; }
-.guide-navigation > :is(select,span) { font-size: 14px; min-width: 0; text-align: center; }
+.guide-navigation > span { font-size: 14px; min-width: 0; text-align: center; }
 .guide-navigation .btn-sm { flex: none; min-height: 44px; }
 .guide-navigation .btn-sm:last-child .icon { order: 1; }
 [dir=rtl] .guide-navigation .icon { transform: scaleX(-1); }
@@ -647,7 +647,6 @@ select, .library-filter, .episode-filter-input, .links-box {
     .guide-episode strong { font-size: 14px; }
     .guide-providers { font-size: 12px; }
     .guide-navigation .btn-sm { font-size: 13px; padding-inline: 9px; gap: 3px; }
-    .guide-navigation select { padding-inline: 5px; }
 }
 
 

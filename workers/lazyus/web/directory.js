@@ -90,7 +90,9 @@ const PublicDirectory = (() => {
         });
         if (!r.ok) throw Object.assign(new Error('Catalogue unavailable'), {status:r.status});
         const {page, updated} = await r.json();
-        return {page:typeof page.html === 'string' ? Object.assign(template(page.html), {players:page.players || []}) : page, updated};
+        return {page:typeof page.html === 'string' ? Object.assign(template(page.html), {
+            players:page.players || [], removedPlayers:new Set(page.removedPlayers || [])
+        }) : page, updated};
     }
     const clean = text => (text || '').trim().replace(/\s+/g, ' ').slice(0, 240);
     const yearOf = text => String(text || '').match(/(?:19|20)\d\d/)?.[0] || '';
@@ -260,11 +262,22 @@ const PublicDirectory = (() => {
             const name = normalize(item.name + ' ' + (item.year || ''));
             return terms.every(word => name.includes(word));
         }) : [];
-        let result = await request(source, 'search', source === 'akwam' ? {q,type} : {q}, signal)
-            .then(({page}) => cards(source, page, 'search')).catch(error => {
-                if (!local.length) throw error;
-                return [];
-            });
+        // These catalogues can return different seasons for the same title
+        // with and without a colon. Only add exact matches from the second query.
+        const plain = q.replace(/\s*[:：]+\s*/g, ' ').trim();
+        const alternate = plain && plain !== q && ['sahid4u','royaldrama'].includes(source);
+        const lookup = term => request(source, 'search', source === 'akwam' ? {q:term,type} : {q:term}, signal)
+            .then(({page}) => cards(source, page, 'search'));
+        const [primary, secondary] = await Promise.allSettled((alternate ? [q, plain] : [q]).map(lookup));
+        if (!local.length && primary.status === 'rejected' && !secondary?.value) throw primary.reason;
+        let result = primary.value || [];
+        if (secondary?.value) {
+            const exact = SearchTitles.fold(plain);
+            result.push(...secondary.value.filter(item => {
+                const {key, year} = SearchTitles.parsed(item);
+                return key === exact || key + ' ' + year === exact;
+            }));
+        }
         if (source === 'faselhd' && result.length === 0 && terms.length > 1) {
             const word = [...terms].sort((a,b) => b.length - a.length)[0];
             if (word.length >= 3) {

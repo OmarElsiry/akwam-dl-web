@@ -3,9 +3,22 @@ const PublicPlayer = (() => {
     const {url, title, request, index, clean, template} = PublicDirectory;
     const label = (node, text) => node.getAttribute('title') || node.getAttribute('aria-label') || clean(node.textContent) || text;
     const empty = () => ({servers:[], downloads:[], episodes:[], seasons:[]});
+    const fileSize = text => SearchTitles.digits(text).replace(/٫/g,'.')
+        .match(/(?:^|[^\d,.])(\d+(?:[.,]\d+)*\s*(?:GB|MB|KB|GiB|MiB|KiB))\b/i)?.[1] || '';
+    const qualityFor = text => Downloads.resolution(SearchTitles.digits(text));
+    const sizeFor = (entry, data) => entry.size ||
+        data.downloads.find(d => d.url === entry.url.replace('/watch/', '/download/'))?.size || '';
     function push(list, raw, base, name, size = '') {
         const href = url(raw, base);
-        if (!href || list.some(row => row.url === href) || list.length >= 24) return;
+        if (!href) return;
+        const existing = list.find(row => row.url === href);
+        if (existing) {
+            // A second listing of the same URL may have a more useful label.
+            existing.size ||= size;
+            if (qualityFor(name) && !qualityFor(existing.name)) existing.name = clean(name).slice(0, 50);
+            return;
+        }
+        if (list.length >= 24) return;
         const u = new URL(href);
         if (/(^|\.)(?:strmup\.cc|doubleclick\.net|googlesyndication\.com)$/.test(u.hostname)) return;
         list.push({url:href, name:clean(name).slice(0, 50) || u.hostname.replace(/^www\./,''), size});
@@ -83,12 +96,26 @@ const PublicPlayer = (() => {
         };
         const groups = new Map();
         const seen = new Set(data.episodes.map(ep => ep.url));
+        const tabs = [...root.querySelectorAll('.tablinks[onclick], [aria-controls]')];
+        function seasonOf(node, text) {
+            const toggle = tabs.find(a => a.getAttribute('aria-controls') === node.id ||
+                (a.getAttribute('onclick') || '').includes("'" + node.id + "'"));
+            const name = clean(toggle?.textContent);
+            const id = node.id.match(/^season-(\d{1,3})$/i);
+            const number = SearchTitles.labelNumber(name) ?? SearchTitles.numbers(text).season ??
+                (id ? Number(id[1]) : null);
+            return {name, number};
+        }
         for (const anchor of root.querySelectorAll(episodeSelectors[source])) {
             const href = title(source, anchor.getAttribute('href'));
-            if (!href || href === item.url || seen.has(href)) continue;
+            if (!href || seen.has(href)) continue;
             seen.add(href);
             const parent = anchor.closest('[id^="season-"], .tabcontent');
             const text = clean(anchor.querySelector('.episode, h2')?.textContent || label(anchor, tr('Episode','حلقة')));
+            if (href === item.url) {
+                if (parent) data.currentSeason = seasonOf(parent, text).number;
+                continue;
+            }
             const number = episodeNumber(text, href);
             const row = {name:text || tr('Episode','حلقة'), url:href, source, type:'episode', number};
             data.episodes.push(row);
@@ -98,15 +125,9 @@ const PublicPlayer = (() => {
             }
         }
         if (groups.size) {
-            const tabs = [...root.querySelectorAll('.tablinks[onclick], [aria-controls]')];
             for (const [node, episodes] of groups) {
                 orderEpisodes(episodes);
-                const toggle = tabs.find(a =>
-                    a.getAttribute('aria-controls') === node.id || (a.getAttribute('onclick') || '').includes("'" + node.id + "'"));
-                const name = clean(toggle?.textContent);
-                const id = node.id.match(/^season-(\d{1,3})$/i);
-                const explicit = SearchTitles.labelNumber(name) ?? SearchTitles.numbers(episodes[0].name).season ??
-                    (id ? Number(id[1]) : null);
+                const {name, number:explicit} = seasonOf(node, episodes[0].name);
                 if (groups.size === 1) {
                     if (explicit != null) episodes.forEach(ep => { ep.seasonNumber = explicit; });
                 } else {
@@ -127,8 +148,10 @@ const PublicPlayer = (() => {
             if (!node.matches('a') && !node.closest(players)) continue;
             const href = url(node.getAttribute('src') || node.getAttribute('href'), item.url);
             if (!PublicMedia.direct(href) || source === 'akwam' && !PublicMedia.cdn(href)) continue;
-            const quality = Downloads.resolution(node.getAttribute('label') || node.getAttribute('size') || node.dataset.quality || href);
-            push(data.servers, href, item.url, (tr('Direct ','مباشر ') + quality).trim());
+            const quality = qualityFor(node.getAttribute('label') || node.dataset.quality || node.getAttribute('size')) ||
+                qualityFor(new URL(href).pathname);
+            push(data.servers, href, item.url, (tr('Direct ','مباشر ') + quality).trim(),
+                fileSize(node.dataset.size || node.textContent));
         }
         for (const player of root.players || []) push(data.servers, player, item.url);
         const embeds = '.WatchServersList [data-watch], .WatchServersList iframe[src], .list_servers [data-embed], ' +
@@ -136,23 +159,29 @@ const PublicPlayer = (() => {
         for (const node of root.querySelectorAll(embeds)) {
             let src = node.dataset.watch || node.dataset.embed || node.getAttribute('src') || '';
             if (src.startsWith('<')) src = template(src).querySelector('iframe[src]')?.getAttribute('src') || '';
-            if (/^(?:https:)?\/\//.test(src)) push(data.servers, src, item.url);
+            if (!/^(?:https:)?\/\//.test(src)) continue;
+            const href = url(src, item.url);
+            if (!href || root.removedPlayers?.has(href)) continue;
+            const host = new URL(href).hostname;
+            const quality = qualityFor(node.dataset.quality || node.title) || qualityFor(clean(node.textContent));
+            push(data.servers, href, item.url, quality ? host + ' · ' + quality : '',
+                fileSize(node.dataset.size || node.textContent));
         }
         if (source === 'akwam') {
-            const film = new URL(item.url).pathname.match(/^\/movie\/(\d+)\b/);
+            const work = new URL(item.url).pathname.match(/^\/(?:movie|episode)\/(\d+)\b/);
             for (const a of root.querySelectorAll('a[href]:not(.link-torrent)')) {
                 const href = url(a.getAttribute('href'), item.url);
                 if (!href) continue;
                 const u = new URL(href);
                 if (!/^(?:ak\.sv|akwam\.(?:ss|it|to))$/.test(u.hostname)) continue;
-                if (film && /^\/(?:watch|download)\//.test(u.pathname) &&
-                    u.pathname.split('/')[3] !== film[1]) continue;
+                if (work && /^\/(?:watch|download)\//.test(u.pathname) &&
+                    u.pathname.split('/')[3] !== work[1]) continue;
                 const panel = a.closest('[id^="tab-"]');
                 const tab = panel && [...root.querySelectorAll('a[href^="#tab-"]')].find(t => t.getAttribute('href') === '#' + panel.id);
-                const quality = clean(tab?.textContent || a.dataset.quality || a.textContent).match(/(?:\d{3,4}\s*p|4k)\b/i)?.[0] || '';
-                if (/^\/watch\/\d+/.test(u.pathname)) push(data.servers, href, item.url, 'Watch ' + quality);
+                const quality = qualityFor(tab?.textContent) || qualityFor(a.dataset.quality || clean(a.textContent));
+                const size = fileSize(a.dataset.size || a.textContent);
+                if (/^\/watch\/\d+/.test(u.pathname)) push(data.servers, href, item.url, 'Watch ' + quality, size);
                 if (/^\/(?:download|link)\/\d+/.test(u.pathname)) {
-                    const size = clean(a.textContent).match(/[\d,.]+\s*(?:GB|MB|KB)\b/i)?.[0] || '';
                     push(data.downloads, href, item.url, 'Download ' + quality, size);
                 }
             }
@@ -165,25 +194,44 @@ const PublicPlayer = (() => {
                 href = item.url.replace('/watch.php?', '/downloads.php?');
             }
             const name = clean(node.textContent);
-            push(data.downloads, href, item.url, name || tr('Download page','صفحة التحميل'));
+            const size = fileSize(node.dataset.size || name);
+            push(data.downloads, href, item.url, name || tr('Download page','صفحة التحميل'), size);
             if (PublicMedia.direct(href)) push(data.servers, href, item.url,
-                (tr('Direct ','مباشر ') + Downloads.resolution(name)).trim());
+                (tr('Direct ','مباشر ') + (qualityFor(node.dataset.quality) || qualityFor(name))).trim(), size);
         }
-        if (source === 'akwam' && !data.servers.length) {
-            for (const link of data.downloads.filter(d => PublicMedia.edition(d.url)))
-                push(data.servers, link.url, item.url, link.name.replace('Download', 'Watch'));
+        // The redundant Shahid4u wrapper can redirect to the host's home
+        // page. Prefer its published direct stream when both are available.
+        if (source === 'sahid4u' && data.servers.some(server => new URL(server.url).hostname === 'mycima-my.com' &&
+            PublicMedia.direct(server.url))) {
+            data.servers = data.servers.filter(server => {
+                const u = new URL(server.url);
+                return u.hostname !== 'mycima-my.com' || !u.searchParams.has('edn_player') || PublicMedia.direct(server.url);
+            });
+        }
+        if (source === 'akwam') {
+            for (const link of data.downloads.filter(d => PublicMedia.edition(d.url))) {
+                const watch = link.url.replace('/download/', '/watch/');
+                if (!data.servers.some(server => server.url === watch))
+                    push(data.servers, link.url, item.url, link.name.replace('Download', 'Watch'), link.size);
+            }
         }
     }
     // The live catalogue can return the same expired player as the release
     // index. A successful title request alone does not make an HLS choice usable.
-    async function checkMoviePlaylists(item, data, signal) {
-        if (item.type !== 'movie' || item.source !== 'egydead' || !signal) return data;
+    async function checkPlaylists(item, data, signal) {
+        if (!['movie','episode'].includes(item.type) || item.source !== 'egydead' || !signal) return data;
         const available = [];
         for (const server of data.servers) {
             const check = PublicMedia.edition(server.url) === 'egydead' ||
                 (PublicMedia.cdn(server.url) && PublicMedia.playlist(server.url));
-            if (!check || await PublicMedia.canOpenPlaylist(server, signal)) available.push(server);
-            else data.unavailable = true;
+            if (check) {
+                server.heights = await PublicMedia.playlistHeights(server, signal);
+                if (!server.heights) {
+                    data.unavailable = true;
+                    continue;
+                }
+            }
+            available.push(server);
         }
         data.servers = available;
         return data;
@@ -200,7 +248,7 @@ const PublicPlayer = (() => {
         const call = action => request(item.source, action, {url:value}, signal);
         try {
             const {page} = await call('title');
-            if (item.source === 'egydead') return checkMoviePlaylists(item, egydead(item, page), signal);
+            if (item.source === 'egydead') return checkPlaylists(item, egydead(item, page), catalogueOnly ? null : signal);
             const data = empty();
             readLinks(item, page, data);
             if (!catalogueOnly && !data.servers.length && (item.type !== 'series' || (!data.seasons.length && !data.episodes.length)) &&
@@ -220,7 +268,7 @@ const PublicPlayer = (() => {
             return data;
         } catch (error) {
             if (existing && error.status !== 410 && !signal?.aborted) {
-                return checkMoviePlaylists(item, fromIndex(item, existing), signal);
+                return checkPlaylists(item, fromIndex(item, existing), catalogueOnly ? null : signal);
             }
             throw error;
         }
@@ -288,10 +336,8 @@ const PublicPlayer = (() => {
         });
         for (const row of rows) {
             const same = rows.filter(other => other.height === row.height);
-            if (same.length < 2) continue;
-            const address = data.servers[row.value].url.replace('/watch/', '/download/');
-            const size = data.downloads.find(file => file.url === address)?.size;
-            row.label += ' · ' + (size || same.indexOf(row) + 1);
+            const size = sizeFor(data.servers[row.value], data);
+            if (size || same.length > 1) row.label += ' · ' + (size || same.indexOf(row) + 1);
         }
         return rows;
     }
@@ -492,7 +538,7 @@ const PublicPlayer = (() => {
             const page = new URL(link.url);
             const text = PublicMedia.edition(link.url) ? link.name.replace('Download', tr('Source page','صفحة المصدر')) :
                 page.pathname === '/downloads.php' ? tr('All download servers','كل خوادم التحميل') : link.name;
-            pages.append(external([text, link.size].filter(Boolean).join(' · '), link.url));
+            pages.append(external([text, !fileSize(text) && link.size].filter(Boolean).join(' · '), link.url));
         };
         links.forEach(add);
         box.append(summary, list, status, pages);
@@ -580,6 +626,78 @@ const PublicPlayer = (() => {
             }
         };
     }
+    // A second change can arrive during a catalogue request or before
+    // the replacement file has metadata. Keep the last usable time.
+    function capture(video, resume, manual) {
+        if (!video) return resume;
+        const time = video.readyState || video.currentTime ? video.currentTime : resume?.time || 0;
+        const paused = manual ? video.paused : !video.readyState && resume?.paused;
+        return {time:video.ended ? 0 : time, rate:video.playbackRate, volume:video.volume,
+            duration:video.readyState ? video.duration : resume?.duration, crossSource:!video.readyState && resume?.crossSource,
+            muted:video.muted, paused:paused && !video.ended, fit:video.style.objectFit};
+    }
+
+    // Both the single-title player and the episode chooser share one media
+    // transport. The caller owns the decision to try a different edition.
+    function playServer(stage, item, data, i, {signal, editions, alternative, resume, poster, change, retrying, failed}) {
+        const current = () => !signal.aborted && stage.isConnected;
+        const entry = data.servers[i];
+        if (directServer(entry)) {
+            const files = PublicMedia.playback(entry, data, signal);
+            const prompt = element('div', 'publisher-prompt');
+            const loading = element('span', 'publisher-note', retrying ? tr('Trying another server…','بنجرّب خادم تاني…') : tr('Preparing video…','جارٍ تجهيز الفيديو…'));
+            loading.dir = isArabic ? 'rtl' : 'ltr';
+            const currentEdition = editions.find(row => row.value === i);
+            if (currentEdition) loading.append(' · ', element('bdi', '', currentEdition.label));
+            loading.setAttribute('role', 'status');
+            prompt.append(loading);
+            stage.replaceChildren(prompt);
+            async function attempt() {
+                if (!current()) return;
+                const next = await files.next().catch(() => null);
+                if (!current()) return;
+                if (!next || next.done) return failed(resume);
+                const active = new AbortController();
+                signal.addEventListener('abort', () => active.abort(), {once:true});
+                const retry = () => {
+                    if (!current() || active.signal.aborted) return;
+                    resume = capture(stage.querySelector('video'), resume, false);
+                    active.abort();
+                    stage.replaceChildren(prompt);
+                    attempt();
+                };
+                const quality = editions.length > 1 && editions.some(row => row.value === i)
+                    ? [editions, i, value => { if (current() && Number(value) !== i) change(Number(value)); }] : null;
+                PublicMedia.play(stage, next.value.url, item.name, active.signal, retry, resume,
+                    {quality, poster, alternative, edition:currentEdition?.label, catalogueKey:item.url});
+            }
+            attempt();
+            return;
+        }
+        if (needsHostPage(entry.url)) return failed(resume);
+        // The catalogue filters confirmed missing pages. A cross-origin
+        // frame's load event gives no further signal about video playback.
+        const frame = element('iframe', 'publisher-frame');
+        frame.title = item.name + ' · ' + entry.name;
+        frame.sandbox = 'allow-scripts allow-same-origin allow-presentation';
+        frame.allow = 'autoplay; fullscreen; picture-in-picture';
+        frame.allowFullscreen = true;
+        frame.referrerPolicy = 'origin';
+        frame.addEventListener('error', () => failed(resume), {signal});
+        signal.addEventListener('abort', () => frame.remove(), {once:true});
+        frame.src = entry.url;
+        stage.replaceChildren(frame);
+    }
+
+    function episode(item) {
+        state.activeItem = item;
+        openModal(item.name, !!state.modalHistory.length, true);
+        panel = new AbortController();
+        return EpisodePlayers.mount(panel.signal, {
+            detail, directServer, sizeFor, playServer, capture, downloadPanel, preferMedium, external, element, focusPlayerControl
+        });
+    }
+
     function render(item, data, playNow = false, {selected, known = new Map(), position = null, expanded = false} = {}) {
         state.activeItem = item;
         // Keep the original indices for the quality menu and the Back stack.
@@ -648,19 +766,13 @@ const PublicPlayer = (() => {
             const original = external(tr('Open player','فتح المشغّل'), first.url);
             const nextServer = element('button', 'btn-secondary btn-sm publisher-next', tr('Next server','السيرفر التالي'));
             nextServer.hidden = true;
-            nextServer.onclick = () => start(inline[(inline.indexOf(activeIndex) + 1) % inline.length]);
+            function nextMirror(index, tried) {
+                const after = inline.indexOf(index) + 1;
+                return [...inline.slice(after), ...inline.slice(0, after)].find(value => !tried?.has(value));
+            }
+            nextServer.onclick = () => start(nextMirror(activeIndex));
             const backdrop = featuredMatch(item)?.backdrop;
             const poster = backdrop && packagedArtwork[backdrop];
-            // A second change can arrive during a catalogue request or before
-            // the replacement file has metadata. Keep the last usable time.
-            function capture(video, manual) {
-                if (!video) return;
-                const time = video.readyState || video.currentTime ? video.currentTime : resume?.time || 0;
-                const paused = manual ? video.paused : !video.readyState && resume?.paused;
-                resume = {time:video.ended ? 0 : time, rate:video.playbackRate, volume:video.volume,
-                    duration:video.readyState ? video.duration : resume?.duration, crossSource:!video.readyState && resume?.crossSource,
-                    muted:video.muted, paused:paused && !video.ended, fit:video.style.objectFit};
-            }
             function resetStage() {
                 cancel();
                 stage.replaceChildren(play);
@@ -676,7 +788,7 @@ const PublicPlayer = (() => {
                     dom.modalExpandBtn.style.display = 'inline-flex';
                 }
                 activeIndex = i;
-                capture(stage.querySelector('video'), !tried.size);
+                resume = capture(stage.querySelector('video'), resume, !tried.size);
                 stopPlayer();
                 tried.add(i);
                 const entry = data.servers[i];
@@ -685,8 +797,8 @@ const PublicPlayer = (() => {
                 const current = () => version === modalVersion && pending === controller && !controller.signal.aborted && stage.isConnected;
                 const failed = () => {
                     if (!current()) return;
-                    const next = alternative?.value ?? inline.find(n => !tried.has(n));
-                    if (next !== undefined && tried.size < 4) return start(next, tried);
+                    const next = alternative?.value ?? nextMirror(i, tried);
+                    if (next !== undefined) return start(next, tried);
                     const hadFocus = stage.contains(document.activeElement) || document.activeElement === original;
                     stopPlayer();
                     known.delete(item.source);
@@ -699,6 +811,7 @@ const PublicPlayer = (() => {
                     stage.classList.add('publisher-compact');
                     stage.replaceChildren(error);
                     original.hidden = true;
+                    nextServer.hidden = true;
                     if (hadFocus) focusPlayerControl(retry);
                     if (alternatives) alternatives.reveal();
                 };
@@ -713,58 +826,18 @@ const PublicPlayer = (() => {
                     const control = !nextServer.hidden ? nextServer : selector || picker.querySelector('[aria-pressed="true"]');
                     focusPlayerControl(control?.isConnected ? control : source);
                 }
-                if (PublicMedia.direct(entry.url) || PublicMedia.edition(entry.url)) {
-                    const files = PublicMedia.playback(entry, data, controller.signal);
-                    const prompt = element('div', 'publisher-prompt');
-                    const loading = element('span', 'publisher-note', tried.size > 1 ? tr('Trying another server…','بنجرّب خادم تاني…') : tr('Preparing video…','جارٍ تجهيز الفيديو…'));
-                    loading.dir = isArabic ? 'rtl' : 'ltr';
-                    const currentEdition = editions.find(row => row.value === i);
-                    if (currentEdition) loading.append(' · ', element('bdi', '', currentEdition.label));
-                    loading.setAttribute('role', 'status');
-                    prompt.append(loading);
-                    stage.replaceChildren(prompt);
-                    async function attempt() {
-                        if (!current()) return;
-                        const next = await files.next().catch(() => null);
-                        if (!current()) return;
-                        if (!next || next.done) return failed();
-                        const active = new AbortController();
-                        controller.signal.addEventListener('abort', () => active.abort(), {once:true});
-                        const retry = () => {
-                            if (!current() || active.signal.aborted) return;
-                            capture(stage.querySelector('video'), false);
-                            active.abort();
-                            stage.replaceChildren(prompt);
-                            attempt();
-                        };
-                        const quality = editions.length > 1 && editions.some(row => row.value === i)
-                            ? [editions, i, value => { if (current() && Number(value) !== i) start(Number(value)); }] : null;
-                        PublicMedia.play(stage, next.value.url, item.name, active.signal, retry, resume,
-                            {quality, poster, alternative, edition:currentEdition?.label, catalogueKey:href});
-                    }
-                    attempt();
-                    return;
-                }
-                if (needsHostPage(entry.url)) return failed();
-                // A cross-origin frame's load event cannot tell us whether
-                // playback worked. Keep a first-party exit visible throughout.
-                if (inline.length === 1) source.textContent = tr('Not playing? Open ','الفيديو مش شغّال؟ افتح ') + publisher;
-                const frame = element('iframe', 'publisher-frame');
-                frame.title = item.name + ' · ' + entry.name;
-                frame.sandbox = 'allow-scripts allow-same-origin allow-presentation';
-                frame.allow = 'autoplay; fullscreen; picture-in-picture';
-                frame.allowFullscreen = true;
-                frame.referrerPolicy = 'origin';
-                frame.addEventListener('error', failed, {signal:controller.signal});
-                frame.src = entry.url;
-                stage.replaceChildren(frame);
+                if (inline.length === 1 && !directServer(entry)) source.textContent = tr('Not playing? Open ','الفيديو مش شغّال؟ افتح ') + publisher;
+                playServer(stage, item, data, i, {
+                    signal:controller.signal, editions, alternative, resume, poster, change:start,
+                    retrying:tried.size > 1, failed:position => { resume = position; failed(); }
+                });
             }
             inline.forEach(i => {
                 const server = data.servers[i];
                 const same = data.servers.filter(other => other.name === server.name);
-                const size = data.downloads.find(d => d.url === server.url.replace('/watch/', '/download/'))?.size;
+                const size = sizeFor(server, data);
                 const label = server.name.replace(/^Watch /, tr('Watch ','شاهد '));
-                const name = same.length > 1 ? label + ' · ' + (size || same.indexOf(server) + 1) : label;
+                const name = size || same.length > 1 ? label + ' · ' + (size || same.indexOf(server) + 1) : label;
                 if (selector) return selector.add(new Option(name, i));
                 const button = element('button', 'btn-secondary btn-sm', name);
                 button.onclick = () => start(i);
@@ -826,7 +899,7 @@ const PublicPlayer = (() => {
         if (!actions.isConnected) container.append(actions);
         if (playNow && playFirst) playFirst();
     }
-    async function open(item, playNow = false, episodeNavigation = null) {
+    async function open(item, playNow = false) {
         state.activeItem = item;
         openModal(item.name, !!state.modalHistory.length);
         const current = modalVersion;
@@ -841,13 +914,9 @@ const PublicPlayer = (() => {
         const data = await detail({...item, url:safe}, version.signal).catch(() => empty());
         clearTimeout(timer);
         if (version !== pending || current !== modalVersion) return;
-        // The guide already owns the complete cross-provider episode list.
-        // Don't repeat a single provider's partial list below the player.
-        if (episodeNavigation) data.episodes = data.seasons = [];
         render({...item, url:safe}, data, playNow);
-        if (episodeNavigation) episodeNavigation(dom.modalList);
     }
-    return {open, detail, groupEditions, cancel};
+    return {open, episode, detail, groupEditions, cancel};
 })();
 
 document.querySelectorAll('button[data-copy]').forEach(button => {

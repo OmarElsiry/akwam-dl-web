@@ -73,30 +73,39 @@ const PublicMedia = (() => {
         return [...data.servers, ...data.downloads].some(entry => direct(entry.url) || edition(entry.url));
     }
     // A published embed ID can still yield a signed link whose manifest is
-    // unavailable to this browser. Check the playlist header, never segments.
-    async function canOpenPlaylist(entry, signal) {
+    // unavailable to this browser. Read a bounded prefix of the manifest for
+    // advertised resolutions. A media playlist can be valid without any.
+    async function playlistHeights(entry, signal) {
         try {
             const [file] = await read(entry, signal);
-            if (!file || !cdn(file.url) || !playlist(file.url)) return false;
+            if (!file || !cdn(file.url) || !playlist(file.url)) return null;
             const response = await fetch(file.url, {
                 signal, credentials:'omit', referrerPolicy:'no-referrer', redirect:'error', cache:'no-store'
             });
             if (!response.ok || !response.body) {
                 await response.body?.cancel();
-                return false;
+                return null;
             }
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
-            let prefix = '';
+            let prefix = '', remaining = 16 * 1024;
             try {
-                while (prefix.length < 7) {
+                while (remaining > 0) {
                     const {value, done} = await reader.read();
-                    if (done) return false;
-                    prefix += decoder.decode(value.subarray(0, 10), {stream:true});
+                    if (done) break;
+                    const part = value.subarray(0,remaining);
+                    remaining -= part.byteLength;
+                    prefix += decoder.decode(part, {stream:true});
+                    if (prefix.length >= 7 && !prefix.startsWith('#EXTM3U')) return null;
+                    if (prefix.includes('#EXTINF:')) break;
                 }
-                return prefix.startsWith('#EXTM3U');
+                if (!/^#EXTM3U[ \t]*\r?\n/.test(prefix)) return null;
+                const heights = new Set();
+                for (const match of prefix.matchAll(/^#EXT-X-STREAM-INF:[^\r\n]*\bRESOLUTION=\d+x([1-9]\d{1,3})\b/gmi))
+                    heights.add(Number(match[1]));
+                return [...heights].sort((a,b) => b - a).slice(0, 8);
             } finally { await reader.cancel(); }
-        } catch { return false; }
+        } catch { return null; }
     }
     async function files(data, signal) {
         const entries = [...data.servers, ...data.downloads];
@@ -134,7 +143,7 @@ const PublicMedia = (() => {
         if (options?.poster) video.poster = options.poster;
         video.setAttribute('aria-label', name);
         let timer, stopped = false;
-        const clear = () => clearTimeout(timer);
+        const clear = () => { clearTimeout(timer); timer = null; };
         const fail = () => {
             if (signal.aborted || stopped) return;
             stopped = true;
@@ -142,12 +151,18 @@ const PublicMedia = (() => {
             failed();
         };
         const buffering = () => !video.paused && !video.ended && video.readyState < 3;
-        function watch() {
-            clear();
+        function watch(event) {
+            // Incoming bytes and repeated waiting events don't imply a
+            // playable frame. Only a new seek or new metadata restarts the wait.
+            if (event.type === 'seeking' || event.type === 'loadedmetadata') clear();
+            if (!buffering() || timer != null) return;
             // Large MP4 files may keep their index at the end. Some browsers
             // emit no progress events until the second range arrives.
             const openingFile = !video.readyState && !playlist(src);
-            if (buffering()) timer = setTimeout(() => { if (buffering()) fail(); }, openingFile ? 30000 : 15000);
+            timer = setTimeout(() => {
+                timer = null;
+                if (buffering()) fail();
+            }, openingFile ? 30000 : 15000);
         }
         for (const event of ['play', 'waiting', 'progress', 'seeking', 'loadedmetadata']) video.addEventListener(event, watch, {signal});
         for (const event of ['canplay', 'playing', 'pause', 'ended']) video.addEventListener(event, clear, {signal});
@@ -229,5 +244,5 @@ const PublicMedia = (() => {
             hls.loadSource(src);
         }).catch(fail);
     }
-    return {available, canOpenPlaylist, direct, cdn, edition, playlist, playback, files, play};
+    return {available, playlistHeights, direct, cdn, edition, playlist, playback, files, play};
 })();

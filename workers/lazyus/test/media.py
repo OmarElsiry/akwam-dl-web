@@ -231,6 +231,8 @@ def check(browser, base, host, width, sw=True):
                     <a href="/episode/100/example">حلقة ٤ : مثال</a>
                     <a href="/episode/99/example">Episode 3</a>'''}})
             film_id = '108' if '/movie/108/' in target else '100'
+            if '/episode/' in target:
+                film_id = target.split('/episode/')[1].split('/')[0]
             return route.fulfill(json={'page':{'html':f'''
                 <a href="#tab-7">720p</a><div id="tab-7">
                   <a href="/watch/7/{film_id}/movie">Watch</a><a href="/download/7/{film_id}/movie">Download</a>

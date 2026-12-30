@@ -65,6 +65,11 @@ const SearchTitles = (() => {
                 const path = decodeURIComponent(new URL(item.url).pathname).split('/').slice(item.source === 'akwam' ? 3 : 1).join(' ');
                 const hint = numbers(path.replace(/-/g,' '));
                 season ??= hint.season;
+                // Akwam's first-season listing can have a bare series name
+                // and an exact "<title>-1" slug beside a numbered sequel.
+                // Never treat a digit already in the title as a season.
+                if (item.source === 'akwam' && item.type === 'series' && season == null &&
+                    fold(name) && fold(path) === fold(name) + ' 1') season = 1;
                 if (item.source === 'sahid4u') episode ??= hint.episode;
             } catch { /* Only the supplied label can be used. */ }
         }

@@ -242,3 +242,109 @@ test('public playback metadata is restricted to the exact player and title route
   assert.deepEqual(calls,[player, 'https://mywecima1.boats/downloads.php?vid=abc',
     'https://w13.royal-drama.com/downloads.php?vid=abc']);
 });
+
+test('FaselHD probes exact public embeds, skips hard failures and retains unconfirmed choices', async t => {
+  const players = [
+    'https://vidara.to/e/aaaaaaaaaaaa', 'https://uqload.is/e/bbbbbbbbbbbb',
+    'https://lulustream.com/e/cccccccccccc', 'https://mxdrop.sx/e/dddddddddddd',
+    'https://dood.yt/e/eeeeeeeeeeee', 'https://vidara.to.example.org/e/ffffffffffff'
+  ];
+  const visits = [], resolved = [];
+  const html = (body, status=200, headers={}) => new WorkerResponse(body, {
+    status, headers:{'Content-Type':'text/html', ...headers}
+  });
+  const mf = new Miniflare(convertV4MiniflareOptions({cf:false, modules:true,
+    script:fs.readFileSync('.cloudflare/output/v1/workers/default/bundle/index.js','utf8'),
+    compatibilityDate:'2026-03-01',
+    outboundService:async request => {
+      const u = new URL(request.url);
+      if (u.hostname === 'faselhd.online' && u.pathname === '/ajax/embed') {
+        const id = Number(new URLSearchParams(await request.text()).get('id'));
+        resolved.push(id);
+        return html('<iframe src="' + players[id] + '"></iframe>');
+      }
+      if (u.hostname === 'faselhd.online') {
+        if (u.pathname.includes('inline')) return html('<div data-watch-player data-player-locked="false">' +
+          '<iframe src="' + players[0] + '"></iframe><button class="cinema-server" data-embed="0"></button>' +
+          '<button data-embed="' + players[1] + '"></button><button disabled data-embed="' + players[2] + '"></button></div>');
+        return html('<div data-watch-player data-player-locked="false">' +
+          players.map((_,i) => '<button class="cinema-server" data-embed="' + i + '"></button>').join('') +
+          '<button class="cinema-server" data-embed="6"></button></div>', 200, {'Set-Cookie':'session=private'});
+      }
+      visits.push({url:request.url,method:request.method,cookie:request.headers.get('Cookie'),
+        auth:request.headers.get('Authorization'),range:request.headers.get('Range'),referer:request.headers.get('Referer')});
+      switch (players.indexOf(request.url)) {
+        case 0: return html('',404);
+        case 1: return html('<h1>File not found</h1>');
+        case 2: return html('',302,{Location:'https://unrelated.example/file.mp4'});
+        case 3: return html('',410);
+        case 4: return html('Temporary challenge',404,{'cf-mitigated':'challenge'});
+        default: return html('unexpected',500);
+      }
+    }
+  }));
+  t.after(() => mf.dispose());
+  const response = await mf.dispatchFetch(host + path('faselhd','https://faselhd.online/مسلسل-test-1/'));
+  assert.equal(response.status,200);
+  const {page} = await response.json();
+  assert.deepEqual(page.players,[players[2],players[4],players[5]]);
+  assert.deepEqual(page.removedPlayers.sort(),[players[0],players[1],players[3]].sort());
+  assert.deepEqual(resolved.sort(), [0,1,2,3,4,5]);
+  assert.deepEqual(visits.map(v => v.url).sort(),players.slice(0,5).sort());
+  for (const {url, ...headers} of visits) {
+    assert.deepEqual(headers,{method:'GET',cookie:null,auth:null,range:null,referer:null});
+  }
+  visits.length = 0;
+  const inline = await mf.dispatchFetch(host + path('faselhd','https://faselhd.online/مسلسل-inline/'));
+  assert.deepEqual((await inline.json()).page.removedPlayers.sort(),players.slice(0,2).sort());
+  assert.deepEqual(visits.map(v => v.url).sort(),players.slice(0,2).sort());
+});
+
+test('Wecima checks public players on its title and watch pages', async t => {
+  const missing = [
+    ['https://vidaraa.cc/e/aaaaaaaaaaaa', 404, ''],
+    ['https://uqload.is/embed-bbbbbbbbbbbb.html', 200, '<h1>File was deleted</h1>'],
+    ['https://dhtpre.com/e/cccccccccccc', 200, '<title>404 Not Found</title>'],
+  ];
+  const uncertain = [
+    ['https://rubyvidhub.com/e/dddddddddddd', 200, '<title>Player</title>'],
+    ['https://dsvplay.com/e/eeeeeeeeeeee', 302, '', {Location:'https://other.example/elsewhere'}],
+    ['https://hglink.to/e/ffffffffffff', 404, '', {'cf-mitigated':'challenge'}],
+  ];
+  const checked = [...missing, ...uncertain];
+  const other = ['https://vidaraa.cc.example/e/aaaaaaaaaaaa',
+    'https://rubyvidhub.com/e/dddddddddddd?secret=fixture', 'https://rubyvidhub.com/e/stream.mp4',
+    'https://luluvid.com/e/disabled1234'];
+  const visits = [];
+  const mf = new Miniflare(convertV4MiniflareOptions({cf:false, modules:true,
+    script:fs.readFileSync('.cloudflare/output/v1/workers/default/bundle/index.js','utf8'),
+    compatibilityDate:'2026-03-01',
+    outboundService: request => {
+      const url = new URL(request.url);
+      const headers = {'Content-Type':'text/html'};
+      if (url.hostname === 'mywecima1.boats') {
+        const embeds = [...other.slice(0,-1), missing[0][0], ...checked.map(([href]) => href)]
+          .map(href => '<button data-embed="' + href.replace(/^https:/,'') + '"></button>').join('');
+        return new WorkerResponse('<div class="list_servers"><button disabled data-embed="' +
+          other.at(-1) + '"></button>' + embeds + '</div>',
+        {headers:{...headers, 'Set-Cookie':'fixture=private'}});
+      }
+      visits.push(request.url);
+      const entry = checked.find(([href]) => href === request.url);
+      if (!entry) return new WorkerResponse(null, {status:500});
+      assert.equal(request.method, 'GET');
+      for (const name of ['Cookie','Authorization','Range','Referer']) assert.equal(request.headers.get(name),null);
+      return new WorkerResponse(entry[2], {status:entry[1], headers:{...headers, ...entry[3]}});
+    }
+  }));
+  t.after(() => mf.dispose());
+  for (const action of ['title', 'watch']) {
+    visits.length = 0;
+    const response = await mf.dispatchFetch(host + '/catalogue/wecima/' + action + '?' +
+      new URLSearchParams({url:'https://mywecima1.boats/watch.php?vid=fixture'}), {headers:{Cookie:'viewer=private'}});
+    assert.equal(response.status,200);
+    const {page} = await response.json();
+    assert.deepEqual(page.removedPlayers.sort(),missing.map(([href]) => href).sort());
+    assert.deepEqual(visits.sort(),checked.map(([href]) => href).sort());
+  }
+});

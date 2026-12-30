@@ -6,7 +6,7 @@
     "stage": "python3 prepare.py",
     "dev": "npm run stage && cf dev",
     "build": "npm run stage && cf build && python3 pages.py",
-    "test": "npm run build && node --test test/worker.mjs test/redirect.mjs test/titles.mjs && python3 test/browse.py && python3 test/guide.py && python3 test/ui.py && python3 test/media.py",
+    "test": "npm run build && node --test test/worker.mjs test/redirect.mjs test/titles.mjs && python3 test/browse.py && python3 test/guide.py && python3 test/ui.py && python3 test/media.py && python3 test/episodes.py",
     "deploy": "npm run stage && cf build && python3 pages.py --deploy"
   },
   "devDependencies": {

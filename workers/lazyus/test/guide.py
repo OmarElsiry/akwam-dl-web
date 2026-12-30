@@ -95,6 +95,11 @@ def check(browser, width, locale):
         if action == 'title':
             url = unquote(params['url'][0])
             titles.append(url)
+            if 'vid=uncertain' in url:
+                held['confirmation'] = route
+                return
+            if 'vid=original' in url:
+                return html('<div id="player"><video src="https://s1.downet.net/fixture.mp4" label="720p"></video></div>')
             if '/series/1/' in url:
                 return html(episodes([1]))
             if '/series/2/' in url:
@@ -106,7 +111,10 @@ def check(browser, width, locale):
                 return html('''<div class="tabcontent" id="season-2">
                     <a href="/watch.php?vid=ep-2">الحلقة ٢</a>
                     <a href="/watch.php?vid=ep-10">الحلقة ١٠</a></div>''')
-            if '/episode/' in url or '/movie/' in url:
+            if '/episode/' in url:
+                number = url.split('/episode/')[1].split('/')[0]
+                return html(f'<a href="/watch/110/{number}/amber">480p</a>')
+            if '/movie/' in url:
                 return html('<a href="/watch/110/123/cat">480p</a>')
             return html('<div id="player"><iframe src="https://video.example.org/embed"></iframe></div>')
         return route.fulfill(status=503)
@@ -197,38 +205,53 @@ def check(browser, width, locale):
     search.fill('٠٢')
     expect(rows).to_have_count(1)
     rows.press('Enter')
-    options = page.locator('.guide-choices .list-item')
-    expect(options).to_have_count(2)
-    expect(options.first).to_contain_text('Akwam')
+    options = page.locator('.episode-provider')
+    choices = page.locator('.guide-choices .list-item')
+    expect(choices).to_have_text(['Akwam', 'Wecima'])
+    expect(rows).to_have_attribute('aria-expanded', 'true')
+    expect(options).to_have_count(0)
     assert page.locator('#modalList').evaluate('el => el.scrollWidth <= el.clientWidth')
     page.locator('.guide-choices .fav-toggle').last.click()
     saved = page.evaluate("state.favorites.at(-1)")
     assert saved['source'] == 'wecima' and saved['url'].endswith('vid=ep-2') and saved['type'] == 'episode'
-    options.first.click()
     source = page.locator('.publisher-source')
+    choices.first.click()
     expect(source).to_have_attribute('href','https://akwam.ss/episode/202/amber/episode-2')
     chapter = page.locator('.guide-chapter')
     expect(chapter).to_have_text(season + ' · ' + episode + '2')
-    switch = page.locator('.guide-navigation select')
-    expect(switch.locator('option')).to_have_count(2)
-    switch.select_option(label='Wecima')
+    expect(page.locator('.episode-auto')).to_contain_text('480p')
+    expect(options).to_have_count(1)
+    expect(options).to_have_attribute('data-source', 'akwam')
+    expect(choices).to_have_count(0)
+    expect(page.locator('.guide-navigation select')).to_have_count(0)
+    assert not media, media
+    page.locator('#modalBackBtn').click()
+    expect(rows).to_be_focused()
+    choices.last.click()
     expect(source).to_have_attribute('href','https://mywecima1.boats/watch.php?vid=ep-2')
+    expect(options).to_have_count(1)
+    options.locator('.episode-option').click()
+    expect(page.locator('iframe.publisher-frame')).to_have_count(1)
     expect(chapter).to_have_text(season + ' · ' + episode + '2')
     page.locator('#modalBackBtn').click()
     expect(selector).to_have_value('2')
     expect(search).to_have_value('٠٢')
     expect(rows).to_be_focused()
-    expect(options).to_have_count(2)
-    options.last.click()
+    expect(options).to_have_count(0)
+    expect(choices).to_have_text(['Akwam', 'Wecima'])
+    choices.last.click()
+    options.locator('.episode-option').click()
     page.locator('.guide-navigation button').last.click()
-    expect(source).to_have_attribute('href','https://mywecima1.boats/watch.php?vid=ep-10')
+    expect(options).to_have_count(1)
+    expect(page.locator('iframe.publisher-frame')).to_have_count(0)
+    expect(page.locator('[data-source="wecima"] .fav-toggle')).to_have_attribute('data-url','https://mywecima1.boats/watch.php?vid=ep-10')
     expect(chapter).to_have_text(season + ' · ' + episode + '10')
     page.locator('#modalBackBtn').click()
     expect(rows).to_have_count(3)
     expect(rows.last).to_be_focused()
     page.keyboard.press('Escape')
     expect(show).to_be_focused()
-    assert not media, media
+    assert media and set(media) == {'https://video.example.org/embed'}, media
 
     page.locator('#searchInput').fill(SERIES + ' S02E02')
     page.locator('#searchInput').press('Enter')
@@ -239,7 +262,8 @@ def check(browser, width, locale):
     expect(rows).to_have_count(1)
     expect(rows.first).to_have_attribute('data-key', '2')
     rows.first.click()
-    options.first.click()
+    choices.first.click()
+    expect(options).to_have_count(1)
     other = 'البحث في مصادر أخرى' if locale.startswith('ar') else 'Find other sources'
     page.locator('.publisher-actions button').filter(has_text=other).click()
     expect(page.locator('#searchInput')).to_have_value(SERIES + ' S02E02')
@@ -292,6 +316,52 @@ def check(browser, width, locale):
     expect(page.locator('.guide-status')).not_to_contain_text('…')
     page.keyboard.press('Escape')
     expect(cards).to_be_focused()
+    # Two unnumbered seasons both contain episode 1. The publisher's
+    # delayed tab confirms only the exact address within that tab.
+    page.evaluate("""() => {
+        const hits = [
+            {name:'Harbor Episode 1', source:'royaldrama', type:'episode', url:'https://w13.royal-drama.com/watch.php?vid=uncertain'},
+            {name:'Harbor Episode 1', source:'wecima', type:'episode', url:'https://mywecima1.boats/watch.php?vid=another'},
+            {name:'Harbor Season 2', source:'akwam', type:'series', url:'https://akwam.ss/series/2/harbor'}
+        ];
+        SeriesGuide.open([...SearchTitles.group(hits,'Harbor').values()][0]);
+    }""")
+    selector.select_option('')
+    expect(rows).to_have_count(2)
+    page.locator('.guide-episode[data-key="royaldrama:1"]').click()
+    expect(options).to_have_count(1)
+    expect(page.locator('.episode-option')).to_have_count(0)
+    held.pop('confirmation').fulfill(json={'page': {'html': '''
+        <div class="tabcontent" id="season-1">
+            <a href="/watch.php?vid=uncertain">الحلقة 1</a><a href="/watch.php?vid=2">الحلقة 2</a>
+        </div><div id="player"><video src="https://s1.downet.net/fixture.mp4" label="720p"></video></div>'''}})
+    expect(chapter).to_have_text(('الموسم 1' if locale.startswith('ar') else 'Season 1') + ' · ' + episode + '1')
+    expect(page.locator('.episode-option')).to_have_text('720p')
+    assert sum('vid=uncertain' in url for url in titles) == 1
+    assert page.evaluate('state.activeItem.searchQuery') == 'Harbor S01E01'
+    assert chapter.inner_text() in options.locator('.fav-toggle').get_attribute('aria-label')
+    page.locator('#modalBackBtn').click()
+    expect(selector).to_have_value('1')
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_be_focused()
+    page.keyboard.press('Escape')
+    # The guide labels the dub and the player uses the edition explicitly chosen.
+    page.evaluate("""() => {
+        const hits = [
+            {name:'Harbor S01E01 مدبلج', source:'akwam', type:'episode', url:'https://akwam.ss/episode/201/harbor'},
+            {name:'Harbor S01E01', source:'wecima', type:'episode', url:'https://mywecima1.boats/watch.php?vid=original'}
+        ];
+        SeriesGuide.open([...SearchTitles.group(hits,'Harbor').values()][0]);
+    }""")
+    rows.click()
+    expect(choices.first).to_contain_text('مدبلج' if locale.startswith('ar') else 'Dubbed')
+    for expected in ['Wecima', 'Akwam']:
+        choices.filter(has_text=expected).click()
+        expect(options).to_have_count(1)
+        expect(page.locator('.episode-option')).to_have_count(1)
+        expect(page.locator('.episode-auto')).to_contain_text(expected)
+        page.locator('#modalBackBtn').click()
+    page.keyboard.press('Escape')
     assert not errors, errors
     ctx.close()
     print(width, 'Merged editions, delayed sources, retry, episode navigation and return focus passed.', flush=True)

@@ -32,15 +32,44 @@ export async function readPage(response, limit = 4 * 1024 * 1024) {
     }
 }
 
+// Only check known HTML players returned by the publisher, never a visitor's
+// URL. A challenge, redirect or timeout says nothing about browser playback.
+const publicEmbed = /^https:\/\/(?:vidara\.to|uqload\.is|lulustream\.com|mxdrop\.sx|dood\.yt)\/e\/[a-zA-Z0-9]{8,24}\/?$/;
+const wecimaEmbed = /^https:\/\/(?:vidaraa\.cc|vidara\.so|uqload\.is|dhtpre\.com|rubyvidhub\.com|luluvid\.com|dsvplay\.com|hglink\.to)\/(?:e\/[\w-]{6,48}\/?|embed\/[\w-]{6,48}\/?|embed-[\w-]{6,48}\.html)$/;
+const missingHeading = /<(?:title|h[12])\b[^>]*>\s*(?:404\s*[-|·:–]?\s*(?:not found\b|<\/)|(?:404\s*[-|·:–]?\s*)?(?:page not found|(?:(?:the|this) )?(?:file|video) (?:not found|was deleted|has been removed|is no longer available|is not available))\b)/i;
+
+async function removedPlayer(href, allowed = publicEmbed, timeout = 6500) {
+    if (!allowed.test(href)) return false;
+    try {
+        const response = await fetch(href, {
+            headers:{Accept:'text/html'}, redirect:'manual', signal:AbortSignal.timeout(timeout)
+        });
+        if (response.status !== 200 || response.headers.has('cf-mitigated') ||
+            response.headers.has('Content-Disposition') ||
+            !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type') || '')) {
+            await response.body?.cancel();
+            return !response.headers.has('cf-mitigated') && (response.status === 404 || response.status === 410);
+        }
+        // Some expired embeds return a normal HTTP 200 error document.
+        const page = await readPage(response, 65536);
+        return missingHeading.test(page);
+    } catch { return false; }
+}
+
 // The visitor can select a public title, never an embed ID or an upstream
 // host. Resolve a few player buttons from that same anonymous page, only
 // when the publisher explicitly marks its player as unlocked.
 async function frames(pageUrl, headers, player) {
-    if (!player.unlocked || !player.ids.size) return [];
+    if (!player.unlocked) return [];
     const origin = new URL(pageUrl).origin;
     const cookies = headers.getAll('Set-Cookie').map(line => line.split(';',1)[0]).join('; ');
-    const frames = await Promise.all([...player.ids].map(async id => {
+    const checks = new Map();
+    const frames = await Promise.all([...player.ids, ...player.inline].slice(0, 6).map(async id => {
         try {
+            if (publicEmbed.test(id)) {
+                if (!checks.has(id)) checks.set(id, removedPlayer(id));
+                return null; // Retain the original label in the inert markup.
+            }
             const result = await fetch(origin + '/ajax/embed', {
                 method:'POST', redirect:'manual', signal:AbortSignal.timeout(3500),
                 body:new URLSearchParams({id}),
@@ -65,15 +94,18 @@ async function frames(pageUrl, headers, player) {
             if (!href || !/^(?:https:)?\/\//.test(href)) return null;
             const url = new URL(href, pageUrl);
             if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+            if (!checks.has(url.href)) checks.set(url.href, removedPlayer(url.href));
             return url.href;
         } catch { return null; }
     }));
-    return [...new Set(frames.filter(Boolean))];
+    for (const [href, check] of checks) if (await check) player.removed.add(href);
+    return [...new Set(frames.filter(href => href && !player.removed.has(href)))];
 }
 
 export async function inertListing(html, target, pageUrl, headers) {
-    const player = {unlocked:false, ids:new Set(), csrf:''};
-    const capture = target.source === 'faselhd' && !target.ttl && !target.url.includes('/search?');
+    const player = {unlocked:false, ids:new Set(), inline:new Set(), removed:new Set(), csrf:''};
+    const capture = target.source === 'faselhd' && target.action === 'title';
+    const checkWecima = target.source === 'wecima' && ['title','watch'].includes(target.action);
     const strip = {element(el) { el.remove(); }};
     const rewriter = new HTMLRewriter();
     // Strip active content and fields unrelated to a title before transport.
@@ -86,12 +118,32 @@ export async function inertListing(html, target, pageUrl, headers) {
         }});
         rewriter.on('[data-watch-player][data-player-locked="false"] .cinema-server[data-embed]', {element(el) {
             const id = el.getAttribute('data-embed');
-            if (player.ids.size < 3 && !el.hasAttribute('disabled') && /^\d{1,12}$/.test(id)) player.ids.add(id);
+            if (player.ids.size < 6 && !el.hasAttribute('disabled') && /^\d{1,12}$/.test(id)) player.ids.add(id);
+        }});
+        rewriter.on('[data-watch-player] iframe[src], [data-watch-player] [data-embed]', {element(el) {
+            const href = attribute(el.getAttribute('src') || el.getAttribute('data-embed')).replace(/^\/\//, 'https://');
+            if (player.inline.size < 6 && !el.hasAttribute('disabled') && publicEmbed.test(href)) player.inline.add(href);
+        }});
+    }
+    if (checkWecima) {
+        rewriter.on('#Playerholder iframe[src], #player iframe[src], .WatchServersList iframe[src], ' +
+            '.WatchServersList [data-watch], [data-embed]', {element(el) {
+            const raw = el.getAttribute('data-watch') || el.getAttribute('data-embed') || el.getAttribute('src');
+            const href = attribute(raw).trim().replace(/^\/\//, 'https://');
+            if (player.inline.size < 6 && !el.hasAttribute('disabled') &&
+                (publicEmbed.test(href) || wecimaEmbed.test(href))) player.inline.add(href);
         }});
     }
     const projected = await rewriter.transform(new Response(html)).text();
     const data = {html:projected.replace(/>\s+</g, '><')};
     if (capture) data.players = await frames(pageUrl, headers, player);
+    if (checkWecima) {
+        await Promise.all([...player.inline].map(async href => {
+            if (await removedPlayer(href, wecimaEmbed.test(href) ? wecimaEmbed : publicEmbed, 2200)) player.removed.add(href);
+        }));
+    }
+    // A button and an inline iframe can point to the same missing page.
+    if (player.removed.size) data.removedPlayers = [...player.removed];
     return data;
 }
 

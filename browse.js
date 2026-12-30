@@ -452,7 +452,7 @@ function panelKeys(event) {
         panel === dom.mainModal && !panel.querySelector('.movie-sources, .choice, .series-guide, .guide-navigation, .publisher-video, .publisher-external')) return;
     // Arrows move between controls on a TV remote. Enter or Space opens
     // a native picker and the picker handles arrows until it closes.
-    const select = start.matches('.guide-season, .guide-navigation select, .publisher-server select');
+    const select = start.matches('.guide-season, .publisher-server select');
     if (start.matches('select') && (!select || CSS.supports('selector(:open)') && start.matches(':open'))) return;
     const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
     if (horizontal && start.matches('input') && (start.value || !start.closest('.guide-toolbar'))) return;

@@ -78,3 +78,15 @@ test('a shortened Shahid4u index title and a live episode refer to the same chap
     assert.equal(actual[0].seasonByItem.get(cached),2);
     assert.equal(titles.parsed({...cached, url:'https://shahid4u.fans/bad-%E0%A4'}).season,null);
 });
+
+test('a first-season slug matches the bare show without confusing sequels or episode numbers', () => {
+    const series = {...hit('Dexter: Resurrection','series',2025), url:'https://akwam.ss/series/4994/dexter-resurrection-1'};
+    const both = group(series, hit('Dexter: Resurrection الموسم الثاني','series',2026));
+    assert.equal(both.length, 1);
+    assert.deepEqual([...both[0].seasons], [1,2]);
+    assert.equal(both[0].year, '2025');
+    assert.equal(titles.parsed({...series, name:'Dexter: Resurrection 1'}).season, null);
+    assert.equal(titles.parsed({...series, url:'https://akwam.ss/series/10/something-else-1'}).season, null);
+    assert.equal(titles.parsed({...series, type:'episode'}).season, null);
+    assert.equal(titles.parsed({...series, name:'Dexter: Resurrection S03'}).season, 3);
+});
