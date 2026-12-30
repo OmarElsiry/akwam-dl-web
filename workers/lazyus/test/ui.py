@@ -15,6 +15,7 @@ HOST = 'catalogue.test'
 CSP = next(line.split(': ', 1)[1] for line in (PUBLIC / '_headers').read_text().splitlines()
            if 'Content-Security-Policy:' in line)
 RELEASES = json.loads((PUBLIC / 'releases.json').read_text())
+RATINGS = {row[0]: f'{row[3]:.1f}' for row in json.loads((PUBLIC / 'ratings.json').read_text())}
 TITLES = {
     'akwam':'https://akwam.ss/movie/8888/local-fixture',
     'egydead':'https://egydead.ca/titles/8888/local-fixture/season/2/episode/3',
@@ -124,7 +125,8 @@ def check_alternate_sources(page):
         page.evaluate("""() => PublicPlayer.open({name:'فيلم Ghost Soldier 2026 مترجم', type:'movie',
             source:'wecima', url:'https://mywecima1.homes/watch.php?vid=0f54d6fe1'})""")
         expect(page.locator('a.publisher-source')).to_have_attribute('href', 'https://mywecima1.boats/watch.php?vid=0f54d6fe1')
-        expect(page.locator('.imdb-detail .imdb-link')).to_have_attribute('href', 'https://www.imdb.com/title/tt38686316/')
+        expect(page.locator('#modalList a[href*="imdb"], #modalList a[href*="wikidata"]')).to_have_count(0)
+        expect(page.locator('#modalList')).not_to_contain_text('IMDb')
         expect(page.locator('.movie-sources[open]')).to_be_visible()
         # A slow catalogue must not prevent a different choice appearing.
         expect(page.locator('.movie-source[data-source=sahid4u] button')).to_have_text('720p')
@@ -152,22 +154,43 @@ def check_alternate_sources(page):
         assert other['url'] == 'https://akwam.ss/movie/48/film' and len(searches) == 1
         # A dated rating must never carry over to a different release.
         page.evaluate("showFilmDetails(catalog.movies.find(x => x.name === 'Dune: Part Two'))")
-        imdb = page.locator('.imdb-detail .imdb-link')
-        expect(imdb).to_have_attribute('href', 'https://www.imdb.com/title/tt15239678/ratings/')
-        expect(imdb).to_contain_text(re.compile(r'★ \d+\.\d IMDb'))
-        expect(page.locator('.imdb-detail a[href*=wikidata]')).to_contain_text(re.compile(r'\d{4}-\d\d-\d\d'))
+        rating = page.locator('#modalList .rating-detail')
+        expect(rating).to_have_text(RATINGS['tt15239678'])
+        expect(rating).to_have_attribute('dir', 'ltr')
+        expect(rating).to_have_attribute('title', re.compile(r'^\d+\.\d/10 · \d{4}-\d\d-\d\d$'))
+        expect(page.locator('#modalList a[href*="imdb"], #modalList a[href*="wikidata"]')).to_have_count(0)
         page.evaluate("showFilmDetails({...catalog.movies.find(x => x.name === 'Dune: Part Two'), year:'1991'})")
-        expect(imdb).to_have_attribute('href', re.compile(r'^https://www\.imdb\.com/find/.*1991$'))
-        expect(page.locator('.imdb-detail .scored')).to_have_count(0)
+        expect(rating).to_have_count(0)
+        expect(page.locator('#modalList')).not_to_contain_text('IMDb')
         page.locator('#closeModal').click()
-        # IMDb actions sit beside the film's main button so following the
-        # rating doesn't also launch the player or change the saved list.
-        assert page.evaluate("""() => Object.values(catalog).flat().filter(it => it.type === 'movie').every(item => {
+        # The score is part of the poster button and adds no extra tab stop.
+        assert page.evaluate(r"""() => Object.values(catalog).flat().every(item => {
             const card = titleCard(item, 'pick');
-            const link = card.querySelector('.imdb-card a');
-            return link && !link.closest('button') && link.hostname === 'www.imdb.com' &&
-                link.pathname.startsWith('/title/tt') && link.target === '_blank';
+            const badge = card.querySelector('.pick .rating-card');
+            return badge && /^\d+\.\d$/.test(badge.textContent) && badge.tabIndex < 0 &&
+                badge.dir === 'ltr' && !card.querySelector('a') && !card.textContent.includes('IMDb');
         })""")
+        # The saved dubbed edition keeps its own name and URL while using
+        # the confirmed work's title and release year for its rating.
+        page.evaluate("""url => {
+            const dubbed = {name:'فيلم قطقوط أبو زعبوط The Cat in the Hat 2026 مدبلج', type:'movie', source:'wecima', url};
+            const original = {...dubbed, name:'The Cat in the Hat 2026', url:url + 'a'};
+            const remake = {...dubbed, name:'The Cat in the Hat 2003', url:url + 'b'};
+            const groups = SearchTitles.group([dubbed, original, remake], 'Cat');
+            if (groups.size !== 2) throw Error('Different releases were combined');
+            showMovieChoices([...groups.values()].find(entry => entry.year === '2026'));
+        }""", TITLES['wecima'])
+        expect(rating).to_have_text(RATINGS['tt2321555'])
+        save = page.locator('.choice').filter(has_text='Dubbed').locator('.fav-toggle')
+        save.click()
+        saved = page.evaluate("""() => {
+            readFavorites();
+            const item = state.favorites.at(-1);
+            return [item.name, new URL(item.url).search, titleCard(item, 'pick').querySelector('.rating')?.textContent];
+        }""")
+        assert saved == ['فيلم قطقوط أبو زعبوط The Cat in the Hat 2026 مدبلج', '?vid=test-3', RATINGS['tt2321555']]
+        save.click()
+        page.locator('#closeModal').click()
     finally:
         for route in held:
             route.abort()
@@ -283,8 +306,22 @@ def check(browser, width, film):
         page.locator('#searchInput').press('Enter')
         card = page.locator('#resultsGrid .result-item').filter(has_text='House of the Dragon')
         expect(card).to_have_count(1)
-        card.click()
+        expect(card).to_have_accessible_name(re.compile(r'^Open House of the Dragon\b'))
+        score = card.locator('.rating-card')
+        expect(score).to_have_text(RATINGS['tt11198330'])
+        assert card.evaluate("""el => {
+            const rect = s => el.querySelector(s).getBoundingClientRect();
+            const badge = rect('.rating-card'), cover = rect('.poster'), source = rect('.provider-badge');
+            const save = el.parentNode.querySelector('.fav-toggle')?.getBoundingClientRect();
+            return badge.top >= cover.top && badge.top - cover.top <= 10 && badge.bottom < source.top &&
+                badge.left >= cover.left && badge.right <= cover.right &&
+                (!save || badge.right <= save.left || badge.left >= save.right);
+        }""")
+        card.scroll_into_view_if_needed()
+        bounds = score.bounding_box()
+        page.mouse.click(bounds['x'] + bounds['width']/2, bounds['y'] + bounds['height']/2)
         expect(page.locator('.guide-season')).to_have_value('1')
+        expect(page.locator('.guide-head .rating-detail')).to_have_text(RATINGS['tt11198330'])
         expect(page.locator('.guide-episode').first).to_contain_text('Episode 1')
         expect(page.locator('.guide-episode').first).to_contain_text('EgyDead')
         page.locator('.guide-episode').first.click()

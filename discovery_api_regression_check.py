@@ -1,6 +1,7 @@
 """Offline discovery checks. Exercise the API, concurrent refresh and each catalogue format."""
 import asyncio
 import os
+from datetime import date
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -12,7 +13,7 @@ from requests.exceptions import ReadTimeout
 from bs4 import BeautifulSoup
 
 from api import discovery as feed, egydead_ca, faselhd_api, index, mywecima, royaldrama_api, shahid4u_fans
-from scripts.refresh_ratings import collect
+from scripts.refresh_ratings import cinemeta_score, collect
 
 
 def get_listing(path, *, headers=None):
@@ -86,6 +87,19 @@ def test_review_scores_keep_dated_unambiguous_titles_only():
     records = response.json()
     assert len({r[0] for r in records}) == len(records) > 0
     assert all(r[1] in {'movie', 'series'} and 1 <= r[3] <= 10 and len(r) >= 7 for r in records)
+
+
+def test_supplemental_ratings_require_an_explicit_score_and_matching_identity():
+    item = dict(id='tt1234567', name='Example', type='series', releaseInfo='2022–', imdbRating='8.1')
+    assert cinemeta_score(item, 'series', 'tt1234567') == [
+        'tt1234567', 'series', 2022, 8.1, date.today().isoformat(), 'cinemeta', 'Example']
+    assert cinemeta_score(item, 'movie') is None
+    assert cinemeta_score(item, 'series', 'tt9876543') is None
+    assert cinemeta_score(None, 'series') is None
+    for change in (dict(imdbRating='', rating=9), dict(imdbRating='0'), dict(imdbRating='10.1'),
+                   dict(imdbRating='85%'), dict(imdb_id='tt9999999'), dict(name=' '),
+                   dict(releaseInfo='2999'), dict(releaseInfo='unknown'), dict(id='missing')):
+        assert cinemeta_score({**item, **change}, 'series') is None
 
 
 @pytest.fixture

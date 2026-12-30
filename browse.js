@@ -2,31 +2,34 @@ function movieKey(name) {
     return name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-// Public, dated review scores are a single optional first-party asset.
-// No per-card network lookups and no substitution of a publisher's own votes.
+// Compact, read-only scores. One shared local index, no per-title lookups.
 const filmRatings = (() => {
-    const key = (type, year, name) => [type, year, movieKey(name)].join('|');
-    const ids = new Map([[key('movie', 2026, 'Ghost Soldier'), 'tt38686316']]);
-    for (const item of Object.values(catalog).flat()) {
-        const id = item.imdb || item.poster?.match(/\/poster\/medium\/(tt\d{7,10})\//)?.[1];
-        if (/^tt\d{7,10}$/.test(id)) ids.set(key(item.type, item.year, item.name), id);
-    }
+    const key = (type, year, name) => [type, year, SearchTitles.fold(name)].join('|');
+    const ids = new Map();
     const ratings = new Map();
     let loading, ready = false, seeded = false, retryAt = 0;
+
     function index(rows) {
-        for (const [id, type, year, score, date, qid, ...names] of rows) {
-            if (!/^tt\d{7,10}$/.test(id) || !/^Q\d+$/.test(qid) || !Number.isFinite(score) ||
-                score < 1 || score > 10 || !/^\d{4}-\d\d-\d\d$/.test(date)) continue;
-            const result = {id, score:score.toFixed(1), date, qid};
+        for (const [id, type, year, score, date, source, ...names] of rows) {
+            if (!/^tt\d{7,10}$/.test(id) || !(source === 'cinemeta' || /^Q\d+$/.test(source)) ||
+                !Number.isFinite(score) || score < 1 || score > 10 || !/^\d{4}-\d\d-\d\d$/.test(date)) continue;
+            const result = {id, score:score.toFixed(1), date};
             for (const name of names) {
                 const k = key(type, year, name);
                 if (ids.has(k) && ids.get(k) !== id) continue;
-                // Two different IMDb IDs for the same title and year
-                // need a curated ID. Keep a search link otherwise.
+                // An ambiguous title and year must not inherit the wrong rating.
                 if (ratings.has(k) && ratings.get(k)?.id !== id) ratings.set(k, null);
                 else ratings.set(k, result);
             }
         }
+    }
+    function seed() {
+        for (const item of Object.values(catalog).flat()) {
+            const id = item.imdb || item.poster?.match(/\/poster\/medium\/(tt\d{7,10})\//)?.[1];
+            if (/^tt\d{7,10}$/.test(id)) ids.set(key(item.type, item.year, item.name), id);
+        }
+        if (typeof packagedRatings !== 'undefined') index(packagedRatings);
+        seeded = true;
     }
     async function load() {
         try {
@@ -34,78 +37,45 @@ const filmRatings = (() => {
             if (!response.ok) return;
             index(await response.json());
             ready = true;
-        } catch { /* Keep the title and search links when offline. */ }
+        } catch { /* Ratings are optional when offline. */ }
         finally { loading = null; retryAt = Date.now() + 60000; }
     }
+
+    // A result may gain a year, or split into two remakes while its sheet is
+    // open. The marker keeps delayed responses tied to the right render.
+    const slots = new WeakMap();
     function add(root, item, mode) {
-        if (!['movie','series'].includes(item.type)) return;
-        if (!seeded && typeof packagedRatings !== 'undefined') {
-            index(packagedRatings);
-            seeded = true;
-        }
-        const {title, year} = titleMeta(item);
-        const k = key(item.type, year, title);
-        const direct = ids.get(k);
-        const compact = mode !== 'detail';
-        const dated = /^(?:19|20)\d\d$/.test(year);
-        const movieCard = mode === 'card' && item.type === 'movie';
-        if (compact && !dated && !movieCard) return;
-        const query = [title, year].filter(Boolean).join(' ');
-        let link, box;
+        const {name, premiere} = SearchTitles.parsed(item);
+        const k = key(item.type, premiere, item.ratingTitle || name);
+        const prior = slots.get(root);
+        if (prior?.key === k && prior.node.parentNode === root) return;
+        prior?.node.remove();
+        if (!['movie','series'].includes(item.type) || !premiere) return;
+        if (!seeded) seed();
+        const known = ratings.has(k);
+        if (!known && (ready || Date.now() < retryAt)) return;
+        const slot = {key:k, node:document.createComment('rating')};
+        slots.set(root, slot);
+        root.prepend(slot.node);
         function showScore() {
+            if (slot.node.parentNode !== root) return;
             const result = ratings.get(k);
-            if (!result) return;
-            const {id, score, date, qid} = result;
-            const label = 'IMDb · ' + score + '/10 · ' + date + ' · Wikidata · ' + query;
-            if (!link) {
-                const badge = document.createElement('span');
-                badge.className = 'imdb-' + mode;
-                badge.title = label;
-                const mark = document.createElement('bdi');
-                mark.dir = 'ltr';
-                mark.className = 'imdb-link scored';
-                mark.textContent = '★ ' + score + ' IMDb';
-                badge.append(mark);
-                root.append(badge);
+            if (!result) {
+                slot.node.remove();
                 return;
             }
-            link.href = 'https://www.imdb.com/title/' + id + '/ratings/';
-            link.textContent = '★ ' + score + ' IMDb ↗';
-            link.dir = 'ltr';
-            link.classList.add('scored');
-            link.title = label;
-            link.setAttribute('aria-label', link.textContent + ' · ' + query + ' · Wikidata · ' + date);
-            if (compact) return;
-            const source = document.createElement('a');
-            source.href = 'https://www.wikidata.org/wiki/' + qid + '#P444';
-            source.target = '_blank';
-            source.rel = 'noopener noreferrer';
-            const stamp = document.createElement('bdi');
-            stamp.textContent = date;
-            source.append(tr('Archived by Wikidata · ','تقييم محفوظ في ويكي بيانات · '), stamp);
-            box.append(source);
+            const badge = document.createElement('bdi');
+            badge.className = 'rating rating-' + mode;
+            badge.dir = 'ltr';
+            badge.textContent = result.score;
+            badge.title = result.score + '/10 · ' + result.date;
+            badge.setAttribute('role', 'img');
+            badge.setAttribute('aria-label', tr('Rating ', 'التقييم ') + result.score + tr(' out of 10', ' من 10'));
+            slot.node.replaceWith(badge);
+            slot.node = badge;
         }
-        if (!compact || movieCard) {
-            box = document.createElement('span');
-            box.className = 'imdb-' + mode;
-            link = document.createElement('a');
-            link.className = 'imdb-link';
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.dir = compact ? 'ltr' : 'auto';
-            const description = direct ? tr('View on IMDb','عرض على IMDb') : tr('Search IMDb','بحث في IMDb');
-            link.href = direct ? 'https://www.imdb.com/title/' + direct + '/' :
-                'https://www.imdb.com/find/?s=tt&q=' + encodeURIComponent(query);
-            link.title = description + ' · ' + query;
-            link.setAttribute('aria-label', link.title);
-            link.textContent = (compact ? 'IMDb' : description) + ' ↗';
-            box.append(link);
-            root.append(box);
-        }
-        if (ratings.has(k)) showScore();
-        else if (dated && !ready && Date.now() >= retryAt && (!compact || !lightMode)) {
-            (loading ||= load()).then(() => { if (root.isConnected) showScore(); });
-        }
+        if (known) showScore();
+        else (loading ||= load()).then(showScore);
     }
     return {add};
 })();
@@ -542,7 +512,7 @@ function browseKeys(event) {
                 row.push(button);
             }
             if (row.length) rows.push(row);
-        } else add(group.querySelectorAll('a:not(.imdb-link), button:not(.fav-toggle), .hero-save'));
+        } else add(group.querySelectorAll('a, button:not(.fav-toggle), .hero-save'));
     }
     if (dock) add(links);
     const index = rows.findIndex(row => row.includes(start));

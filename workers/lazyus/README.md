@@ -20,11 +20,11 @@ For a series, pick a season, then an episode and its source. The guide combines 
 
 Use `S02E03` or `الموسم الثاني الحلقة ٣` after a series title to open the guide on a specific episode. A direct title link or saved bookmark keeps its original destination.
 
-## IMDb links and ratings
+## Numeric ratings
 
-Movie cards and details link to the IMDb title when its ID is known, or to an IMDb title search. The score shown on a matched card comes from a dated [review score on Wikidata](https://www.wikidata.org/wiki/Property:P444) attributed to IMDb. Details show the observation date and link to the Wikidata statement. Scores are snapshots and may differ from the current rating. Ambiguous titles, different release years and unmatched films keep their links without an estimated score.
+Movie and series cards show a star and a score out of ten at the top of the poster. The badge has no link or separate tab stop. The same score appears in the details and source picker. Only an unambiguous match on title, type and release year gets a score. A separate edition keeps its own playback URL and display name. Scores are dated snapshots and can differ from today's rating.
 
-From the repository root, run `python scripts/refresh_ratings.py` with `httpx` installed to refresh `ratings.json` from [Wikidata structured data](https://www.wikidata.org/wiki/Wikidata:Licensing). Review the diff before rebuilding. The build includes a subset for the bundled titles. The broader index is a single optional static file, loaded on demand on lighter devices. Browsing never sends a viewer's search history to Wikidata.
+With `httpx` installed, run `python scripts/refresh_ratings.py` at the repository root to refresh [Wikidata review scores](https://www.wikidata.org/wiki/Property:P444) attributed to IMDb. Run `python scripts/refresh_ratings.py --cinemeta` to supplement them with the explicit `imdbRating` field from [Cinemeta](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/advanced.md) for popular and featured titles. The date records the statement date or the day we retrieved the supplemental score. Review `ratings.json` before rebuilding. The build bundles scores for known titles and serves the wider index as one optional static file. Browsing sends no search terms to either metadata service.
 
 ## What runs where
 

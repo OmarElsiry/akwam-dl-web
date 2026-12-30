@@ -82,7 +82,7 @@ def run():
         page.route("**/*", respond)
         page.goto(ORIGIN)
         expect(page.locator(".pick")).to_have_count(34)
-        assert page.locator(".pick > .provider-badge").count() == page.locator(".pick").count()
+        expect(page.locator(".pick > .card-cover > .provider-badge")).to_have_count(34)
         expect(page.locator(".feature .provider-badge")).to_have_text("Akwam")
         page.get_by_role("button", name="Open Severance").click()
         expect(page.locator(".episode-item")).to_have_count(6)

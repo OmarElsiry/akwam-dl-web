@@ -408,31 +408,30 @@ body[data-view=home] #main { margin-block-start: calc(-1 * var(--header)); }
     letter-spacing: normal;
     white-space: nowrap;
 }
-:is(.pick, .result-item) > .provider-badge { position: absolute; top: 9px; left: 9px; }
-[dir=rtl] :is(.pick, .result-item) > .provider-badge { left: auto; right: 9px; }
+/* Keep ratings at the top and the provider on the lower edge of the
+   actual artwork, including wide covers and cards with a two-line title. */
+.card-cover { order: -1; position: relative; --badge-inset: 9px; }
+.card-cover > .provider-badge, .rating-card {
+    position: absolute; z-index: 1; left: var(--badge-inset); pointer-events: none;
+}
+.card-cover > .provider-badge { bottom: var(--badge-inset); max-width: calc(100% - 2 * var(--badge-inset)); }
+[dir=rtl] .card-cover > :is(.provider-badge, .rating-card) { left: auto; right: var(--badge-inset); }
 .film-meta > .provider-badge::before, .metadata > .provider-badge::before { display: none; }
 .film-meta > .provider-badge, .metadata > .provider-badge { background: #16192080; }
-.imdb-card {
-    position: absolute; top: 0; inset-inline-start: 0; width: 100%; aspect-ratio: 2/3;
-    display: flex; align-items: flex-end; padding: 8px; pointer-events: none;
+.rating {
+    display: inline-flex; align-items: center; gap: 5px; flex: none; vertical-align: middle;
+    padding: 4px 8px; border-radius: 6px; border: 1px solid #ffffff26; background: #090b10ec;
+    color: #fff; font-size: 14px; font-weight: 730; line-height: 1.25; letter-spacing: normal;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.landscape-results .imdb-card { aspect-ratio: 16/9; }
-.imdb-link {
-    display: inline-flex; align-items: center; justify-content: center; min-height: 28px;
-    padding: 3px 8px; border-radius: 6px; background: #090b10e8; border: 1px solid #ffffff30;
-    color: #efeff2; font-size: 12px; line-height: 1.3; font-weight: 650;
-    white-space: nowrap; font-variant-numeric: tabular-nums;
+.rating::before {
+    content: ""; width: 1em; height: 1em; background: #ffc34f;
+    clip-path: polygon(50% 1%, 64% 33%, 99% 37%, 73% 61%, 80% 96%, 50% 78%, 20% 96%, 27% 61%, 1% 37%, 36% 33%);
 }
-.imdb-link.scored { color: #ffd37b; }
-.imdb-card a { pointer-events: auto; }
-.imdb-card a:not(.scored) { font-size: 11px; background: #090b10d9; }
-a.imdb-link:is(:focus-visible,:hover) { color: var(--light); border-color: var(--accent); }
-.imdb-detail { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; color: var(--muted); }
-.imdb-detail a + a { text-decoration: underline; text-underline-offset: 3px; padding-block: 6px; }
-.imdb-detail .imdb-link { min-height: 34px; font-size: 13px; }
-.modal-body > .imdb-detail { margin-bottom: 10px; }
-.film-meta > :is(.imdb-hero,.imdb-detail)::before { content: none; }
-.pick, .result-item { position: relative; width: 100%; display: block; text-align: start; border-radius: 10px; }
+.rating-card { top: var(--badge-inset); font-size: 13px; }
+.panel-label:has(.rating) { display: flex; align-items: center; gap: 10px; }
+.modal-body > .rating-detail { margin-bottom: 12px; }
+.pick, .result-item { position: relative; width: 100%; display: flex; flex-direction: column; text-align: start; border-radius: 10px; }
 .poster { display: block; aspect-ratio: 2/3; position: relative; overflow: hidden; border-radius: 10px; background: #1d1f22; flex: none; }
 .poster img { height: 100%; width: 100%; object-fit: cover; transition: transform 260ms ease; }
 .poster.wide-art canvas { filter: blur(18px) brightness(.66); }
@@ -600,8 +599,7 @@ select, .library-filter, .episode-filter-input, .links-box {
 .guide-head .poster:empty::before { content: none; }
 .guide-head .poster.missing-art { display: none; }
 .guide-meta { min-width: 0; flex: 1; font-size: 14px; font-weight: 600; }
-.guide-info .imdb-detail { margin-top: 5px; gap: 4px 10px; font-size: 12px; font-weight: 450; }
-.guide-info .imdb-detail a + a { padding: 0; }
+.guide-info .rating { margin-bottom: 5px; font-size: 13px; }
 .guide-catalogues, .guide-retry { color: var(--accent); font-size: 14px; font-weight: 600; min-height: 42px; }
 .guide-catalogues { flex: none; gap: 4px; }
 .guide-catalogues .icon, .guide-episode .icon { width: 16px; height: 16px; flex: none; color: var(--accent); }
@@ -824,9 +822,9 @@ select, .library-filter, .episode-filter-input, .links-box {
 .season-actions .btn-secondary { padding-inline: 14px; }
 .season-footer .links-box { display: block; margin: 8px 0 0; min-height: 70px; }
 @media (max-width: 650px) {
-    :is(.pick, .result-item) > .provider-badge { top: 6px; left: 6px; padding: 3px 5px; font-size: 10px; }
-    [dir=rtl] :is(.pick, .result-item) > .provider-badge { left: auto; right: 6px; }
-    .result-item > .provider-badge { max-width: calc(100% - 50px); white-space: normal; }
+    .card-cover { --badge-inset: 6px; }
+    .card-cover > .provider-badge { padding: 3px 5px; font-size: 10px; white-space: normal; }
+    .rating-card { gap: 4px; padding: 4px 6px; font-size: 12px; }
     .season-footer { bottom: -15px; margin-bottom: -15px; padding-bottom: 15px; }
     .season-files .season-actions { gap: 6px; }
     .season-actions :is(.btn-secondary, .btn-primary) { font-size: 13px; padding-inline: 10px; gap: 6px; }

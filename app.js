@@ -2499,13 +2499,22 @@ function titleCard(item, kind, index = 0) {
         notice.textContent = tr('Listing only','معلومات فقط');
         info.append(notice);
     }
-    open.append(action, poster(item), info);
     const badge = document.createElement('span');
     badge.className = 'provider-badge';
     badge.textContent = source;
     badge.dir = 'ltr';
-    if (kind === 'drawer-item') info.querySelector('.metadata').append(badge);
-    else open.append(badge);
+    if (kind === 'drawer-item') {
+        open.append(action, poster(item), info);
+        info.querySelector('.metadata').append(badge);
+    } else {
+        const cover = document.createElement('span');
+        cover.className = 'card-cover';
+        cover.append(poster(item), badge);
+        // Keep “Open <title> <year>” first for screen readers and voice
+        // commands, even when a score arrives after the initial render.
+        open.append(action, info, cover);
+        if (kind === 'pick') filmRatings.add(cover, item, 'card');
+    }
     open.onclick = () => {
         if (kind === 'drawer-item') closeDrawer();
         if (kind === 'pick' && item.type === 'series' && state.view !== 'library' && typeof PublicPlayer !== 'undefined') {
@@ -2524,7 +2533,6 @@ function titleCard(item, kind, index = 0) {
         };
     }
     shell.append(open, save);
-    if (kind !== 'drawer-item') filmRatings.add(shell, item, 'card');
     return shell;
 }
 
@@ -2642,17 +2650,16 @@ function showMovieChoices(entry) {
     const heading = document.createElement('h3');
     heading.className = 'panel-label';
     heading.textContent = tr('Choose a source', 'اختر المصدر');
-    const first = entry.group[0];
-    filmRatings.add(dom.modalList, {...first, name:entry.title, year:entry.year || first.year}, 'detail');
     dom.modalList.append(heading);
     const rows = new Map();
     function refresh() {
         if (version !== modalVersion) return;
         dom.modalTitle.textContent = entry.title;
+        filmRatings.add(heading, {name:entry.title, type:'movie', year:entry.year ?? entry.group[0].year}, 'detail');
         const choices = [...entry.group].sort((a, b) => Number(!!a.catalogue_only) - Number(!!b.catalogue_only));
         const added = [];
         let lostFocus = false;
-        for (const [item, row] of rows) {
+        for (const [item, {row}] of rows) {
             if (!choices.includes(item)) {
                 if (row.contains(document.activeElement)) lostFocus = true;
                 row.remove();
@@ -2661,15 +2668,18 @@ function showMovieChoices(entry) {
         }
         for (const item of choices) {
             const name = sourceLabels[item.source];
-            const lang = SearchTitles.parsed(item).lang;
+            const {lang, year} = SearchTitles.parsed(item);
             const edition = lang === 'dubbed' ? tr('Dubbed','مدبلج') : lang ? tr('Subtitled','مترجم') : '';
             const site = catalogueHost(item);
             const info = edition || site;
             const number = choices.filter(a => a.source === item.source && SearchTitles.parsed(a).lang === lang);
             const variant = number.length > 1 ? tr('Version ','نسخة ') + (number.indexOf(item) + 1) : '';
-            const unconfirmed = entry.year && !SearchTitles.parsed(item).year ? tr('Year unknown','السنة غير معروفة') : '';
+            const unconfirmed = entry.year && !year ? tr('Year unknown','السنة غير معروفة') : '';
             const extra = [variant, unconfirmed].filter(Boolean);
-            const row = rows.get(item) || document.createElement('div');
+            // Keep the edition label and URL intact. A bilingual title can
+            // gain a confirmed alias as more providers finish searching.
+            const {row, target} = rows.get(item) || {row:document.createElement('div'), target:{...item}};
+            if (year && year === entry.year) target.ratingTitle = entry.title;
             row.dataset.edition = [name, edition, ...extra].filter(Boolean).join(' · ');
             const label = row.querySelector('.list-item span') || document.createElement('span');
             label.dir = 'auto';
@@ -2687,17 +2697,18 @@ function showMovieChoices(entry) {
             open.innerHTML = item.catalogue_only ? '<span class="size-tag">' + tr('Listing only','معلومات فقط') + '</span>' : icon('next');
             open.prepend(label);
             open.onclick = () => {
-                handleItemClick(item, item.type);
+                handleItemClick(target, target.type);
                 state.modalHistory.unshift(back);
                 dom.modalBackBtn.style.display = 'flex';
             };
-            row.append(open, saveButton(item));
-            rows.set(item, row);
-            added.push(item);
+            row.append(open, saveButton(target));
+            const choice = {row, target};
+            rows.set(item, choice);
+            added.push(choice);
             dom.modalList.append(row);
         }
         if (added.length && typeof PublicPlayer !== 'undefined') {
-            PublicPlayer.groupEditions(added, added.map(item => rows.get(item)), back);
+            PublicPlayer.groupEditions(added.map(x => x.target), added.map(x => x.row), back);
         }
         if (lostFocus) (dom.modalList.querySelector('.choice .list-item') || dom.closeModal).focus();
     }
@@ -2711,6 +2722,7 @@ function updateGroup(entry) {
     const guide = useSeriesGuide(entry);
     const first = group[0];
     const open = shell.querySelector('.result-item');
+    filmRatings.add(open.querySelector('.card-cover'), {name:entry.title, type:entry.type, year:entry.year}, 'card');
     if (entry.type === 'movie' && state.provider === 'all' && state.searching && !/^https?:\/\//i.test(state.query)) {
         // A viewer can open a cached hit while the other providers are still
         // responding. Any new choices join this same dialog.

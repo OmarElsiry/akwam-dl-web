@@ -203,7 +203,7 @@ const SeriesGuide = (() => {
             sourceList.hidden = !sourceList.hidden;
             providerToggle.setAttribute('aria-expanded',String(!sourceList.hidden));
         };
-        overview.append(count, info);
+        overview.append(info, count);
         const artwork = new Map();
         for (const hit of entry.group) {
             if ((hit.poster || hit.thumbnail) && !artwork.has(hit.source)) artwork.set(hit.source, hit);
@@ -211,7 +211,6 @@ const SeriesGuide = (() => {
         const art = entry.art || artwork.get('akwam') || artwork.values().next().value;
         if (art) top.append(poster(art, [...artwork.values()].filter(hit => hit !== art).slice(0, 2)));
         top.append(overview, providerToggle);
-        let ratedTitle, ratedYear;
         const toolbar = node('div','guide-toolbar');
         const selector = node('select','guide-season');
         selector.setAttribute('aria-label', tr('Season','الموسم'));
@@ -455,6 +454,10 @@ const SeriesGuide = (() => {
                 source.append(title);
                 const target = {...item, name:[entry.title, detail, sourceName(item)].join(' · '),
                     searchQuery:chapterQuery(entry.title, item.seasonNumber, item.number)};
+                if (item.type === 'series' && entry.year && SearchTitles.parsed(item).premiere === entry.year) {
+                    target.ratingTitle = entry.title;
+                    target.year = entry.year;
+                }
                 source.onclick = () => openOriginal(target);
                 source.insertAdjacentHTML('beforeend', icon('next'));
                 line.append(source, saveButton(target));
@@ -527,14 +530,7 @@ const SeriesGuide = (() => {
                 if (!running.has(task.item.url) && !failed.has(task.item.url)) load(task);
             }
             dom.modalTitle.textContent = entry.title;
-            if (ratedTitle !== entry.title || ratedYear !== entry.year) {
-                const focused = info.contains(document.activeElement);
-                info.replaceChildren();
-                ratedTitle = entry.title;
-                ratedYear = entry.year;
-                filmRatings.add(info, {name:ratedTitle, type:'series', year:ratedYear}, 'detail');
-                if (focused) info.querySelector('a')?.focus({preventScroll:true});
-            }
+            filmRatings.add(info, {name:entry.title, type:'series', year:entry.year}, 'detail');
             const n = available.length;
             count.textContent = [entry.year, n ? n + tr(n === 1 ? ' season' : ' seasons', n > 2 && n < 11 ? ' مواسم' : ' موسم') :
                 tr('Series','مسلسل')].filter(Boolean).join(' · ');
