@@ -385,7 +385,6 @@ const PublicPlayer = (() => {
                 label.append(selector);
                 picker.append(label);
             }
-            const original = external(tr('Open player','فتح المشغّل'), data.servers[0].url);
             const version = modalVersion;
             // Only video editions can be selected from inside our player. A
             // publisher embed stays in the separate list of servers.
@@ -393,8 +392,20 @@ const PublicPlayer = (() => {
                 if (!PublicMedia.direct(entry.url) && !PublicMedia.edition(entry.url)) return [];
                 const label = Downloads.resolution(entry.name);
                 if (!label) return [];
-                return [{label, value}];
+                return [{label, value, height:parseInt(label, 10)}];
             });
+            // Akwam often lists the largest download first. Start with the
+            // moderate edition without reordering any explicit server choices.
+            const preferred = navigator.connection?.saveData ? 480 : 720;
+            const ranked = [...editions].sort((a, b) => {
+                if (a.height <= preferred && b.height <= preferred) return b.height - a.height;
+                return a.height - b.height;
+            });
+            const initial = item.source === 'akwam' ? ranked[0]?.value ?? 0 : 0;
+            const first = data.servers[initial];
+            const original = external(tr('Open player','فتح المشغّل'), first.url);
+            const backdrop = featuredMatch(item)?.backdrop;
+            const poster = backdrop && packagedArtwork[backdrop];
             for (const row of editions) {
                 const repeated = editions.filter(other => other.label === row.label);
                 if (repeated.length > 1) repeated.forEach((edition, i) => {
@@ -403,9 +414,15 @@ const PublicPlayer = (() => {
                     edition.label += ' · ' + (size || i + 1);
                 });
             }
-            function playbackState(video, manual) {
-                return {time:video.ended ? 0 : video.currentTime, rate:video.playbackRate, volume:video.volume,
-                    muted:video.muted, paused:manual && video.paused && !video.ended, fit:video.style.objectFit};
+            // A second change can arrive during a catalogue request or before
+            // the replacement file has metadata. Keep the last usable time.
+            let resume = null;
+            function capture(video, manual) {
+                if (!video) return;
+                const time = video.readyState || video.currentTime ? video.currentTime : resume?.time || 0;
+                const paused = manual ? video.paused : !video.readyState && resume?.paused;
+                resume = {time:video.ended ? 0 : time, rate:video.playbackRate, volume:video.volume,
+                    muted:video.muted, paused:paused && !video.ended, fit:video.style.objectFit};
             }
             function resetStage() {
                 cancel();
@@ -413,19 +430,20 @@ const PublicPlayer = (() => {
                 original.hidden = false;
             }
             source.onclick = resetStage;
-            function start(i, tried = new Set(), resume = null) {
-                const last = stage.querySelector('video');
-                if (last && (last.readyState || !resume)) resume = playbackState(last, !tried.size);
+            function start(i, tried = new Set()) {
+                capture(stage.querySelector('video'), !tried.size);
                 stopPlayer();
                 tried.add(i);
                 const entry = data.servers[i];
+                const alternative = ranked.find(row => !tried.has(row.value));
                 const controller = pending = new AbortController();
                 const current = () => version === modalVersion && pending === controller && !controller.signal.aborted && stage.isConnected;
                 const failed = async () => {
                     if (!current()) return;
-                    const next = data.servers.findIndex((server, n) => !tried.has(n) &&
-                        (!needsHostPage(server.url) || PublicMedia.edition(server.url)));
-                    if (next !== -1 && tried.size < 4) return start(next, tried, resume);
+                    const next = alternative?.value ??
+                        data.servers.findIndex((server, n) => !tried.has(n) &&
+                            (!needsHostPage(server.url) || PublicMedia.edition(server.url)));
+                    if (next !== -1 && tried.size < 4) return start(next, tried);
                     if (alternate) {
                         stage.replaceChildren(element('p','publisher-note',tr('Checking another source for this film…','جارٍ البحث عن الفيلم في مصدر آخر…')));
                         const match = await alternate();
@@ -444,6 +462,9 @@ const PublicPlayer = (() => {
                     const files = PublicMedia.playback(entry, data, controller.signal);
                     const prompt = element('div', 'publisher-prompt');
                     const loading = element('span', 'publisher-note', tried.size > 1 ? tr('Trying another server…','بنجرّب خادم تاني…') : tr('Preparing video…','جارٍ تجهيز الفيديو…'));
+                    loading.dir = isArabic ? 'rtl' : 'ltr';
+                    const currentEdition = editions.find(row => row.value === i);
+                    if (currentEdition) loading.append(' · ', element('bdi', '', currentEdition.label));
                     loading.setAttribute('role', 'status');
                     prompt.append(loading);
                     stage.replaceChildren(prompt);
@@ -456,8 +477,7 @@ const PublicPlayer = (() => {
                         controller.signal.addEventListener('abort', () => active.abort(), {once:true});
                         const retry = () => {
                             if (!current() || active.signal.aborted) return;
-                            const video = stage.querySelector('video');
-                            if (video && (video.readyState || !resume)) resume = playbackState(video, false);
+                            capture(stage.querySelector('video'), false);
                             active.abort();
                             stage.replaceChildren(prompt);
                             attempt();
@@ -465,7 +485,7 @@ const PublicPlayer = (() => {
                         const quality = editions.length > 1 && editions.some(row => row.value === i)
                             ? [editions, i, value => { if (current() && Number(value) !== i) start(Number(value)); }] : null;
                         PublicMedia.play(stage, next.value.url, item.name, active.signal, retry, resume,
-                            {quality, catalogueKey:title(item.source, item.url)});
+                            {quality, poster, alternative, edition:currentEdition?.label, catalogueKey:href});
                     }
                     attempt();
                     return;
@@ -494,12 +514,12 @@ const PublicPlayer = (() => {
                 button.onclick = () => start(i);
                 picker.append(button);
             });
+            if (selector) selector.selectedIndex = initial;
             if (data.servers.length > 1) container.append(picker);
-            const first = data.servers[0];
             const play = element('button', 'btn-primary publisher-play',
                 item.source === 'akwam' ? first.name.replace(/^Watch /, tr('Watch ','شاهد ')) : PublicMedia.direct(first.url) ?
                     tr('Play ','تشغيل ') + (Downloads.resolution(first.name) || tr('video','الفيديو')) : tr('Play on ','تشغيل على ') + first.name);
-            playFirst = () => start(0);
+            playFirst = () => start(initial);
             play.onclick = playFirst;
             stage.append(play);
             container.append(stage);

@@ -105,6 +105,7 @@ const PublicMedia = (() => {
         video.className = 'publisher-frame';
         video.controls = true;
         video.playsInline = true;
+        if (options?.poster) video.poster = options.poster;
         video.setAttribute('aria-label', name);
         let timer, stopped = false;
         const clear = () => clearTimeout(timer);
@@ -117,9 +118,12 @@ const PublicMedia = (() => {
         const buffering = () => !video.paused && !video.ended && video.readyState < 3;
         function watch() {
             clear();
-            if (buffering()) timer = setTimeout(() => { if (buffering()) fail(); }, 15000);
+            // Large MP4 files may keep their index at the end. Some browsers
+            // emit no progress events until the second range arrives.
+            const openingFile = !video.readyState && !playlist(src);
+            if (buffering()) timer = setTimeout(() => { if (buffering()) fail(); }, openingFile ? 30000 : 15000);
         }
-        for (const event of ['play', 'waiting', 'progress', 'seeking']) video.addEventListener(event, watch, {signal});
+        for (const event of ['play', 'waiting', 'progress', 'seeking', 'loadedmetadata']) video.addEventListener(event, watch, {signal});
         for (const event of ['canplay', 'playing', 'pause', 'ended']) video.addEventListener(event, clear, {signal});
         signal.addEventListener('abort', () => {
             clear();

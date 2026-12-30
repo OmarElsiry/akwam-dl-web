@@ -106,7 +106,7 @@ def check(browser, width, film):
             failed_files.append(path)
             return route.fulfill(status=403, body='')
         if target.hostname == 's1.downet.net' and path == '/fixture.mp4':
-            if mode == 'stall':
+            if mode in ('stall', 'slow-start') and not (mode == 'slow-start' and '480' in target.query):
                 held.append(route)
                 return
             loads.append(target.hostname)
@@ -133,6 +133,18 @@ def check(browser, width, film):
                 if path == '/catalogue/akwam/title':
                     return route.fulfill(json={'page':{'html':'<a href="/watch/12/8888/fixture">720p</a>'}})
                 return route.fulfill(json={'page':{'html':'<div id="player"><iframe src="' + file + '"></iframe></div>'}})
+            if mode == 'slow-start' and path == '/catalogue/akwam/title':
+                return route.fulfill(json={'page':{'html':"""
+                  <a href="/watch/10/8888/fixture">1080p</a><a href="/watch/12/8888/fixture">720p</a>
+                  <a href="/watch/13/8888/fixture">480p</a><a href="/watch/14/8888/fixture">360p</a>
+                  <a href="/watch/15/8888/fixture">240p</a>"""}})
+            if mode == 'slow-start' and path == '/catalogue/akwam/edition':
+                if '/10/' in unquote(target.query):
+                    held.append(route)
+                    return
+                size = '480' if '/13/' in unquote(target.query) else '720'
+                return route.fulfill(json={'page':{'files':[{'quality':size+'p',
+                    'url':'https://s1.downet.net/fixture.mp4?q='+size}]}})
             if mode == 'switch' and path == '/catalogue/akwam/title':
                 return route.fulfill(json={'page':{'html':"""
                   <a href="/watch/12/8888/fixture">720p</a><a href="/watch/13/8888/fixture">480p</a>
@@ -288,10 +300,88 @@ def check(browser, width, film):
         expect(video).to_have_count(0)
         assert visits == []
 
-        # Fast-forward a stalled request, a user pause and an autoplay denial.
-        # The latter two must leave the original player available.
-        mode = 'stall'
+        # The selected edition, launch button and request must agree, even
+        # when there are enough editions to switch to the server dropdown.
+        mode = 'slow-start'
+        page.evaluate("Object.defineProperty(navigator, 'connection', {configurable:true, value:{saveData:true}})")
+        page.evaluate("item => PublicPlayer.open(item)", item)
+        picker = page.locator('select.publisher-quality')
+        expect(picker.locator('option:checked')).to_have_text('Watch 480p')
+        expect(page.locator('.publisher-play')).to_have_text('Watch 480p')
+        page.locator('.publisher-play').click()
+        expect(video).to_have_attribute('src', re.compile(r'q=480$'))
+        expect(page.locator('.watch-opening button')).to_have_text('Try 360p')
+        page.locator('#closeModal').click()
+        page.evaluate("delete navigator.connection")
+
+        # Stay on this site while a slow file opens. Offer another edition.
         page.clock.install()
+        page.evaluate("item => PublicPlayer.open(item, true)", item)
+        expect(video).to_have_attribute('src', re.compile(r'q=720$'))
+        expect(picker.locator('option:checked')).to_have_text('Watch 720p')
+        page.wait_for_function("!document.querySelector('video').paused")
+        page.clock.fast_forward(600)
+        fallback = page.locator('.watch-opening button')
+        expect(page.locator('.watch-opening')).to_be_visible()
+        expect(fallback).to_be_hidden()
+        # Metadata alone is not evidence that a frame is ready.
+        video.evaluate("""v => {
+            Object.defineProperty(v, 'readyState', {value:1});
+            v.dispatchEvent(new Event('loadedmetadata'));
+            v.dispatchEvent(new Event('waiting'));
+        }""")
+        page.clock.fast_forward(5000)
+        expect(fallback).to_be_visible()
+        expect(fallback).to_have_text('Try 480p')
+        play = page.locator('.watch-ui [data-action=play]')
+        play.focus()
+        page.keyboard.press('ArrowUp')
+        expect(fallback).to_be_focused()
+        page.keyboard.press('ArrowDown')
+        expect(play).to_be_focused()
+        if width > 600:
+            page.keyboard.press('ArrowUp')
+            page.keyboard.press('Enter')
+        else:
+            fallback.click()
+        expect(video).to_have_attribute('src', re.compile(r'q=480$'))
+        expect(picker.locator('option:checked')).to_have_text('Watch 480p')
+        expect(video).to_have_js_property('videoWidth', 160)
+        expect(page.locator('.watch-opening')).to_be_hidden()
+
+        # Switch again mid-lookup, then again before metadata arrives. Both
+        # races should retain the paused position and audio settings.
+        video.evaluate("v => { v.pause(); v.currentTime = 2.5; v.muted = true; v.volume = .35; v.playbackRate = 1.25; }")
+        expect(video).to_have_js_property('seeking', False)
+        for label in ('Watch 1080p', 'Watch 720p'):
+            picker.select_option(label=label)
+            if label == 'Watch 1080p':
+                expect(page.locator('.publisher-prompt')).to_be_visible()
+            else:
+                expect(video).to_have_attribute('src', re.compile(r'q=720$'))
+            picker.select_option(label='Watch 480p')
+            expect(video).to_have_attribute('src', re.compile(r'q=480$'))
+            expect(video).to_have_js_property('videoWidth', 160)
+            expect(video).to_have_js_property('seeking', False)
+            assert video.evaluate("""v => v.paused && v.muted && v.playbackRate === 1.25 &&
+                Math.abs(v.volume - .35) < .01 && Math.abs(v.currentTime - 2.5) < .1"""), label
+        page.locator('#closeModal').click()
+
+        # Without intervention, try 480p before 1080p after a slow 720p.
+        page.evaluate("item => PublicPlayer.open(item, true)", item)
+        expect(video).to_have_attribute('src', re.compile(r'q=720$'))
+        page.wait_for_function("!document.querySelector('video').paused")
+        expect(page.locator('.watch-opening')).to_be_visible()
+        page.clock.fast_forward(31000)
+        expect(video).to_have_attribute('src', re.compile(r'q=480$'))
+        expect(video).to_have_js_property('videoWidth', 160)
+        assert not visits
+        page.locator('#closeModal').click()
+        for route in held:
+            route.abort()
+        held.clear()
+        # A user pause and an autoplay denial must leave the player open.
+        mode = 'stall'
         page.evaluate("""() => {
             const play = HTMLMediaElement.prototype.play;
             HTMLMediaElement.prototype.play = function() {
@@ -314,6 +404,9 @@ def check(browser, width, film):
         })""")
         assert held
         page.clock.fast_forward(16000)
+        assert not visits
+        expect(page.locator('.watch-opening')).to_be_visible()
+        page.clock.fast_forward(15000)
         page.wait_for_url(item['url'])
         assert visits == [item['url']]
         for route in held:

@@ -84,6 +84,10 @@ const PlayerControls = (() => {
                 </select></label>
             </div>
             <button type="button" class="watch-resume" hidden></button>
+            <div class="watch-opening" dir="${direction}" hidden>
+                <span role="status">${tr('Loading video','جارٍ تحميل الفيديو')}<bdi></bdi></span>
+                <button type="button" hidden></button>
+            </div>
             <div class="watch-feedback" role="status" dir="auto" hidden></div>
             <div class="watch-spinner" role="status" hidden><span class="sr-only">${tr('Buffering','جارٍ التحميل')}</span></div>`;
         text(find('.watch-title'), options.title || '');
@@ -100,7 +104,16 @@ const PlayerControls = (() => {
         const quality = find('.watch-quality');
         const captions = find('.watch-captions');
         const resume = find('.watch-resume');
-        let idle, notice, waiting, tap, tapSide, touch, dragging = false, navigating = false;
+        const opening = find('.watch-opening');
+        const tryOther = find('.watch-opening button');
+        if (options.edition) text(find('.watch-opening bdi'), ' · ' + options.edition);
+        if (options.quality && options.alternative) {
+            const [, , change] = options.quality;
+            text(tryOther, tr('Try ','جرّب ') + options.alternative.label);
+            on(tryOther, 'click', () => change(options.alternative.value));
+        }
+        let idle, notice, waiting, slowStart, tap, tapSide, touch;
+        let started = false, dragging = false, navigating = false;
         const duration = () => Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
         const active = () => !video.paused && !video.ended;
         function reveal() {
@@ -153,7 +166,8 @@ const PlayerControls = (() => {
         shortForward.setAttribute('aria-keyshortcuts', 'ArrowRight L');
         back.setAttribute('aria-keyshortcuts', 'Shift+ArrowLeft');
         forward.setAttribute('aria-keyshortcuts', 'Shift+ArrowRight');
-        function playback() {
+        function playback(event) {
+            if (event?.type === 'playing') started = true;
             const playing = active();
             const state = video.ended ? 'replay' : playing ? 'pause' : 'play';
             if (state !== play.dataset.state) {
@@ -161,11 +175,25 @@ const PlayerControls = (() => {
                 play.innerHTML = svg(state);
                 label(play, video.ended ? tr('Replay','إعادة التشغيل') : playing ? tr('Pause','إيقاف مؤقت') : tr('Play','تشغيل'));
             }
-            clearTimeout(waiting);
-            spinner.hidden = true;
-            if (playing && video.readyState < 3) waiting = setTimeout(() => {
-                if (active() && video.readyState < 3) spinner.hidden = false;
-            }, 450);
+            if (!playing || video.readyState >= 3) {
+                clearTimeout(waiting);
+                clearTimeout(slowStart);
+                waiting = null;
+                if (document.activeElement === tryOther) play.focus({preventScroll:true});
+                opening.hidden = tryOther.hidden = spinner.hidden = true;
+            } else if (!waiting) {
+                // Metadata can arrive several seconds before the first frame.
+                // Repeated waiting events must not reset the alternative button.
+                waiting = setTimeout(() => {
+                    if (!active() || video.readyState >= 3) return;
+                    if (!started && options.edition) {
+                        opening.hidden = false;
+                        if (tryOther.textContent) slowStart = setTimeout(() => {
+                            if (!opening.hidden) tryOther.hidden = false;
+                        }, 4500);
+                    } else spinner.hidden = false;
+                }, 450);
+            }
             reveal();
         }
         function progress() {
@@ -363,7 +391,7 @@ const PlayerControls = (() => {
         on(document, 'webkitfullscreenchange', size);
         on(video, 'enterpictureinpicture', pipState);
         on(video, 'leavepictureinpicture', pipState);
-        for (const event of ['play','playing','pause','ended','waiting','seeking','seeked','canplay']) on(video, event, playback);
+        for (const event of ['play','playing','pause','ended','waiting','seeking','seeked','canplay','loadedmetadata']) on(video, event, playback);
         for (const event of ['loadedmetadata','durationchange']) on(video, event, metadata);
         for (const event of ['addtrack','removetrack','change']) on(video.textTracks, event, tracks);
         on(video, 'timeupdate', progress);
@@ -432,9 +460,15 @@ const PlayerControls = (() => {
                 else if (key === 'ArrowUp' && (bar || el === seek)) {
                     navigating = false;
                     play.focus();
+                } else if (key === 'ArrowUp' && (tryOther.offsetWidth || resume.offsetWidth)) {
+                    navigating = true;
+                    (tryOther.offsetWidth ? tryOther : resume).focus();
+                } else if (key === 'ArrowDown' && (el === tryOther || el === resume)) {
+                    navigating = false;
+                    play.focus();
                 } else if (key === 'ArrowDown' && !bar) {
                     navigating = true;
-                    (el === seek ? mute : seek).focus();
+                    (el === seek || seek.disabled ? mute : seek).focus();
                 } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
                     skipBy((key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 600 : 10));
                 } else if (key === 'MediaRewind' || key === 'j') skipBy(-10);
@@ -455,7 +489,7 @@ const PlayerControls = (() => {
         }
         on(document, 'keydown', keys, {capture:true});
         signal.addEventListener('abort', () => {
-            for (const id of [idle, notice, waiting, tap]) clearTimeout(id);
+            for (const id of [idle, notice, waiting, slowStart, tap]) clearTimeout(id);
             stage.classList.remove('watch-idle', 'watch-stage');
             layer.remove();
         }, {once:true});
