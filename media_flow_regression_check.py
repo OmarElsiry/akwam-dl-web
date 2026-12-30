@@ -337,6 +337,7 @@ def verify_featured_playback(page, origin, requested):
         {'name': 'Video', 'url': 'https://egybestvid.com/embed-fixture.html'}]}
     page.goto(origin)
     page.evaluate("Object.defineProperty(navigator, 'connection', {value: {effectiveType: '3g'}})")
+    page.locator('.steps [title="Dune: Part Two"]').click()
     start = len(requested)
     with patch.object(index.egydead_index, 'search', return_value=[movie]), \
             patch.object(index.egydead_index, 'watch', return_value=watch), \
@@ -379,7 +380,7 @@ def verify_akwam_recovery(page):
     page.route(pattern, unavailable)
     try:
         def select_movie():
-            page.get_by_role('button', name='Open Dune: Part Two', exact=True).first.click()
+            page.get_by_role('button', name='Open Dune: Part Two 2024').first.click()
             page.locator('.quality-play').filter(has_text='720p').first.click()
             expect(page.locator('.player-resolve-status')).to_have_text('Reconnecting to Akwam…')
 

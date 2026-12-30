@@ -6,6 +6,7 @@ from bs4 import BeautifulSoup
 
 from .provider_links import card_poster, web_link
 from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
+from .release_quality import camera_badge
 
 ORIGINS = ("https://mywecima1.homes", "https://wemycima1.living")
 # Saved titles use the same video IDs at the new catalogue addresses.
@@ -58,6 +59,8 @@ def _grid(url, *, is_search=False, kind=None):
         raise CatalogueUnavailable("Invalid Wecima listing")
     items = {}
     for card in grid.select(".pm-video-thumb"):
+        if not is_search and camera_badge(card):
+            continue
         link = card.select_one('a[href*="watch.php?vid="][title]')
         if not link:
             continue

@@ -8,6 +8,7 @@ from bs4 import BeautifulSoup
 
 from . import faselhd_archive, faselhd_si
 from .provider_links import EPISODE_SUFFIX, SEASON_NAMES, SEASON_SUFFIX, TITLE_PREFIX, download_links, web_link
+from .release_quality import camera_badge
 
 WP_API = 'https://faselhd.rip/wp-json/wp/v2'
 AJAX_URL = 'https://faselhd.rip/wp-content/themes/timemovies/ajax.php'
@@ -700,7 +701,7 @@ def _load_catalog(url, *, session=None, allow_missing=False):
     return response, BeautifulSoup(response.text, 'html.parser')
 
 
-def _catalog_cards(soup):
+def _catalog_cards(soup, *, discovery=False):
     results = {}
     for title in soup.select('.list-movie .list-title[href], .item a.poster[href] .title, '
                              '[data-home-section="movies"] .cinema-card-caption h3 a[href], '
@@ -710,7 +711,9 @@ def _catalog_cards(soup):
         slug = urlsplit(url).path.strip('/')
         if not url or not _single_slug(slug):
             continue
-        card = title.find_parent(class_=['list-movie', 'cinema-card']) or link
+        card = title.find_parent(class_=['list-movie', 'cinema-card', 'item']) or link
+        if discovery and camera_badge(card):
+            continue
         image = card.select_one('.media-cover[data-src], img[data-src], img[src]')
         category = card.select_one('.list-category')
         categories = [{'name': category.get_text(' ', strip=True)}] if category else []
@@ -878,11 +881,11 @@ class FaselhdAPI(_LegacyFaselhdAPI):
 
     def get_trending(self):
         _, soup = _load_catalog(f'{CATALOG_URL}/trends')
-        return _catalog_cards(soup)[:20]
+        return _catalog_cards(soup, discovery=True)[:20]
 
     def get_latest(self):
         _, soup = _load_catalog(CATALOG_URL + '/')
-        return _catalog_cards(soup)
+        return _catalog_cards(soup, discovery=True)
 
     def get_post_detail(self, post_id, slug=None):
         if slug is not None:

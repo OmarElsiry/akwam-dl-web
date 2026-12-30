@@ -27,7 +27,7 @@ def check(page, site):
     listings = sources + ['akwam.arabic']
     page.wait_for_function('typeof discovery !== "undefined"', timeout=10000)
     page.wait_for_function('''sources => sources.every(source =>
-        localStorage.getItem('vortexDiscovery.v1.' + source))''', arg=listings, timeout=35000)
+        localStorage.getItem('vortexDiscovery.v2.' + source))''', arg=listings, timeout=35000)
     counts = Counter(urlsplit(r.url).path.split('/')[-1] + ('.arabic' if urlsplit(r.url).query == 'group=arabic' else '')
                      for r in responses)
     assert counts == Counter(listings), counts
@@ -43,7 +43,8 @@ def check(page, site):
             assert rows['movies'] and rows['series']
 
     slides = page.locator('.steps button')
-    expect(slides).to_have_count(len(sources))
+    page.wait_for_function("count => discovery.selection()?.featured.length === count", arg=len(sources))
+    expect(slides).to_have_count(page.evaluate('highlights(discovery.selection()).length'))
     for section in ['movies', 'series', 'egypt']:
         row = page.locator(f'[data-section={section}] .pick')
         expect(row.first).to_be_visible()
@@ -73,7 +74,8 @@ def check(page, site):
         print('View all', section, expected, flush=True)
         page.locator('#navigation [data-view=home]').click()
     page.reload(wait_until='load')
-    expect(slides).to_have_count(len(sources))
+    page.wait_for_function("count => discovery.selection()?.featured.length === count", arg=len(sources))
+    expect(slides).to_have_count(page.evaluate('highlights(discovery.selection()).length'))
     page.wait_for_function('''() => [...document.querySelectorAll('.backdrop, [data-section=movies] .pick')]
         .slice(0, 7).every(card => card.querySelector('img')?.naturalWidth > 0)''', timeout=20000)
     assert len(responses) == len(listings), 'Warm reload requested more listings'

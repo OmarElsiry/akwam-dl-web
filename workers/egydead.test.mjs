@@ -38,7 +38,8 @@ test('requires authorization and only reads catalogue routes', async t => {
 
 test('the homepage exposes only title metadata for the three discovery sections', async t => {
     const title = {...series, runtime:60, backdrop:'https://image.tmdb.org/t/p/w1280/test.jpg'};
-    const record = {...title, primary_video:video, user:'private', videos:[video]};
+    const record = {...title, primary_video:video, user:'private', videos:[video],
+        quality:'HDTS', badges:[{label:'CAM', private:'secret'}]};
     const section = slug => ({slug, private:true, content:{data:[record, {model_type:'person'}]}});
     const fetch = t.mock.method(globalThis, 'fetch', url => {
         assert.equal(url, 'https://egydead.ca/');
@@ -50,7 +51,7 @@ test('the homepage exposes only title metadata for the three discovery sections'
     const result = await get('/');
     assert.equal(result.status, 200);
     assert.deepEqual((await result.json()).channel.content.data, ['trending','Movies','series']
-        .map(slug => ({slug, content:{data:[title]}})));
+        .map(slug => ({slug, content:{data:[{...title, badges:['HDTS','CAM']}]}})));
     assert.equal(fetch.mock.callCount(), 1);
     fetch.mock.mockImplementation(() => listing({channelPage:{channel:{content:{data:[]}}}}));
     assert.equal((await get('/')).status, 502);

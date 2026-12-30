@@ -138,13 +138,13 @@ const Downloads = (() => {
     async function copy(text, anchor) {
         try {
             await navigator.clipboard.writeText(text);
-            showToast(text.includes('\n') ? 'Links copied' : 'Link copied');
+            showToast(text.includes('\n') ? tr('Links copied','تم نسخ الروابط') : tr('Link copied','تم نسخ الرابط'));
         } catch {
             if (!anchor.isConnected) return;
             const box = document.createElement('textarea');
             box.className = 'links-box';
             box.readOnly = true;
-            box.setAttribute('aria-label', 'Download links');
+            box.setAttribute('aria-label', tr('Download links','روابط التحميل'));
             box.value = text;
             dom.modalList.querySelector('.links-box')?.remove();
             anchor.after(box);
@@ -152,8 +152,8 @@ const Downloads = (() => {
             box.select();
             if (document.execCommand?.('copy')) {
                 box.remove();
-                showToast('Copied');
-            } else showToast('Select and copy the links below.');
+                showToast(tr('Copied','تم النسخ'));
+            } else showToast(tr('Select and copy the links below.','حدّد الروابط وانسخها.'));
         }
     }
 
@@ -183,14 +183,14 @@ const Downloads = (() => {
             const play = document.createElement('button');
             play.type = 'button';
             play.className = 'quality-play';
-            play.setAttribute('aria-label', 'Play ' + quality + (size ? ' · ' + size : ''));
+            play.setAttribute('aria-label', tr('Play ','تشغيل ') + quality + (size ? ' · ' + size : ''));
             play.innerHTML = `${icon('play')}<span class="quality-tag">${escapeHtml(quality)}</span>
                 <span class="size-tag">${escapeHtml(size)}</span>`;
             play.onclick = () => select(choice);
             row.append(play);
             if (path) {
                 const name = title + ' - ' + quality;
-                row.append(iconButton('download', 'Download ' + quality, () =>
+                row.append(iconButton('download', tr('Download ','تحميل ') + quality, () =>
                     requestVideoDownload(path, status, row, name)));
             }
             list.append(row);
@@ -202,7 +202,7 @@ const Downloads = (() => {
         source = source.toLowerCase();
         const panel = document.createElement('details');
         panel.className = 'downloads-section';
-        const label = onEditions ? 'Quality & download options' : 'Download options';
+        const label = onEditions ? tr('Quality & download options','الجودة وخيارات التحميل') : tr('Download options','خيارات التحميل');
         panel.innerHTML = `<summary>${icon('download')}${label}${icon('next')}</summary>
             <div class="file-list"></div><p role="status" class="file-message"></p>`;
         const container = dom.modalList.querySelector('.watch-container');
@@ -214,7 +214,7 @@ const Downloads = (() => {
             if (!panel.open || pending || list.childElementCount) return;
             const signal = start();
             pending = true;
-            status.textContent = 'Checking available files…';
+            status.textContent = tr('Checking available files…','جارٍ فحص الملفات…');
             let options;
             try { options = await files(source, item, signal); }
             catch { options = null; }
@@ -222,9 +222,9 @@ const Downloads = (() => {
             if (signal.aborted) return;
             status.textContent = '';
             if (!options?.length) {
-                status.textContent = options ? 'No direct files available for this title.' : 'Couldn’t check files.';
+                status.textContent = options ? tr('No direct files available for this title.','لا توجد ملفات مباشرة لهذا العمل.') : tr('Couldn’t check files.','تعذّر فحص الملفات.');
                 const retry = document.createElement('button');
-                retry.textContent = 'Retry';
+                retry.textContent = tr('Retry','إعادة المحاولة');
                 retry.onclick = load;
                 status.append(retry);
                 return;
@@ -239,7 +239,7 @@ const Downloads = (() => {
                     <span class="size-tag">${escapeHtml(description)}</span>
                     <button type="button" class="btn-secondary btn-sm file-save">${icon('download')}Download</button>`;
                 const button = row.querySelector('.file-save');
-                button.setAttribute('aria-label', 'Download ' + file.quality);
+                button.setAttribute('aria-label', tr('Download ','تحميل ') + file.quality);
                 button.onclick = () => requestVideoDownload(file.url, status, row, name);
                 row.append(iconButton('copy', 'Copy ' + file.quality + ' download link', () =>
                     copy(fileLink(file.url, name), list)));
@@ -251,20 +251,20 @@ const Downloads = (() => {
         return panel;
     }
 
-    function seasonButton(source, episodes, back, pagination, title = dom.modalTitle.textContent, container = dom.modalList) {
+    function seasonButton(source, episodes, back, pagination, title = dom.modalTitle.textContent, container = dom.modalList, delivery) {
         if (!episodes.length && !pagination?.hasMore()) return;
         const parent = state.activeItem;
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'season-button';
-        button.innerHTML = `${icon('download')}<span>Download season</span>${icon('next')}`;
+        button.innerHTML = `${icon('download')}<span>${tr('Download season','تحميل الموسم')}</span>${icon('next')}`;
         button.onclick = () => {
             state.modalHistory.push(() => {
                 state.activeItem = parent;
                 back();
             });
-            openModal('Download season', true);
-            showSeason(source.toLowerCase(), title, episodes, pagination);
+            openModal(tr('Download season','تحميل الموسم'), true);
+            showSeason(source.toLowerCase(), title, episodes, pagination, delivery);
         };
         container.append(button);
     }
@@ -277,35 +277,38 @@ const Downloads = (() => {
             options.slice().reverse().find(file => rank(file.quality)) || options[0];
     }
 
-    function showSeason(source, title, episodes, pagination) {
-        if (source === 'akwam') prepareAkwam();
+    function showSeason(source, title, episodes, pagination, delivery) {
+        if (!delivery && source === 'akwam') prepareAkwam();
         const signal = start();
+        const optionsFor = delivery?.files || files;
+        const exportLink = delivery?.link || fileLink;
+        const save = delivery?.save || requestVideoDownload;
         const root = document.createElement('div');
         root.className = 'season-files';
         root.innerHTML = `<div class="season-title">
                 <strong dir="auto">${escapeHtml(title)}</strong>
                 <span class="provider-badge">${escapeHtml(sourceLabels[source])}</span>
             </div>
-            <label class="season-preference">Preferred quality
-                <select><option value="best">Best available</option><option selected>720p</option></select>
+            <label class="season-preference">${tr('Preferred quality','الجودة المفضّلة')}
+                <select><option value="best">${tr('Best available','أفضل جودة متاحة')}</option><option selected>720p</option></select>
             </label>
             <div class="season-progress">
-                <progress value="0" max="1" aria-label="Episodes checked"></progress>
-                <span role="status">Getting episodes…</span>
-                <button type="button" class="retry-missing" hidden>Retry missing</button>
+                <progress value="0" max="1" aria-label="${tr('Episodes checked','الحلقات التي تم فحصها')}"></progress>
+                <span role="status">${tr('Getting episodes…','جارٍ تحميل الحلقات…')}</span>
+                <button type="button" class="retry-missing" hidden>${tr('Retry missing','إعادة فحص الناقص')}</button>
             </div>
             <div class="season-selection">
-                <label><input type="checkbox" checked>Select all</label>
-                <label>From <select aria-label="From"></select></label><label>To <select aria-label="To"></select></label>
+                <label><input type="checkbox" checked>${tr('Select all','تحديد الكل')}</label>
+                <label>${tr('From','من')} <select aria-label="${tr('From','من')}"></select></label><label>${tr('To','إلى')} <select aria-label="${tr('To','إلى')}"></select></label>
             </div>
             <div class="season-rows"></div>
             <div class="season-footer">
                 <p class="selection-count"></p>
                 <div class="season-actions">
-                    <button type="button" class="btn-primary download-selected" disabled>${icon('download')}<span>Download</span></button>
-                    <button type="button" class="btn-secondary copy-selected" disabled>${icon('copy')}Copy links</button>
-                    <button type="button" class="btn-secondary save-links" disabled title="Save links as a text file">Save TXT</button>
-                    <button type="button" class="btn-secondary stop-downloads" hidden>Stop queue</button>
+                    <button type="button" class="btn-primary download-selected" disabled>${icon('download')}<span>${tr('Download','تحميل')}</span></button>
+                    <button type="button" class="btn-secondary copy-selected" disabled>${icon('copy')}${tr('Copy links','نسخ الروابط')}</button>
+                    <button type="button" class="btn-secondary save-links" disabled title="${tr('Save links as a text file','حفظ الروابط في ملف نصي')}">${tr('Save TXT','حفظ TXT')}</button>
+                    <button type="button" class="btn-secondary stop-downloads" hidden>${tr('Stop queue','إيقاف القائمة')}</button>
                 </div>
                 <p class="file-message" role="status"></p>
             </div>`;
@@ -328,9 +331,16 @@ const Downloads = (() => {
         let more = false;
         let scanning = false;
         let timer;
+        let queueId = 0;
         const selected = () => rows.filter(row => row.file && row.check.checked);
         const fileName = row => editionName(title + ' - E' + String(row.number).padStart(2, '0'), row.file);
-        const links = () => selected().map(row => fileLink(row.file.url, fileName(row))).join('\n');
+        const links = () => selected().map(row => exportLink(row.file.url, fileName(row))).join('\n');
+        if (delivery?.notice) {
+            const notice = document.createElement('p');
+            notice.className = 'publisher-note';
+            notice.textContent = delivery.notice;
+            root.querySelector('.season-title').after(notice);
+        }
 
         function update() {
             const chosen = selected();
@@ -347,13 +357,13 @@ const Downloads = (() => {
             progress.value = checked;
             progress.hidden = !scanning;
             summary.textContent = [
-                scanning ? `Checked ${checked} of ${rows.length}` : `${ready} of ${rows.length} available`,
-                missing ? `${missing} unavailable` : '', more ? 'Incomplete episode list' : ''
+                scanning ? tr(`Checked ${checked} of ${rows.length}`,`تم فحص ${checked} من ${rows.length}`) : tr(`${ready} of ${rows.length} available`,`متاح ${ready} من ${rows.length}`),
+                missing ? tr(`${missing} unavailable`, `${missing} غير متاح`) : '', more ? tr('Incomplete episode list','قائمة الحلقات غير مكتملة') : ''
             ].filter(Boolean).join(' · ');
             retry.hidden = scanning || !(missing || more);
-            count.textContent = `${quantity} selected` + (preference.value !== 'best' && different ?
-                ` · ${different} at a different quality` : '');
-            download.querySelector('span').textContent = quantity ? 'Download ' + quantity : 'Download';
+            count.textContent = tr(`${quantity} selected`, `تم اختيار ${quantity}`) + (preference.value !== 'best' && different ?
+                tr(` · ${different} at a different quality`, ` · ${different} بجودة مختلفة`) : '');
+            download.querySelector('span').textContent = quantity ? tr('Download ','تحميل ') + quantity : tr('Download','تحميل');
             download.disabled = copyLinks.disabled = saveLinks.disabled = !quantity;
         }
 
@@ -364,11 +374,11 @@ const Downloads = (() => {
             const missing = preferred !== 'best' && !row.options.some(q => q.quality === preferred);
             row.detail.classList.toggle('quality-gap', missing);
             const choices = row.options.map(option => option.quality).join(' · ');
-            row.detail.textContent = [fileOrigin(file), missing ? 'No ' + preferred : '',
-                file.quality === 'Original' ? 'Resolution unlisted' :
-                    row.options.length > 1 ? choices : sizeLabel(file) || (fileOrigin(file) ? '' : 'One quality')
+            row.detail.textContent = [fileOrigin(file), missing ? tr('No ','غير متاح ') + preferred : '',
+                file.quality === 'Original' ? tr('Resolution unlisted','الجودة غير محددة') :
+                    row.options.length > 1 ? choices : sizeLabel(file) || (fileOrigin(file) ? '' : tr('One quality','جودة واحدة'))
             ].filter(Boolean).join(' · ');
-            row.button.title = 'Download episode ' + row.number + ' at ' + file.quality;
+            row.button.title = tr('Download episode ','تحميل الحلقة ') + row.number + tr(' at ',' بجودة ') + file.quality;
             row.button.setAttribute('aria-label', row.button.title);
         }
 
@@ -376,17 +386,17 @@ const Downloads = (() => {
             const number = ep.episode || ep.number || index + 1;
             const el = document.createElement('div');
             el.className = 'season-row';
-            const label = 'Episode ' + number;
+            const label = tr('Episode ','الحلقة ') + number;
             el.innerHTML = `<label><input type="checkbox" disabled checked>
-                    <span>${escapeHtml(label)}<small>Waiting…</small></span></label>
-                <select aria-label="${escapeHtml(label)} quality" hidden></select>
+                    <span>${escapeHtml(label)}<small>${tr('Waiting…','في الانتظار…')}</small></span></label>
+                <select aria-label="${escapeHtml(label)} ${tr('quality','الجودة')}" hidden></select>
                 <p class="file-message" role="status"></p>`;
             const row = {
                 ep, number, el, check: el.querySelector('input'), select: el.querySelector('select'),
                 detail: el.querySelector('small'), message: el.querySelector('.file-message')
             };
-            row.button = iconButton('download', 'Download episode ' + number, () =>
-                requestVideoDownload(row.file.url, row.message, el, fileName(row)));
+            row.button = iconButton('download', tr('Download episode ','تحميل الحلقة ') + number, () =>
+                save(row.file.url, row.message, el, fileName(row), signal));
             row.button.hidden = true;
             el.insertBefore(row.button, row.message);
             row.check.onchange = update;
@@ -399,8 +409,8 @@ const Downloads = (() => {
         }
 
         async function check(row) {
-            row.detail.textContent = 'Checking…';
-            try { row.options = await files(source, row.ep, signal); }
+            row.detail.textContent = tr('Checking…','جارٍ الفحص…');
+            try { row.options = await optionsFor(source, row.ep, signal); }
             catch { row.options = []; }
             if (signal.aborted) return;
             if (row.options.length) {
@@ -413,7 +423,7 @@ const Downloads = (() => {
                     preference.add(new Option(file.quality), before || null);
                 }
             } else {
-                row.detail.textContent = 'No direct file';
+                row.detail.textContent = tr('No direct file','لا يوجد ملف مباشر');
                 row.check.checked = false;
                 row.el.classList.add('file-missing');
             }
@@ -431,7 +441,7 @@ const Downloads = (() => {
                     const cursor = pagination.cursor();
                     if (cursors.has(cursor)) break;
                     cursors.add(cursor);
-                    summary.textContent = `Getting episodes… ${episodes.length} found`;
+                    summary.textContent = tr(`Getting episodes… ${episodes.length} found`, `جارٍ التحميل… وجدنا ${episodes.length} حلقة`);
                     await pagination.load(signal);
                     if (signal.aborted) return;
                 }
@@ -498,13 +508,14 @@ const Downloads = (() => {
             setTimeout(() => URL.revokeObjectURL(url), 30000);
         };
         function stopQueue() {
+            queueId++;
             clearTimeout(timer);
             stop.hidden = true;
             download.hidden = false;
         }
         stop.onclick = () => {
             stopQueue();
-            status.textContent = 'Queue stopped. Files already requested may still download.';
+            status.textContent = tr('Queue stopped. Files already requested may still download.','توقفت القائمة. الملفات اللي طلبتها ممكن تكمل تحميل.');
         };
         signal.addEventListener('abort', stopQueue, {once:true});
         download.onclick = () => {
@@ -515,12 +526,17 @@ const Downloads = (() => {
             download.hidden = true;
             stop.hidden = false;
             let i = 0;
-            const next = () => {
-                if (signal.aborted) return;
+            const current = ++queueId;
+            const next = async () => {
+                if (signal.aborted || current !== queueId) return;
                 const {row, name, path} = batch[i++];
-                requestVideoDownload(path, row.message, row.el, name);
-                status.textContent = `Requested ${i} of ${batch.length}. ` +
-                    (batch.length > 1 ? 'Allow multiple downloads in your browser or copy the links.' : '');
+                const ready = save(path, row.message, row.el, name, signal);
+                // A browser using temporary disk storage must finish writing
+                // the current episode before it can start the next one.
+                if (delivery) await ready;
+                if (signal.aborted || current !== queueId) return;
+                status.textContent = tr(`Requested ${i} of ${batch.length}. `, `تم طلب ${i} من ${batch.length}. `) +
+                    (batch.length > 1 ? tr('Allow multiple downloads in your browser or copy the links.','اسمح بتنزيل عدة ملفات في المتصفح أو انسخ الروابط.') : '');
                 if (i < batch.length) timer = setTimeout(next, 1200);
                 else stopQueue();
             };

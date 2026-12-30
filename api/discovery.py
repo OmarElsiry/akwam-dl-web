@@ -13,6 +13,7 @@ from . import egydead_ca, mywecima, royaldrama_api, shahid4u_fans
 from .akwam_api import AkwamAPI
 from .faselhd_api import FaselhdAPI
 from .file_choices import TITLE_HOSTS
+from .release_quality import camera_release
 
 REFRESH = 15 * 60
 RETRY = 2 * 60
@@ -43,6 +44,8 @@ def _card(source, item):
             or len(url) > 2048 or '\\' in url or re.search(r'[\x00-\x1f\x7f]', url)):
         return
     parts = urlsplit(url)
+    if camera_release(item) or camera_release(unquote(parts.path)):
+        return
     if (parts.scheme != 'https' or parts.netloc not in TITLE_HOSTS[source] or parts.fragment
             or not parts.path.strip('/')):
         return

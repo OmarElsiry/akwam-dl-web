@@ -1,6 +1,18 @@
 # Lazyus production checks
 
-The public app is at [lazyus.vercel.app](https://lazyus.vercel.app/). Third-party files and speeds can change. The latest production checks are listed first.
+Share the [Cloudflare Pages site](https://lazyus.pages.dev/) directly. The [Vercel homepage](https://lazyus.vercel.app/) redirects through the previous Worker. Use [Move library](https://lazyus.vercel.app/?transfer=1) in the browser where titles were saved to import them into Pages. See [Cloudflare checks and deployment](workers/lazyus/README.md) for the release process.
+
+## Vercel redirect and usage checks
+
+Run `python -m scripts.check_vercel_redirect` in the repository to check the upload list and configuration. Add `--live` to test the redirects, blocked paths and Cloudflare homepage without streaming media. A successful check covers search, shared titles and library links. Old API and download URLs are retired. Reload older tabs and open downloads from the current site.
+
+- The `akwam-dl-web` project firewall rule **Lazyus redirect only** denies every path except `/` and `/index.html` and every method except GET and HEAD. A denied request returns 403 before a function can run.
+- The project CDN rules **Lazyus redirect to Cloudflare** and **Retire legacy Lazyus API** apply across deployments. The first redirects the two entry paths with HTTP 307 and preserves queries. The second returns 410 for the old API if the firewall is disabled. Neither rule expires with a temporary usage increase.
+- The Vercel package contains only `vercel.json` and `vercel-static/index.html`. Automatic Git deployment is disabled in the configuration. The project's Ignored Build Step also runs `exit 0` so a push from an older branch cannot republish Python automatically. Cloudflare releases are independent.
+
+If the destination changes, update the project CDN rule, `vercel.json`, the fallback link and the check together. If the redirect fails, share the direct Cloudflare URL while restoring the last working redirect and static deployment. Keep the firewall in place. Old Python deployments can consume the whole team's function and origin allowances.
+
+The checks below describe the original Python application. Run them locally. Third-party files and speeds can change.
 
 ## Direct playback on all six providers · 27 December 2026
 
@@ -16,9 +28,9 @@ Downloads and explicit file checks still use the app. Opening **Quality & downlo
 
 Run `python direct_playback_regression_check.py` with FFmpeg and Playwright Chromium installed. Pass `firefox` or `webkit` for the other browser engines. The check uses generated files, verifies which requests reach the app, and exercises playback, seeks, disconnections, quality selection and cancellation without streaming from a live deployment.
 
-## Live homepage and browse pages · 26 December 2026
+## Live homepage and browse pages · 30 December 2026
 
-Home, Movies, Series and Arabic cinema use the public listings of Akwam, EgyDead, Sahid4u, Wecima, FaselHD and Royal Drama. The homepage alternates providers, takes up to three movies and three shows from each, and rotates the featured films hourly. The Arabic cinema section uses the Arabic film lists from Akwam, Sahid4u and Wecima. Its existing `?view=egypt` bookmark still works.
+Home, Movies, Series, Arabic cinema and Today's picks use the public listings of Akwam, EgyDead, Sahid4u, Wecima, FaselHD and Royal Drama. The homepage alternates providers and takes up to three movies and three shows from each for the recommendation rows. The featured films and [Today's picks](https://lazyus.pages.dev/?view=today) rotate at midnight in Cairo. An open dialog or a focused title keeps its place until the visitor moves on. The Arabic cinema section uses the Arabic film lists from Akwam, Sahid4u and Wecima. Its existing `?view=egypt` bookmark still works.
 
 The app checks each feed every 15 minutes while browsing and checks for expired feeds on return. It retries unavailable listings after two minutes. Successful sections can remain visible for up to 24 hours during an outage. The original titles and artwork in `catalog.js` provide a fallback when a section has no usable data. Search and shared titles can open without fetching the homepage.
 
@@ -28,8 +40,14 @@ Run the offline checks and the optional live browser check from the project root
 python -m pytest -q discovery_api_regression_check.py
 node --test workers/egydead.test.mjs
 python discovery_ui_regression_check.py
-python -m scripts.check_discovery https://lazyus.vercel.app/
+python -m scripts.check_discovery http://127.0.0.1:8000/
 ```
+
+## Playback checks and Vercel usage
+
+Use `python media_flow_regression_check.py` for routine playback, seeking and download tests. It runs all six providers with generated files on a local server. It requires FFmpeg, ffprobe and Playwright Chromium.
+
+For live provider checks, start `python -m uvicorn api.index:app --host 127.0.0.1 --port 8000` and run the playback examples below in a second terminal. The local app still contacts the providers. Keep bulk checks local. The scripts' `--allow-vercel` option cannot enable the retired API.
 
 ## FaselHD movie sources · 26 December 2026
 
@@ -39,10 +57,10 @@ python -m scripts.check_discovery https://lazyus.vercel.app/
 
 Movie playback and downloads stay on players listed by FaselHD. The app matches subtitled releases by title and year and checks movie IDs separately from series IDs. A verified alternate title on the movie's own page can identify an anime film. If the original listing is locked, it stays locked. A separate public FaselHD archive listing can open under its own address when the title, release year and edition match.
 
-To check a movie on the live site, install Chromium with `python -m playwright install chromium` and run the following command. The check searches for each title, requires a single matching release, counts displayed frames after two seeks and cancels the attachment once it starts. Any request to EgyDead or the old backup route fails the check.
+To check a movie through the local app, install Chromium with `python -m playwright install chromium` and run the following command. The check searches for each title, requires a single matching release, counts displayed frames after two seeks and cancels the attachment once it starts. Any request to EgyDead or the old backup route fails the check.
 
 ```sh
-python -m scripts.check_faselhd_movies https://lazyus.vercel.app/ \
+python -m scripts.check_faselhd_movies http://127.0.0.1:8000/ \
   --movie "My Christmas Cowboy" 2026 --movie "The Unthinkable Daughter" 2026 \
   --movie "Whiplash" 2014 --movie "Forgotten Holiday" 2026
 ```
@@ -57,7 +75,7 @@ Refresh individual public listings with `python -m scripts.refresh_faselhd_movie
 
 Episodes use players listed by FaselHD. When the original players expire, the app checks the matching subtitled series on FaselHD by title and year, then verifies the series ID, season and episode before opening VidCore. StreamWish playback uses the listed file's own watch page.
 
-The Vercel build bundles a pinned Linux Chromium package with `python scripts/build_browser.py`. For local development use `python -m playwright install chromium` after installing the Python dependencies. The episode check fails if FaselHD requests the backup. Add `--play-for 30` to verify playback across multiple fragments after seeking.
+For local development use `python -m playwright install chromium` after installing the Python dependencies. The episode check fails if FaselHD requests the backup. Add `--play-for 30` to verify playback across multiple fragments after seeking.
 
 Refresh the public player index with `python -m scripts.refresh_faselhd 'The Boys' 2019 --count 40`. It reads the series and season pages and checks each episode before writing the file. Only stable catalogue and player references are saved. The player supplies a fresh media playlist at playback time.
 
@@ -73,8 +91,8 @@ When the main Shahid4u site is unavailable, search can use the public shahid4u.f
 To rerun a season check, use the exact series name in search results. Repeat `--season` to test several seasons. Omit `--count` when the season length is unknown. The check opens a real player, uses **Next**, counts presented frames after each seek and returns to the episode list. It exits with a failure if an episode does not play. This uses live video data.
 
 ```sh
-python -m scripts.check_season https://lazyus.vercel.app sahid4u 'The Boys' --season 5 --count 8
-python -m scripts.check_season https://lazyus.vercel.app faselhd 'The Boys' --season 5 --count 8
+python -m scripts.check_season http://127.0.0.1:8000 sahid4u 'The Boys' --season 5 --count 8
+python -m scripts.check_season http://127.0.0.1:8000 faselhd 'The Boys' --season 5 --count 8
 ```
 
 ## Akwam release checks · 23 December 2026
@@ -88,7 +106,7 @@ python -m scripts.check_season https://lazyus.vercel.app faselhd 'The Boys' --se
 The check below opens Chromium and uses real video data. Omit both filters to test every edition of every featured film. Each output line records a result without signed media links. A failed check returns a nonzero exit code.
 
 ```sh
-python -m scripts.check_akwam https://lazyus.vercel.app/ --movie 'The Batman' --quality 720p --width 390 --seek 185
+python -m scripts.check_akwam http://127.0.0.1:8000/ --movie 'The Batman' --quality 720p --width 390 --seek 185
 ```
 
 Production file samples also passed for EgyDead, Wecima, Royal Drama and FaselHD. The later provider checks above cover the restored Shahid4u search and the three available editions of *The Boys* S5 E8 on FaselHD.

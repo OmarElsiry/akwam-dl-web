@@ -309,6 +309,7 @@ def run():
             page.set_viewport_size({'width': width, 'height': 800})
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
         page.wait_for_function("document.querySelector('.backdrop img')?.naturalWidth > 0")
+        page.locator('.steps [title="Dune: Part Two"]').click()
         page.get_by_role('button', name='Next featured movie').click()
         expect(page.locator('.film-logo')).to_have_attribute('alt', 'The Batman')
         page.get_by_role('button', name='Previous featured movie').click()
@@ -339,7 +340,7 @@ def run():
         expect(page.locator('#resultsGrid .fav-toggle.active')).to_have_count(0)
         page.keyboard.press('Escape')
         expect(library).to_be_focused()
-        expect(page.get_by_role('button', name='Open series', exact=True).locator('.type-badge')).to_have_text('series')
+        expect(page.get_by_role('button', name='Open series series').locator('.type-badge')).to_have_text('series')
         field.fill('partial')
         field.press('Enter')
         expect(cards).to_have_count(6)
@@ -509,7 +510,8 @@ def run():
         field.press('Enter')
         expect(cards.locator('strong')).to_have_text('حلم أشرف')
         expect(cards.locator('.chapter-number')).to_have_text('S2 E35')
-        expect(cards).to_have_accessible_name('Open حلم أشرف · Season 2 · Episode 35')
+        expect(cards).to_have_accessible_name('Open حلم أشرف 2025 S2 E35 EgyDead')
+        expect(cards).to_have_accessible_description('Season 2, episode 35')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         field.fill(long_link + '?tracking=private#anchor')
         field.press('Enter')
@@ -603,6 +605,7 @@ def run():
         verify_fasel_failover(page)
         page.clock.install()
         page.evaluate("Object.defineProperty(navigator, 'connection', {value: {effectiveType: '4g', saveData: false}})")
+        page.locator('.steps [title="Dune: Part Two"]').click()
         watch = page.get_by_role('button', name='Watch now')
         with page.expect_request('**/api/akwam-stream?*'):
             watch.click()
@@ -678,7 +681,7 @@ def run():
         featured_mode = 'no-qualities'
         featured_results = [featured]
         with page.expect_response('**/api/cors-proxy?*'):
-            page.get_by_role('button', name='Open Dune: Part Two', exact=True).click()
+            page.get_by_role('button', name='Open Dune: Part Two 2024').click()
         # A failed Akwam lookup must leave the matching stream usable. A
         # manual choice also keeps its own retry and never auto-switches.
         stream = page.get_by_role('button', name='Stream on EgyDead')

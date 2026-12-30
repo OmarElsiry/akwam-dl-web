@@ -4,39 +4,58 @@
     <meta charset="utf-8">
     <meta name="referrer" content="same-origin">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#0c0d0f">
+    <meta name="theme-color" content="#090b10">
     <meta name="description" content="Find films and series in English and Arabic, choose a source and save titles to your library.">
     <title id="pageTitle">Vortex · Movies &amp; series</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23ffb140' d='M4 5.3c0-3 3.1-4.9 5.7-3.4l22 12.7a3.9 3.9 0 0 1 0 6.8l-22 12.7A3.8 3.8 0 0 1 4 30.7V23l9-5.2V25l12-7-21-12Z'/%3E%3Cpath fill='%23ffb140' d='M4 10.8 12.8 16 4 21.1Z'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="/style.css?v=20261226-12">
+    <link rel="preload" href="/vendor/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/style.css?v=20261230-1">
+    <link rel="stylesheet" href="/player-controls.css?v=20261230-1">
 </head>
 <body>
-    <a href="#main" class="skip">Skip to content</a>
+    <a href="#main" class="skip" data-ar="تخطَّ إلى المحتوى">Skip to content</a>
     <header class="site-header">
         <div class="container masthead">
-            <a href="/" class="brand-lockup">
+            <a href="/" class="brand-lockup" dir="ltr">
                 <svg width="34" height="34" aria-hidden="true" xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'><path fill='#ffb140' d='M4 5.3c0-3 3.1-4.9 5.7-3.4l22 12.7a3.9 3.9 0 0 1 0 6.8l-22 12.7A3.8 3.8 0 0 1 4 30.7V23l9-5.2V25l12-7-21-12Z'/><path fill='#ffb140' d='M4 10.8 12.8 16 4 21.1Z'/></svg>
                 <span id="brandName">Vortex</span>
             </a>
             <nav id="navigation" aria-label="Browse">
-                <a href="/" data-view="home" aria-current="page">Home</a>
-                <a href="/?view=movies" data-view="movies">Movies</a>
-                <a href="/?view=series" data-view="series">Series</a>
+                <a href="/" data-view="home" aria-current="page">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>
+                    <span data-ar="الرئيسية">Home</span>
+                </a>
+                <a href="/?view=movies" data-view="movies">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h18v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10 2 6l18-4 1 4ZM7 5l3 3m3-4 3 3"/></svg>
+                    <span data-ar="أفلام">Movies</span>
+                </a>
+                <a href="/?view=series" data-view="series">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm3 17h8m-6-13 5 2.5-5 2.5Z"/></svg>
+                    <span data-ar="مسلسلات">Series</span>
+                </a>
+                <a href="/?view=egypt" data-view="egypt">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9 7 7 0 0 0 9 9Zm-2-9v5m-2.5-2.5h5"/></svg>
+                    <span data-ar="عربي">Arabic</span>
+                </a>
+                <a href="/?view=today" data-view="today">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8Zm9-1v5m-2.5-2.5h5M19 16v5m-2.5-2.5h5"/></svg>
+                    <span data-ar="اختيارات اليوم">Today’s picks</span>
+                </a>
             </nav>
             <form role="search" id="searchForm" autocomplete="off">
                 <button type="submit" id="searchBtn" aria-label="Search" title="Search">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="7.5"/><path d="m16 16 5 5"/></svg>
                 </button>
                 <input type="search" id="searchInput" aria-label="Search movies and series" aria-controls="resultsGrid"
-                    placeholder="Search titles" enterkeyhint="search" dir="auto" maxlength="2048">
+                    placeholder="Search movies &amp; series" enterkeyhint="search" dir="auto" maxlength="2048">
                 <button type="button" id="clearSearchBtn" aria-label="Clear search" hidden>
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
                 </button>
                 <button type="button" id="sourceToggle" aria-controls="providerSwitch" aria-expanded="false">
-                    <span>All sources</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    <span>All sources</span><svg class="icon filter-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg><svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 </button>
                 <div id="providerSwitch" class="popover" role="group" aria-label="Search source" hidden>
-                    <button type="button" class="provider-opt active" data-value="all" id="providerAll" aria-pressed="true">All sources</button>
+                    <button type="button" class="provider-opt active" data-value="all" id="providerAll" aria-pressed="true" data-ar="كل المصادر">All sources</button>
                     <button type="button" class="provider-opt" data-value="akwam" id="providerAkwam" aria-pressed="false">Akwam</button>
                     <button type="button" class="provider-opt" data-value="egydead" id="providerEgydead" aria-pressed="false">EgyDead</button>
                     <button type="button" class="provider-opt" data-value="sahid4u" id="providerSahid4u" aria-pressed="false">Sahid4u</button>
@@ -49,10 +68,11 @@
             <div class="user-actions">
                 <button id="favoritesBtn" aria-controls="drawer" aria-expanded="false" aria-label="Library">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1Z"/></svg>
-                    <span class="library-label">Library</span><span id="favCountBadge" hidden></span>
+                    <span class="library-label" data-ar="مكتبتي">Library</span><span id="favCountBadge" hidden></span>
                 </button>
-                <button id="donateBtn" aria-label="Support this project" title="Support this project">
-                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h14v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5Zm14 1h2a3 3 0 0 1 0 6h-2M6 3v2m4-2v2m4-2v2"/></svg>
+                <button type="button" id="languageBtn" lang="ar" title="العربية" aria-label="العربية">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5q-8 9.5 0 19 8-9.5 0-19Z"/></svg>
+                    <span>عربي</span>
                 </button>
             </div>
         </div>
@@ -64,23 +84,31 @@
                 <h1 id="resultsTitle" dir="auto"></h1>
                 <div id="resultsFilterBar" hidden>
                     <select id="filterType" aria-label="Content type">
-                        <option value="all">All types</option><option value="movie">Movies</option>
-                        <option value="series">Series</option><option value="season">Seasons</option><option value="episode">Episodes</option>
+                        <option value="all" data-ar="كل الأنواع">All types</option><option value="movie" data-ar="أفلام">Movies</option>
+                        <option value="series" data-ar="مسلسلات">Series</option><option value="season" data-ar="مواسم">Seasons</option><option value="episode" data-ar="حلقات">Episodes</option>
                     </select>
                     <select id="filterSort" aria-label="Sort by">
-                        <option value="default">Best match</option><option value="year">Newest first</option><option value="az">Title A–Z</option>
+                        <option value="default" data-ar="الأقرب لبحثك">Best match</option><option value="year" data-ar="الأحدث أولًا">Newest first</option><option value="az" data-ar="حسب الاسم">Title A–Z</option>
                     </select>
                 </div>
             </div>
             <div class="search-feedback">
                 <div id="searchStatus" role="status"></div>
-                <div id="loading" class="loading" role="status"><div class="spinner"></div><span>Searching…</span></div>
+                <div id="loading" class="loading" role="status"><div class="spinner"></div><span data-ar="جارٍ البحث…">Searching…</span></div>
             </div>
             <div id="skeletonGrid" class="grid" aria-hidden="true" hidden></div>
             <div id="resultsGrid" class="grid" aria-label="Search results"></div>
             <div id="noMatches" class="empty-state" hidden></div>
         </section>
     </main>
+    <footer class="container site-footer">
+        <a href="/" class="footer-brand" data-view="home" dir="ltr">Vortex</a>
+        <a href="/?view=library" data-view="library" data-ar="مكتبتي">My library</a>
+        <button id="donateBtn" aria-label="Support this project" title="Support this project">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h14v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5Zm14 1h2a3 3 0 0 1 0 6h-2M6 3v2m4-2v2m4-2v2"/></svg>
+                <span data-ar="ادعم الموقع">Support this project</span>
+            </button>
+    </footer>
 
     <!-- Theater Watch Modal / Mobile Bottom Sheet -->
     <div id="overlay" class="overlay" aria-hidden="true">
@@ -129,7 +157,7 @@
             </div>
             <div id="modalLoading" class="loading" role="status" aria-live="polite" aria-label="Loading details">
                 <div class="spinner"></div>
-                <span>Loading details…</span>
+                <span data-ar="جارٍ تحميل التفاصيل…">Loading details…</span>
             </div>
             <div id="modalList" class="modal-body"></div>
             <div id="finalUrl" style="display:none"></div>
@@ -151,19 +179,19 @@
                 </button>
             </div>
             <div class="modal-body donation-body">
-                <p class="donation-note">Help keep the player free and maintained.</p>
+                <p class="donation-note" data-ar="ساهم في تطوير المشغّل وإتاحته للجميع مجانًا.">Help keep the player free and maintained.</p>
 
                 <div class="donation-card">
                     <div class="donation-type">Binance ID: <span class="mono-num">425075013</span></div>
                     <img loading="lazy" data-src="/static/binance id  425075013.jpg" alt="Binance QR Code" class="donation-qr">
-                    <button class="btn-secondary btn-sm" onclick="copyToClipboard('425075013', this)">Copy ID</button>
+                    <button class="btn-secondary btn-sm" onclick="copyToClipboard('425075013', this)" data-ar="نسخ المعرّف">Copy ID</button>
                 </div>
 
                 <div class="donation-card">
                     <div class="donation-type">USDT (BNB Chain)</div>
                     <div class="donation-addr">0xe21e3f2149caae5330702ca0e6cf6e66f668433f</div>
                     <img loading="lazy" data-src="/static/0xe21e3f2149caae5330702ca0e6cf6e66f668433f.jpg" alt="USDT QR Code" class="donation-qr">
-                    <button class="btn-secondary btn-sm" onclick="copyToClipboard('0xe21e3f2149caae5330702ca0e6cf6e66f668433f', this)">Copy address</button>
+                    <button class="btn-secondary btn-sm" onclick="copyToClipboard('0xe21e3f2149caae5330702ca0e6cf6e66f668433f', this)" data-ar="نسخ العنوان">Copy address</button>
                 </div>
             </div>
         </div>
@@ -171,10 +199,10 @@
 
     <!-- Saved titles -->
     <div id="drawerOverlay" class="drawer-overlay" aria-hidden="true"></div>
-    <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true" inert>
+    <div id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true" inert>
         <div class="drawer-header">
             <div class="drawer-title-group">
-                <h3 id="drawerTitle">Library</h3>
+                <h3 id="drawerTitle" data-ar="مكتبتي">Library</h3>
                 <span id="drawerCountLabel" class="drawer-count">0 saved</span>
             </div>
             <div class="modal-header-actions">
@@ -197,10 +225,11 @@
                 </button>
             </div>
         </div>
+        <a class="library-link" data-view="library" href="/?view=library" data-ar="عرض المكتبة كاملة">View full library</a>
         <input id="libraryFilter" class="library-filter" type="search" dir="auto"
             placeholder="Find a saved title" aria-label="Find a saved title" aria-controls="favoritesList" hidden>
         <div id="favoritesList" class="drawer-body"></div>
-    </aside>
+    </div>
 
     <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="Back to top" title="Back to top" hidden>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -213,10 +242,13 @@
     <script src="akwam-worker.js?v=20261223-2"></script>
     <script src="faselhd-worker.js?v=20261220-6"></script>
     <script src="sahid4u-worker.js?v=20261220-6"></script>
-    <script src="/catalog.js?v=20261226-12"></script>
-    <script src="/discovery.js?v=20261226-10"></script>
-    <script src="/downloads.js?v=20261227-1"></script>
-    <script src="/app.js?v=20261227-3"></script>
+    <script src="/locale.js?v=20261230-1"></script>
+    <script src="/catalog.js?v=20261230-1"></script>
+    <script src="/discovery.js?v=20261230-1"></script>
+    <script src="/browse.js?v=20261230-1"></script>
+    <script src="/downloads.js?v=20261230-1"></script>
+    <script src="/player-controls.js?v=20261230-1"></script>
+    <script src="/app.js?v=20261230-2"></script>
 </body>
 
 </html>

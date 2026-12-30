@@ -11,6 +11,7 @@ import httpx
 
 from .provider_links import EPISODE_SUFFIX, SEASON_NAMES, SEASON_SUFFIX, TITLE_PREFIX
 from .public_catalogue import CatalogueNotFound, CatalogueUnavailable, on_site, page, player_url
+from .release_quality import camera_release
 
 BASE = "https://egydead.ca"
 ORIGINS = {BASE, "https://www.egydead.ca"}
@@ -223,7 +224,7 @@ def homepage():
             continue
         picks = []
         for record in section["content"]["data"][:20]:
-            if not isinstance(record, dict) or not isinstance(record.get("name"), str):
+            if not isinstance(record, dict) or not isinstance(record.get("name"), str) or camera_release(record):
                 continue
             for card in cards([record]):
                 card["backdrop"] = player_url(record.get("backdrop"), BASE)

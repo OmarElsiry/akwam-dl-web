@@ -8,6 +8,11 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from playwright.sync_api import sync_playwright
 
+if __package__:
+    from .playback_cli import parse_playback_args
+else:
+    from playback_cli import parse_playback_args
+
 
 def check_file(client, url, size):
     for start, end in ((0, 65535), (size - 8192, size - 1)):
@@ -104,7 +109,7 @@ def main():
     parser.add_argument('--quality', help='Check just this quality, e.g. 720p. Default checks every edition.')
     parser.add_argument('--seek', type=int, default=85)
     parser.add_argument('--width', type=int, default=1280)
-    args = parser.parse_args()
+    args = parse_playback_args(parser)
     if args.seek < 1:
         parser.error('Choose a positive seek time')
     failed = 0
@@ -119,7 +124,7 @@ def main():
         if not names or (args.movie and set(args.movie) - set(names)):
             parser.error('Missing movie or empty catalogue')
         for movie in args.movie or names:
-            card = page.get_by_role('button', name='Open ' + movie, exact=True).first
+            card = page.locator('#discover .pick').and_(page.get_by_title(movie, exact=True)).first
             controls = page.locator('.quality-play .quality-tag')
             try:
                 card.click()

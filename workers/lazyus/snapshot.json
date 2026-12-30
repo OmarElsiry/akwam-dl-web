@@ -1,0 +1,1746 @@
+{
+  "egydead": {
+    "movies": [
+      {
+        "name": "The Tearsmith",
+        "url": "https://egydead.ca/titles/5886/the-tearsmith",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/zKClzN4PIzrh3kStNIDgoD3KI8d.jpg",
+        "year": "2024",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/e3gVl1gnxEFKLTF6pn6KRqUPi9K.jpg",
+        "summary": "تدرك \"نيكا\" و\"ريجيل\"، اللذان تم تبنيهما سويةً بعد أن قضيا طفولة صعبة في دار للأيتام، بأن هناك أحاسيس غير متوقعة تجذبهما نحو بعضهما على نحو يصعب مقاومته.",
+        "runtime": 106
+      },
+      {
+        "name": "After the Silence",
+        "url": "https://egydead.ca/titles/5931/after-the-silence",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/9Iz5KhFlc46UxvxteAcBliwkdXy.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/lwMiVCUkNjtiz1kC4YtKBxio8UI.jpg",
+        "summary": "عندما تختفي أخته دون أن تترك أثرا، يعود بودكاست سابق للجريمة الحقيقية إلى ريف نيو إنجلاند ويجد نفسه محبوسا في لعبة خطيرة مع رجل قوي وينجذب إلى أرملة حزينة قد تكون حليفه الوحيد.",
+        "runtime": 99
+      },
+      {
+        "name": "Runner",
+        "url": "https://egydead.ca/titles/5456/runner",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/yBKMAIj7clP42UkFejhGDBBoTpb.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/iXR79oKsLHwLno9jdzxxeFP21sy.jpg",
+        "summary": "أصبح جندي سابق وشريكه غير المحتمل هدفين لكارتل لا يرحم أثناء السباق لإكمال الولادة الطبية الحرجة وإنقاذ حياة فتاة صغيرة.",
+        "runtime": 97
+      },
+      {
+        "name": "Antrum",
+        "url": "https://egydead.ca/titles/5930/antrum",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/20de4Rcmy4B0L5zyOc3Nc5F7c0D.jpg",
+        "year": "2018",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/kUfhJUEa4Djx9yCxYCkuEcJFE12.jpg",
+        "summary": "رافضًا تصديق أن كلبه الذي أُنهيت حياته رحمةً يحترق في الجحيم، تطارد صبيًا كوابيس ورؤى جهنمية، فتأخذه أخته الكبرى إلى غابة كئيبة بحثًا عن البقعة الأسطورية التي يُقال إن إبليس سقط فيها حين طُرد من السما...",
+        "runtime": 94
+      },
+      {
+        "name": "Facing El Chapo",
+        "url": "https://egydead.ca/titles/5270/facing-el-chapo",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/iwCeOpuBtuTP1kLosqgniey5OvX.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/c4U96GrPRfnNrS01mBtqnocvlLJ.jpg",
+        "summary": "يجب أن ينجو ضابطان مكسيكيان من الساعات الأخيرة من مناوبتهما بعد عبور رئيس كارتل لا يرحم.",
+        "runtime": 91
+      },
+      {
+        "name": "Vrushakarma",
+        "url": "https://egydead.ca/titles/5929/vrushakarma",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/amNYQ0qy5NNn29ZRXdy9RdwIp1G.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/dMfP4SWW2PlSqE3MOI51o4e3Via.jpg",
+        "summary": "في سعي يائس لفك تشفير منحوتات الكهوف القديمة، يتسابق صياد الكنوز المتعطش للثروات التي لا توصف، وعالم آثار مهووس، وطالب تاريخ مخلص مع الزمن لكشف نبوءة مرتبطة بالنسب الملكي ونهاية العالم الوشيكة، ويواجه...",
+        "runtime": 174
+      },
+      {
+        "name": "The Odyssey",
+        "url": "https://egydead.ca/titles/4952/the-odyssey",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/kVYFP3YKVgJEvKCbRdBMBbXVd3N.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/r57L2UBLPKcHdZQYg8tagv9XqK2.jpg",
+        "summary": "يتتبع الفيلم رحلة أوديسيوس، الملك الأسطوري لـ \"إيثاكا\"، في عودته الطويلة والخطرة إلى وطنه بعد انتهاء حرب طروادة. تستغرق رحلته عشر سنوات، وخلالها يواجه أوديسيوس العديد من التحديات والمخاطر والمخلوقات ا...",
+        "runtime": 173
+      },
+      {
+        "name": "Jumanji Open World",
+        "url": "https://egydead.ca/titles/5928/jumanji-open-world",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/nD3mytqxdZ0RKysB77Ao1UbVaYC.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/a8xudyesPoFALJ7l56MY27MJivu.jpg",
+        "summary": "هرب أبطالنا من أدغال جومانجي المتغيرة باستمرار من قبل، لكن هذه المرة تأتي اللعبة إلينا، إذ تتحرر جومانجي من جهاز الألعاب، وتطلق فوضاها في عالمنا.",
+        "runtime": 121
+      },
+      {
+        "name": "The Debt Collector",
+        "url": "https://egydead.ca/titles/4977/the-debt-collector",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/qADBUb5ybrkRVGZEFF8Z4RuOwys.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/5Va6qlwvpneo0XLzGFlvgYH5ncP.jpg",
+        "summary": "يعود محصل ديون سابق إلى العالم السفلي لحماية ضحايا منظمة عنيفة، بسبب الأخطاء السابقة والتشخيص النهائي.",
+        "runtime": 134
+      },
+      {
+        "name": "Marsupilami",
+        "url": "https://egydead.ca/titles/5927/marsupilami",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/kMhVs1XqmzXlD0mDQ4rTJh4Kvf1.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/qGPJ9AvOUpbpZjM6R7yqBDs4gsk.jpg",
+        "summary": "تم تكليف ديفيد بتسليم طرد غامض من أمريكا الجنوبية، فقط ليكتشف أنه يحمل طفلا مارسوبيلامي!",
+        "runtime": 99
+      },
+      {
+        "name": "Fall 2 Deadpoint",
+        "url": "https://egydead.ca/titles/5455/fall-2-deadpoint",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/fgSm5ylwiXbIHn8UbUXDjk9RRu4.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/yBDxqDB29kpH9VojTytjGWBgmdJ.jpg",
+        "summary": "في تسلق خطير عبر جبل كوان في تايلاند، يصبح متسلقان محاصرين على ارتفاع آلاف الأقدام فوق سطح الأرض، حيث تحول المرتفعات المسببة للدوار والتعرض الهائل والاحتمالات المستحيلة كل لحظة إلى معركة من أجل البقاء...",
+        "runtime": 98
+      },
+      {
+        "name": "Mission Cross 2",
+        "url": "https://egydead.ca/titles/5926/mission-cross-2",
+        "source": "egydead",
+        "type": "movie",
+        "poster": "https://image.tmdb.org/t/p/w342/ym2DZMaUA9slGG18LGN7OfvbXeV.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/hzEDpvrYkhSzNhT6Y51JoHMUUjV.jpg",
+        "summary": "Runtime Certification Budget (US dollars) Revenue (US dollars) Popularity Language Korean",
+        "runtime": 113
+      }
+    ],
+    "series": [
+      {
+        "name": "Harry Potter",
+        "url": "https://egydead.ca/titles/5922/harry-potter",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/eKnU179OEQ7M6FrJqNA7kBirDS4.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/8wWi0uWbHlsp2L304PnRI4CgeHY.jpg",
+        "summary": "مع بلوغه الحادية عشرة، يتلقى هاري دعوة للانضمام إلى مدرسة هوغوورتس للسحر، ليكتشف عالماً خفياً يغير حياته، ويواجه أخطاراً وماضياً غامضاً ينتظره."
+      },
+      {
+        "name": "Indamy",
+        "url": "https://egydead.ca/titles/5907/indamy",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/ngq8DgkTahjjMM4UGbfmPIopjUX.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/j1eW6rSf2rpa9FqU6sg3YuUuoqE.jpg",
+        "summary": "تصبح محامية مضطربة مهووسة بحل اختفاء عمره عقود، مما يجبرها على مواجهة صدمة طفولتها وقوى قوية مصممة على إبقاء الحقيقة مدفونة."
+      },
+      {
+        "name": "Sunshine Girls",
+        "url": "https://egydead.ca/titles/5893/sunshine-girls",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/kH9nmA3spXyBqJ6UaWtFL23sB8Y.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/mb69g84NcQDeUCZi1twkas3XLi3.jpg",
+        "summary": "الانتقال المفاجئ من مدينة نيويورك إلى كاليفورنيا يهبط أوليفيا في فالي هاي، حيث تهز المؤثرة رايلي وتايلور المحبة للخيول سنتها الأولى."
+      },
+      {
+        "name": "The Hairdresser Mysteries",
+        "url": "https://egydead.ca/titles/5892/the-hairdresser-mysteries",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/7DfK1BwJb3GEBsudU2eLvuK4QZL.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/8ibRRgWo5p5LGhuzXJmVffN3Sb2.jpg",
+        "summary": "تختار مصففة الشعر الراقية ليلي بيتال الخروج من مشهد المدينة التنافسي لشراء متجر قرية صغيرة في أعلى شارع مرصوف بالحصى."
+      },
+      {
+        "name": "Silent Night",
+        "url": "https://egydead.ca/titles/5878/silent-night",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/cJUMJm96OcnPoDqEtL0FfwZ05ZX.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/bbCCaAlzJkCv8C8AFr8l1rBWJyt.jpg",
+        "summary": "تدور أحداث المسلسل في ليلة عيد الميلاد عام 1976، حين يُقتل ثلاثة أشخاص من عائلة واحدة قرب قرية بولندية، ويبدو الأمر في البداية كأنه حادث سير. لكن مع بدء التحقيق، تظهر دلائل على أن الجريمة كانت مدبّرة..."
+      },
+      {
+        "name": "Who the Hell Is Hamish?",
+        "url": "https://egydead.ca/titles/5877/who-the-hell-is-hamish",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/eT2l6bIWCeovWd9DIOGr91m5hxN.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/evOAQl8k7JbbyBo26odTf5eBJgE.jpg",
+        "summary": "مستوحاة من محتال مجتهد، ومجموعة الضحايا الذين قرروا في النهاية أن لديهم ما يكفي منه، يضع هاميش الساحر والمثقف نصب عينيه على بيك، وهي أم عزباء مطلقة حديثا ولديها ثلاثة أبناء والوصول إلى ثقة عائلية كبير..."
+      },
+      {
+        "name": "Prisoner 951",
+        "url": "https://egydead.ca/titles/5876/prisoner-951",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/hY6YPeNc0KoyEUOsgfjV92pN0Hj.jpg",
+        "year": "2025",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/itkGMXWTCrBRCosv41KPWv8lZcb.jpg",
+        "summary": "القصة الحقيقية لنازانين زاغاري راتكليف - المسجونة في إيران وانفصلت عن ابنتها - وزوجها ريتشارد، الذي يقاتل كل من الحكومتين البريطانية والإيرانية لتسهيل إطلاق سراحها."
+      },
+      {
+        "name": "Bunt",
+        "url": "https://egydead.ca/titles/5871/bunt",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/dz8ilt25h9BOZ3tHw6JMNzd7Srt.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/cTHPSAIsvBv8xRaivUdeif9P2vu.jpg",
+        "summary": "1989 في بولندا ديمقراطية حديثا. يجب على السجين المتشدد والسياسي القائم السباق لتجنب إراقة الدماء في سجن مروكي، حيث تموت الطرق القديمة بصعوبة."
+      },
+      {
+        "name": "Rauls",
+        "url": "https://egydead.ca/titles/5870/rauls",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/m25iRuAwxnYTEBVdOH1h5c2V0gg.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/6EErKOKJ8HFLcSzYWDFUiNwb4m.jpg",
+        "summary": "سئم غابرييل من الإفلاس والدفن في ديون الأسرة، ويميل إلى الوقوع مع أصدقائه المحتالين، الذين يرتكبون عمليات احتيال عبر الإنترنت ويعيشون حياة عالية."
+      },
+      {
+        "name": "The Murder of JonBenet Ramsey",
+        "url": "https://egydead.ca/titles/5869/the-murder-of-jonbenet-ramsey",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/3kfAjdFEwozdlU341uDnyTpqmVh.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/pcgNWjdkyTouK1Fm7RVS0O5rw11.jpg",
+        "summary": "يتنقل باتسي وجون رامزي في الحزن والتدقيق بعد مقتل ابنتهما - في حين يتكشف تحقيق معيب وسط الصراع والجنون الإعلامي."
+      },
+      {
+        "name": "The Time Travelers Wife",
+        "url": "https://egydead.ca/titles/5859/the-time-travelers-wife",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/rwPIGO0tCcCZKWHwTOHOu5FGj0k.jpg",
+        "year": "2022",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/3MFzsf900Drv8Jv6klv7Qm59YnA.jpg",
+        "summary": "قصة الحب المعقدة والسحرية لكلير وهنري، والزواج مع مشكلة ... السفر عبر الزمن."
+      },
+      {
+        "name": "The December Breeze",
+        "url": "https://egydead.ca/titles/5829/the-december-breeze",
+        "source": "egydead",
+        "type": "series",
+        "poster": "https://image.tmdb.org/t/p/w342/tczZnjpluajsheBCBdRNkk4akk2.jpg",
+        "year": "2026",
+        "backdrop": "https://image.tmdb.org/t/p/w1280/l7KG8m41ykzUsdQawemmptBRtBw.jpg",
+        "summary": "هذه قصة حب: الحب بين الأصدقاء. أربع نساء من المجتمع الكولومبي الراقي يتحدون المعايير ويكتشفن أن الرغبة هي تشكيل مصيرهن."
+      }
+    ]
+  },
+  "sahid4u": {
+    "movies": [
+      {
+        "name": "Sing: Holiday Dance-Off 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-sing-holiday-dance-off-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-sing-holiday-dance-off-2026-d985d8aad8b1d8acd985.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "The Train 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-the-train-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/tt39284988.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Lenore 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-lenore-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-lenore-2026-d985d8aad8b1d8acd985.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Jumanji: Open World 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-jumanji-open-world-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-jumanji-open-world-2026-d985d8aad8b1d8acd985-1.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Marsupilami 2025 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-marsupilami-2025-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-marsupilami-2025-d985d8aad8b1d8acd985.jpg",
+        "year": "2025"
+      },
+      {
+        "name": "Ghost Soldier 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-ghost-soldier-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-ghost-soldier-2026-d985d8aad8b1d8acd985.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Killing Castro 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-killing-castro-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-killing-castro-2026-d985d8aad8b1d8acd985.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "The Murder of Benjamin 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-the-murder-of-benjamin-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-the-murder-of-benjamin-2026-d985d8aad8b1d8acd985.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "After the Silence 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-after-the-silence-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-after-the-silence-2026-d985d8aad8b1d8acd985.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Club Kid 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-club-kid-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-club-kid-2026-d985d8aad8b1d8acd985.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Rain Catcher 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-rain-catcher-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-rain-catcher-2026-d985d8aad8b1d8acd985.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "The Cat in the Hat 2026 مترجم",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-the-cat-in-the-hat-2026-%d9%85%d8%aa%d8%b1%d8%ac%d9%85-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d981d98ad984d985-the-cat-in-the-hat-2026-d985d8aad8b1d8acd985.jpg",
+        "year": "2026"
+      }
+    ],
+    "series": [
+      {
+        "name": "Harry Potter",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-harry-potter-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%a7%d9%88%d9%84-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-1-%d9%85/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-harry-potter-d8a7d984d985d988d8b3d985-d8a7d984d8a7d988d984-d8a7d984d8add984d982d8a9-1-d985d8aad8b1d8acd985d8a9.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Dexter: Resurrection",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-dexter-resurrection-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%ab%d8%a7%d9%86%d9%8a-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-8/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-dexter-resurrection-d8a7d984d985d988d8b3d985-d8a7d984d8abd8a7d986d98a-d8a7d984d8add984d982d8a9-10-d988d8a7d984d8a7d8ae.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Frisco King",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-frisco-king-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%a7%d9%88%d9%84-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-1-%d9%85%d8%aa/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-frisco-king-d8a7d984d985d988d8b3d985-d8a7d984d8a7d988d984-d8a7d984d8add984d982d8a9-1-d985d8aad8b1d8acd985d8a9.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Nocturne",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-nocturne-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%a7%d9%88%d9%84-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-10-%d9%88%d8%a7/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-nocturne-d8a7d984d985d988d8b3d985-d8a7d984d8a7d988d984-d8a7d984d8add984d982d8a9-10-d988d8a7d984d8a7d8aed98ad8b1d8a9.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Stick",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-stick-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%ab%d8%a7%d9%86%d9%8a-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-9-%d9%85%d8%aa/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-stick-d8a7d984d985d988d8b3d985-d8a7d984d8abd8a7d986d98a-d8a7d984d8add984d982d8a9-9-d985d8aad8b1d8acd985d8a9.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Bad Monkey",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-bad-monkey-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%ab%d8%a7%d9%86%d9%8a-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-4-%d9%85/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-bad-monkey-d8a7d984d985d988d8b3d985-d8a7d984d8abd8a7d986d98a-d8a7d984d8add984d982d8a9-4-d985d8aad8b1d8acd985d8a9.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "12 12 12",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-12-12-12-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%a7%d9%88%d9%84-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-8-%d9%85%d8%aa/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-12-12-12-d8a7d984d985d988d8b3d985-d8a7d984d8a7d988d984-d8a7d984d8add984d982d8a9-8-d985d8aad8b1d8acd985d8a9.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Wentworth: Halfway Home",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-wentworth-halfway-home-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%a7%d9%88%d9%84-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-2/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-wentworth-halfway-home-d8a7d984d985d988d8b3d985-d8a7d984d8a7d988d984-d8a7d984d8add984d982d8a9-2-d985d8aad8b1d8acd985d8a9.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "The Institute",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-the-institute-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%ab%d8%a7%d9%86%d9%8a-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-7/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-the-institute-d8a7d984d985d988d8b3d985-d8a7d984d8abd8a7d986d98a-d8a7d984d8add984d982d8a9-7-d985d8aad8b1d8acd985d8a9.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Entre tierras",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-entre-tierras-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%ab%d8%a7%d9%86%d9%8a-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-8/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-entre-tierras-d8a7d984d985d988d8b3d985-d8a7d984d8abd8a7d986d98a-d8a7d984d8add984d982d8a9-8-d985d8aad8b1d8acd985d8a9.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Boston Blue",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-boston-blue-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%ab%d8%a7%d9%86%d9%8a-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-8-%d9%85/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-boston-blue-d8a7d984d985d988d8b3d985-d8a7d984d8abd8a7d986d98a-d8a7d984d8add984d982d8a9-8-d985d8aad8b1d8acd985d8a9.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "Fire Country",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%85%d8%b3%d9%84%d8%b3%d9%84-fire-country-%d8%a7%d9%84%d9%85%d9%88%d8%b3%d9%85-%d8%a7%d9%84%d8%ae%d8%a7%d9%85%d8%b3-%d8%a7%d9%84%d8%ad%d9%84%d9%82%d8%a9-8/",
+        "source": "sahid4u",
+        "type": "series",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/d985d8b3d984d8b3d984-fire-country-d8a7d984d985d988d8b3d985-d8a7d984d8aed8a7d985d8b3-d8a7d984d8add984d982d8a9-8-d985d8aad8b1d8acd985d8a9.jpg",
+        "year": "2026"
+      }
+    ],
+    "arabic": [
+      {
+        "name": "ليلة باظت خالص 2026 كامل",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d9%84%d9%8a%d9%84%d8%a9-%d8%a8%d8%a7%d8%b8%d8%aa-%d8%ae%d8%a7%d9%84%d8%b5-2026-%d9%83%d8%a7%d9%85%d9%84-%d8%b4%d8%a7%d9%87%d8%af-%d9%81/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/12/315x420_96933f6883f235c3bafd444b42123319e9e2fb3b4efdd783bc0cfd9f366c9d72.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "سفن دوجز (7 Dogs)",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d8%b3%d9%81%d9%86-%d8%af%d9%88%d8%ac%d8%b2-7-dogs-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/images-20.jpeg",
+        "year": "2026"
+      },
+      {
+        "name": "فيزا",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d9%81%d9%8a%d8%b2%d8%a7-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/images-17.jpeg",
+        "year": "2026"
+      },
+      {
+        "name": "الجواهرجي",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d8%a7%d9%84%d8%ac%d9%88%d8%a7%d9%87%d8%b1%d8%ac%d9%8a-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/images-16.jpeg",
+        "year": "2026"
+      },
+      {
+        "name": "الزرفة",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d8%a7%d9%84%d8%b2%d8%b1%d9%81%d8%a9-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/315x420_0e346c215cdce8e79d5880ce76655b38be3c8c9d2dafab67303445544d6cc9c1.jpg",
+        "year": "2025"
+      },
+      {
+        "name": "ولا كان عالبال",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d9%88%d9%84%d8%a7-%d9%83%d8%a7%d9%86-%d8%b9%d8%a7%d9%84%d8%a8%d8%a7%d9%84-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/640x_c2259345b6e390e156fad302be44c8ed805265cd00474c3d17f0fbb603652c6c.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "أخر رقصة في كيبور",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d8%a3%d8%ae%d8%b1-%d8%b1%d9%82%d8%b5%d8%a9-%d9%81%d9%8a-%d9%83%d9%8a%d8%a8%d9%88%d8%b1-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/images-15.jpeg",
+        "year": "2026"
+      },
+      {
+        "name": "نصيب 2026 كامل",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d9%86%d8%b5%d9%8a%d8%a8-2026-%d9%83%d8%a7%d9%85%d9%84-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/315x420_15674d5ca58202e4030b0a67380bc2b450983b7643dfac0a7a4b5adf56e1bf9a.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "حدوتة 2026 كامل",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d8%ad%d8%af%d9%88%d8%aa%d8%a9-2026-%d9%83%d8%a7%d9%85%d9%84-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/images-57.jpeg",
+        "year": "2026"
+      },
+      {
+        "name": "الصندوق الاسود 2020",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d8%a7%d9%84%d8%b5%d9%86%d8%af%d9%88%d9%82-%d8%a7%d9%84%d8%a7%d8%b3%d9%88%d8%af-2020-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/dd73a9422-1.jpg",
+        "year": "2020"
+      },
+      {
+        "name": "سايكو 2026",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d8%b3%d8%a7%d9%8a%d9%83%d9%88-2026-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/29361075d-1.jpg",
+        "year": "2026"
+      },
+      {
+        "name": "حوبة",
+        "url": "https://shahid4u.fans/%d9%85%d8%b4%d8%a7%d9%87%d8%af%d8%a9-%d9%81%d9%8a%d9%84%d9%85-%d8%ad%d9%88%d8%a8%d8%a9-%d8%b4%d8%a7%d9%87%d8%af-%d9%81%d9%88%d8%b1-%d9%8a%d9%88/",
+        "source": "sahid4u",
+        "type": "movie",
+        "poster": "https://shahid4u.fans/wp-content/uploads/2026/11/2046.jpg",
+        "year": "2025"
+      }
+    ]
+  },
+  "akwam": {
+    "movies": [
+      {
+        "name": "Jimmy",
+        "url": "https://akwam.ss/movie/11851/jimmy",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/1uacE.webp",
+        "year": "2026",
+        "genres": [
+          "تاريخي",
+          "دراما"
+        ]
+      },
+      {
+        "name": "Killing Castro",
+        "url": "https://akwam.ss/movie/11850/killing-castro",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/lbB8F.jpg",
+        "year": "2026",
+        "genres": [
+          "تاريخي",
+          "دراما"
+        ]
+      },
+      {
+        "name": "Rain Catche",
+        "url": "https://akwam.ss/movie/11849/rain-catche",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/1KSpE.jpg",
+        "year": "2026",
+        "genres": [
+          "اثارة",
+          "غموض"
+        ]
+      },
+      {
+        "name": "Revenge",
+        "url": "https://akwam.ss/movie/11848/revenge",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/Rc3zr.webp",
+        "year": "2026",
+        "genres": [
+          "NETFLIX",
+          "كوميدي"
+        ]
+      },
+      {
+        "name": "The Murder of Benjamin",
+        "url": "https://akwam.ss/movie/11847/the-murder-of-benjamin",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/wFyg6.jpg",
+        "year": "2026",
+        "genres": [
+          "دراما"
+        ]
+      },
+      {
+        "name": "THE FURTHER MIS-ADVENTURES OF CLIFF BOOTH",
+        "url": "https://akwam.ss/movie/11846/the-further-mis-adventures-of-cliff-booth",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/me5vT.webp",
+        "year": "2026",
+        "genres": [
+          "NETFLIX",
+          "كوميدي"
+        ]
+      },
+      {
+        "name": "Club Kid",
+        "url": "https://akwam.ss/movie/11845/club-kid",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/uhk0p.webp",
+        "year": "2026",
+        "genres": [
+          "كوميدي",
+          "دراما"
+        ]
+      },
+      {
+        "name": "After the Silence",
+        "url": "https://akwam.ss/movie/11844/after-the-silence",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/IeULV.webp",
+        "year": "2026",
+        "genres": [
+          "اثارة",
+          "غموض"
+        ]
+      },
+      {
+        "name": "قطوط أبو زعبوط مدبلج بالعامية المصرية",
+        "url": "https://akwam.ss/movie/11843/قطوط-أبو-زعبوط-مدبلج-بالعامية-المصرية",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/pStxt.webp",
+        "year": "2026",
+        "genres": [
+          "انمي",
+          "مدبلج"
+        ]
+      },
+      {
+        "name": "The Cat in the Hat",
+        "url": "https://akwam.ss/movie/11842/the-cat-in-the-hat",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/hc0ej.webp",
+        "year": "2026",
+        "genres": [
+          "انمي",
+          "كوميدي"
+        ]
+      },
+      {
+        "name": "دورية المخالب: فيلم الديناصورات مدبلج",
+        "url": "https://akwam.ss/movie/11841/دورية-المخالب-فيلم-الديناصورات-مدبلج",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/y2siL.webp",
+        "year": "2026",
+        "genres": [
+          "انمي",
+          "كوميدي"
+        ]
+      },
+      {
+        "name": "Snowbody Like You",
+        "url": "https://akwam.ss/movie/11840/snowbody-like-you",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/wFAQb.webp",
+        "year": "2026",
+        "genres": [
+          "رومانسي"
+        ]
+      }
+    ],
+    "series": [
+      {
+        "name": "هذا البحر سوف يفيض مدبلج",
+        "url": "https://akwam.ss/series/5720/هذا-البحر-سوف-يفيض-مدبلج",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/PJbs4.webp",
+        "year": "2026",
+        "genres": [
+          "دراما",
+          "رومانسي"
+        ]
+      },
+      {
+        "name": "Nine to Six",
+        "url": "https://akwam.ss/series/5998/nine-to-six",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/PE8Vx.webp",
+        "year": "2026",
+        "genres": [
+          "كوميدي",
+          "دراما"
+        ]
+      },
+      {
+        "name": "ورود وذنوب الموسم الثاني مدبلج",
+        "url": "https://akwam.ss/series/5753/ورود-وذنوب-الموسم-الثاني-مدبلج",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/KkuwM.png",
+        "year": "2026",
+        "genres": [
+          "دراما",
+          "مدبلج"
+        ]
+      },
+      {
+        "name": "حين ألتقي بالقمر مدبلج",
+        "url": "https://akwam.ss/series/5973/حين-ألتقي-بالقمر-مدبلج",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/gseHG.jpg",
+        "year": "2026",
+        "genres": [
+          "دراما",
+          "مدبلج"
+        ]
+      },
+      {
+        "name": "Oh! My Guard",
+        "url": "https://akwam.ss/series/5901/oh-my-guard",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/jxJLW.jpg",
+        "year": "2026",
+        "genres": [
+          "كوميدي",
+          "دراما"
+        ]
+      },
+      {
+        "name": "Tantara",
+        "url": "https://akwam.ss/series/6038/tantara",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/ogpb3.webp",
+        "year": "2026",
+        "genres": [
+          "دراما",
+          "NETFLIX"
+        ]
+      },
+      {
+        "name": "صيف جاف",
+        "url": "https://akwam.ss/series/6040/صيف-جاف",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/B2n8K.webp",
+        "year": "2026",
+        "genres": [
+          "دراما",
+          "عائلي"
+        ]
+      },
+      {
+        "name": "الإخوة مدبلج",
+        "url": "https://akwam.ss/series/6041/الإخوة-مدبلج",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/qDGr3.webp",
+        "genres": [
+          "دراما",
+          "عائلي"
+        ]
+      },
+      {
+        "name": "Emily in Paris الموسم السادس",
+        "url": "https://akwam.ss/series/6064/emily-in-paris-الموسم-السادس",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/M0YH7.webp",
+        "year": "2028",
+        "genres": [
+          "كوميدي",
+          "دراما"
+        ]
+      },
+      {
+        "name": "Dig",
+        "url": "https://akwam.ss/series/6062/dig",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/w1uAP.webp",
+        "year": "2026",
+        "genres": [
+          "كوميدي"
+        ]
+      },
+      {
+        "name": "ما زلت في 17 مدبلج",
+        "url": "https://akwam.ss/series/5744/ما-زلت-في-17-مدبلج",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/zbcGc.webp",
+        "year": "2026",
+        "genres": [
+          "كوميدي",
+          "دراما"
+        ]
+      },
+      {
+        "name": "الاعراف الموسم الثاني مترجم",
+        "url": "https://akwam.ss/series/5880/الاعراف-الموسم-الثاني-مترجم",
+        "source": "akwam",
+        "type": "series",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/mJBB1.webp",
+        "year": "2026",
+        "genres": [
+          "دراما",
+          "رومانسي"
+        ]
+      }
+    ],
+    "arabic": [
+      {
+        "name": "الكلاب السبعة",
+        "url": "https://akwam.ss/movie/11745/الكلاب-السبعة",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/pzvGI.webp",
+        "year": "2026",
+        "genres": [
+          "اكشن",
+          "كوميدي"
+        ]
+      },
+      {
+        "name": "الجواهرجي",
+        "url": "https://akwam.ss/movie/11705/الجواهرجي",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/OVznk.webp",
+        "year": "2026",
+        "genres": [
+          "كوميدي",
+          "رومانسي"
+        ]
+      },
+      {
+        "name": "الكلام على إيه",
+        "url": "https://akwam.ss/movie/11701/الكلام-على-إيه",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/mwTOa.webp",
+        "year": "2026",
+        "genres": [
+          "كوميدي",
+          "دراما"
+        ]
+      },
+      {
+        "name": "حوبة",
+        "url": "https://akwam.ss/movie/11643/حوبة",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/Whu8Q.webp",
+        "year": "2025",
+        "genres": [
+          "رعب",
+          "اثارة"
+        ]
+      },
+      {
+        "name": "خلي بالك من نفسك",
+        "url": "https://akwam.ss/movie/11634/خلي-بالك-من-نفسك",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/WFK9J.jpg",
+        "year": "2028",
+        "genres": [
+          "اكشن",
+          "كوميدي"
+        ]
+      },
+      {
+        "name": "مطلوب عائليا",
+        "url": "https://akwam.ss/movie/11613/مطلوب-عائليا",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/nXBDY.jpg",
+        "year": "2026",
+        "genres": [
+          "كوميدي",
+          "عائلي"
+        ],
+        "quality": "CAM"
+      },
+      {
+        "name": "سايكو",
+        "url": "https://akwam.ss/movie/11607/سايكو",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/DXD5T.webp",
+        "year": "2026",
+        "genres": [
+          "اكشن",
+          "جريمة"
+        ]
+      },
+      {
+        "name": "مسألة حياة أو موت",
+        "url": "https://akwam.ss/movie/11561/مسألة-حياة-أو-موت",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/xQ7LS.webp",
+        "year": "2026",
+        "genres": [
+          "كوميدي",
+          "رعب"
+        ]
+      },
+      {
+        "name": "صقر وكناريا",
+        "url": "https://akwam.ss/movie/11525/صقر-وكناريا",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/k2Cpp.jpg",
+        "year": "2026",
+        "genres": [
+          "اكشن",
+          "مغامرة"
+        ]
+      },
+      {
+        "name": "المهايطية",
+        "url": "https://akwam.ss/movie/11469/المهايطية",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/qlITV.webp",
+        "year": "2026",
+        "genres": [
+          "كوميدي",
+          "دراما"
+        ]
+      },
+      {
+        "name": "القصص",
+        "url": "https://akwam.ss/movie/11421/القصص",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/sPS4p.webp",
+        "year": "2026",
+        "genres": [
+          "كوميدي",
+          "دراما"
+        ]
+      },
+      {
+        "name": "فيزا",
+        "url": "https://akwam.ss/movie/11400/فيزا",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/HZema.jpg",
+        "year": "2026",
+        "genres": [
+          "اثارة"
+        ]
+      },
+      {
+        "name": "طلق صناعي",
+        "url": "https://akwam.ss/movie/11349/طلق-صناعي",
+        "source": "akwam",
+        "type": "movie",
+        "poster": "https://img-akwam.dl365s.com/thumb/178x260/uploads/cPyGL.jpg",
+        "year": "2018",
+        "genres": [
+          "كوميدي"
+        ]
+      }
+    ]
+  },
+  "wecima": {
+    "movies": [
+      {
+        "name": "فيلم Ghost Soldier 2026 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=0f54d6fe1",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/0f54d6fe1-1.jpg",
+        "runtime": 136
+      },
+      {
+        "name": "فيلم Jumanji: Open World 2026 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=71df386f8",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/71df386f8-1.jpg",
+        "runtime": 109,
+        "quality": "HDCAM"
+      },
+      {
+        "name": "فيلم King 2026 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=7f4bc1789",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/7f4bc1789-1.jpg",
+        "runtime": 148
+      },
+      {
+        "name": "فيلم قطقوط أبو زعبوط The Cat in the Hat 2026 مدبلج",
+        "url": "https://mywecima1.homes/watch.php?vid=b3d4ed1b5",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/b3d4ed1b5-1.jpg",
+        "runtime": 108
+      },
+      {
+        "name": "فيلم Marsupilami 2026 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=18fdb01da",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/18fdb01da-1.jpg",
+        "runtime": 95
+      },
+      {
+        "name": "فيلم Merry F-ing Christmas 2026 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=a4489615c",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/a4489615c-1.jpg",
+        "runtime": 81
+      },
+      {
+        "name": "فيلم Signal at 11:30 2026 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=8e7576579",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/8e7576579-1.jpg",
+        "runtime": 114
+      },
+      {
+        "name": "فيلم Stephen 2025 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=ec00c1893",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/ec00c1893-1.jpg",
+        "runtime": 123
+      },
+      {
+        "name": "فيلم Synthetic 2026 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=5c9294080",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/5c9294080-1.jpg",
+        "runtime": 70
+      },
+      {
+        "name": "فيلم Home Alone 1990 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=0e389c060",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/0e389c060-1.jpg",
+        "runtime": 102
+      },
+      {
+        "name": "فيلم Home Alone 2 1992 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=80ac37822",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/80ac37822-1.jpg",
+        "runtime": 120
+      },
+      {
+        "name": "فيلم Home Alone 3 1997 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=b437b052a",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/b437b052a-1.jpg",
+        "runtime": 102
+      },
+      {
+        "name": "فيلم Home Sweet Home Alone 2021 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=7a0ba3db3",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/7a0ba3db3-1.jpg",
+        "runtime": 93
+      }
+    ],
+    "series": [
+      {
+        "name": "مسلسل عنبر الموت",
+        "url": "https://mywecima1.homes/watch.php?vid=8ae93a184",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/8ae93a184-1.jpg"
+      },
+      {
+        "name": "مسلسل البئر الاسود مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=4ba9cc5cb",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/78c78f7d1.png"
+      },
+      {
+        "name": "مسلسل اشرف تك مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=634b193b4",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/7fa702f7f.png"
+      },
+      {
+        "name": "مسلسل عالم افتراضي",
+        "url": "https://mywecima1.homes/watch.php?vid=55e0775f5",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/4d2727956.png"
+      },
+      {
+        "name": "مسلسل منكشة مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=f80ff948a",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/d893c5325.png"
+      },
+      {
+        "name": "مسلسل اشرف تيك الجزء الاول مدبلج",
+        "url": "https://mywecima1.homes/watch.php?vid=f79ddfb6a",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/740deb2e7.png"
+      },
+      {
+        "name": "مسلسل ايام مشمسة مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=3ba85c7f0",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/f68728706.png"
+      },
+      {
+        "name": "برنامج البريمير",
+        "url": "https://mywecima1.homes/watch.php?vid=85398014e",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/828ba845e.png"
+      },
+      {
+        "name": "مسلسل فوبيا الصورة مش واضحة",
+        "url": "https://mywecima1.homes/watch.php?vid=663acbcae",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/663acbcae-1.jpg"
+      },
+      {
+        "name": "مسلسل المتدرب الموسم الثاني مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=f6f5a9c60",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/39a9506db.png"
+      },
+      {
+        "name": "مسلسل Emily in Paris الموسم السادس مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=6061d344a",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/07c0c6fd4.png"
+      },
+      {
+        "name": "مسلسل Harry Potter الموسم الاول مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=36158a40c",
+        "source": "wecima",
+        "type": "series",
+        "poster": "https://mywecima1.homes/uploads/thumbs/e5427721a.png"
+      }
+    ],
+    "arabic": [
+      {
+        "name": "فيلم مسألة حياة او موت 2026",
+        "url": "https://mywecima1.homes/watch.php?vid=18fedb9c7",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/18fedb9c7-1.jpg",
+        "runtime": 108
+      },
+      {
+        "name": "فيلم الضيف رقم 11 2027",
+        "url": "https://mywecima1.homes/watch.php?vid=bfab37e18",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/bfab37e18-1.jpg",
+        "runtime": 116
+      },
+      {
+        "name": "فيلم صاحبك راجل 3 2026 كامل",
+        "url": "https://mywecima1.homes/watch.php?vid=913273d29",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/913273d29-1.jpg",
+        "runtime": 119
+      },
+      {
+        "name": "فيلم عكس سير 2026 كامل",
+        "url": "https://mywecima1.homes/watch.php?vid=86e122f5b",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/86e122f5b-1.jpg",
+        "runtime": 123
+      },
+      {
+        "name": "فيلم حدوتة 2026",
+        "url": "https://mywecima1.homes/watch.php?vid=067f3cb73",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/067f3cb73-1.jpg",
+        "runtime": 114,
+        "quality": "HDCAM"
+      },
+      {
+        "name": "فيلم بومة 2026",
+        "url": "https://mywecima1.homes/watch.php?vid=0ad73e503",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/0ad73e503-1.jpg",
+        "runtime": 114
+      },
+      {
+        "name": "فيلم طه الغريب 2026 كامل HD",
+        "url": "https://mywecima1.homes/watch.php?vid=7c7eee7f5",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/7c7eee7f5-1.jpg",
+        "runtime": 116
+      },
+      {
+        "name": "فيلم العيون الساهرة 2026",
+        "url": "https://mywecima1.homes/watch.php?vid=206d441e9",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/206d441e9-1.jpg",
+        "runtime": 106
+      },
+      {
+        "name": "فيلم ممسوس 2026 كامل",
+        "url": "https://mywecima1.homes/watch.php?vid=32378cfb2",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/32378cfb2-1.jpg",
+        "runtime": 99
+      },
+      {
+        "name": "فيلم جحيم العابرين 2026",
+        "url": "https://mywecima1.homes/watch.php?vid=2ba4ee4c9",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/2ba4ee4c9-1.jpg",
+        "runtime": 99
+      },
+      {
+        "name": "فيلم سفن دوجز 2026 مترجم",
+        "url": "https://mywecima1.homes/watch.php?vid=291810bdc",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/291810bdc-1.jpg",
+        "runtime": 122
+      },
+      {
+        "name": "فيلم ولا كان عالبال 2026 كامل",
+        "url": "https://mywecima1.homes/watch.php?vid=25189b1bc",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/25189b1bc-1.jpg",
+        "runtime": 100
+      },
+      {
+        "name": "فيلم مطلوب عائليا 2026 كامل",
+        "url": "https://mywecima1.homes/watch.php?vid=620882a77",
+        "source": "wecima",
+        "type": "movie",
+        "poster": "https://mywecima1.homes/uploads/thumbs/620882a77-1.jpg",
+        "runtime": 133
+      }
+    ]
+  },
+  "royaldrama": {
+    "movies": [
+      {
+        "name": "فيلم Batman Begins 2005 مترجم HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=30e6220e9",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/3c56ba9ce.webp",
+        "runtime": 140
+      },
+      {
+        "name": "فيلم Mutiny 2026 مترجم HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=9768a3bb6",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/af6cd9961.webp",
+        "runtime": 95
+      },
+      {
+        "name": "فيلم The Devil Wears Prada 2 2026 مترجم HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=9a1dd62e1",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/391543655.webp",
+        "runtime": 119,
+        "quality": "HDTS"
+      },
+      {
+        "name": "فيلم Hoppers 2026 مترجم HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=62b1970a0",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/58733697d.webp",
+        "runtime": 104
+      },
+      {
+        "name": "فيلم مسألة حياة او موت 2026 كامل HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=305ff332f",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/34a141bf4.webp",
+        "runtime": 103
+      },
+      {
+        "name": "فيلم حدوتة 2026 كامل HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=d29d4d0ea",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/47e90368f.webp",
+        "runtime": 82,
+        "quality": "HDCAM"
+      },
+      {
+        "name": "فيلم Dune Part 1 2021 مترجم HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=8e6ee6987",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/1b2c27ab6.webp",
+        "runtime": 155
+      },
+      {
+        "name": "فيلم صقر وكناريا 2026 كامل HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=a468cd766",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/0707a868f.webp",
+        "runtime": 124
+      },
+      {
+        "name": "فيلم ايجي بست 2026 كامل HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=3ce0bf769",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/c9d7c6501.webp",
+        "runtime": 114
+      },
+      {
+        "name": "فيلم The Dark Knight Rises 2012 مترجم HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=9d504f5d5",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/4f93ad3d7.webp",
+        "runtime": 164
+      },
+      {
+        "name": "فيلم السلم والثعبان 2 : لعب عيال 2025 كامل HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=dbe963b55",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/a2f51fcc5.webp",
+        "runtime": 100
+      },
+      {
+        "name": "فيلم كريبتو 2026 كامل HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=9f018060b",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/84f170c26.webp",
+        "runtime": 82,
+        "quality": "HDCAM"
+      },
+      {
+        "name": "فيلم جدو نحنوح 2018 HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=513f68234",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/3a03366dc-1.webp",
+        "runtime": 90
+      },
+      {
+        "name": "فيلم بنسيون دلال 2024 كامل HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=f6d4673d1",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/a43b06231.webp",
+        "runtime": 93
+      },
+      {
+        "name": "فيلم Toy Story 5 2026 مترجم HD",
+        "url": "https://w13.royal-drama.com/watch.php?vid=ce95a9e03",
+        "source": "royaldrama",
+        "type": "movie",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/22a534ae5.webp",
+        "runtime": 117
+      }
+    ],
+    "series": [
+      {
+        "name": "مسلسل Peacemaker الموسم الثاني مترجم",
+        "url": "https://w13.royal-drama.com/watch.php?vid=7989775e8",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/bdecad048.webp"
+      },
+      {
+        "name": "مسلسل رجل العصا مترجم",
+        "url": "https://w13.royal-drama.com/watch.php?vid=3e4afa7df",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/ec69ef6c51d.webp"
+      },
+      {
+        "name": "مسلسل Peacemaker مترجم",
+        "url": "https://w13.royal-drama.com/watch.php?vid=8b82022f8",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/b0c387876.webp"
+      },
+      {
+        "name": "مسلسل It Welcome to Derry مترجم",
+        "url": "https://w13.royal-drama.com/watch.php?vid=98b831bbf",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/7b8a4c6f9.webp"
+      },
+      {
+        "name": "مسلسل شباب البومب 14",
+        "url": "https://w13.royal-drama.com/watch.php?vid=8297f1e8d",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/6385b67ce.webp"
+      },
+      {
+        "name": "مسلسل Malice مترجم",
+        "url": "https://w13.royal-drama.com/watch.php?vid=1b85a0ef1",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/c868df78b.webp"
+      },
+      {
+        "name": "مسلسل Bad Influencer مترجم",
+        "url": "https://w13.royal-drama.com/watch.php?vid=35874ab3a",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/b3b8c73af.webp"
+      },
+      {
+        "name": "مسلسل خفقان الموسم الاول مترجم",
+        "url": "https://w13.royal-drama.com/watch.php?vid=1101cc88a",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/efecd5753.webp"
+      },
+      {
+        "name": "انمي Sousou no Frieren مترجم",
+        "url": "https://w13.royal-drama.com/watch.php?vid=54304f817",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/6344b33dc30.webp"
+      },
+      {
+        "name": "انمي Sousou no Frieren الموسم الثاني مترجم",
+        "url": "https://w13.royal-drama.com/watch.php?vid=057978cb0",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/39fe6cde7.webp"
+      },
+      {
+        "name": "مسلسل زوجة واحدة لا تكفي",
+        "url": "https://w13.royal-drama.com/watch.php?vid=44e262ba1",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/9608184ef6b.webp"
+      },
+      {
+        "name": "مسلسل NCIS Tony and Ziva مترجم",
+        "url": "https://w13.royal-drama.com/watch.php?vid=a3f19faf8",
+        "source": "royaldrama",
+        "type": "series",
+        "poster": "https://w13.royal-drama.com/uploads/thumbs/2ca907dc8.webp"
+      }
+    ]
+  },
+  "faselhd": {
+    "series": [
+      {
+        "name": "مسلسل The Mentalist مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-the-mentalist-1423/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/the-mentalist.webp",
+        "post_id": 1000001423,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-the-mentalist-1423"
+      },
+      {
+        "name": "مسلسل Gordon مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-gordon-2755/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/%D9%85%D8%B3%D9%84%D8%B3%D9%84-gordon-%D9%85%D8%AA%D8%B1%D8%AC%D9%85.webp",
+        "post_id": 1000002755,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-gordon-2755",
+        "year": "2026"
+      },
+      {
+        "name": "مسلسل House of the Dragon مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-house-of-the-dragon-977/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/house-of-the-dragon_1.webp",
+        "post_id": 1000000977,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-house-of-the-dragon-977"
+      },
+      {
+        "name": "مسلسل رعيته المطيعة Her Willing Subject مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-%D8%B1%D8%B9%D9%8A%D8%AA%D9%87-%D8%A7%D9%84%D9%85%D8%B7%D9%8A%D8%B9%D8%A9-her-willing-subject-2754/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/%E8%A3%99%E4%B8%8B%E4%B9%8B%E8%87%A3.webp",
+        "post_id": 1000002754,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-%D8%B1%D8%B9%D9%8A%D8%AA%D9%87-%D8%A7%D9%84%D9%85%D8%B7%D9%8A%D8%B9%D8%A9-her-willing-subject-2754",
+        "year": "2026"
+      },
+      {
+        "name": "مسلسل From مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-from-918/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/from.jpg",
+        "post_id": 1000000918,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-from-918"
+      },
+      {
+        "name": "مسلسل Valentina and the 12 Signs مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-valentina-and-the-12-signs-2753/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/%D9%85%D8%B3%D9%84%D8%B3%D9%84-valentina-and-the-12-signs-%D9%85%D8%AA%D8%B1%D8%AC%D9%85.webp",
+        "post_id": 1000002753,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-valentina-and-the-12-signs-2753",
+        "year": "2026"
+      },
+      {
+        "name": "مسلسل The Boys مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-the-boys-812/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/the-boys.webp",
+        "post_id": 1000000812,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-the-boys-812"
+      },
+      {
+        "name": "مسلسل The Law of Beasts مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-the-law-of-beasts-2752/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/prawo-bestii.webp",
+        "post_id": 1000002752,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-the-law-of-beasts-2752",
+        "year": "2026"
+      },
+      {
+        "name": "مسلسل Reacher مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-reacher-1907/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/reacher.webp",
+        "post_id": 1000001907,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-reacher-1907"
+      },
+      {
+        "name": "مسلسل Murder in the Kitchen مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-murder-in-the-kitchen-2746/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/%D9%85%D8%B3%D9%84%D8%B3%D9%84-murder-in-the-kitchen-%D9%85%D8%AA%D8%B1%D8%AC%D9%85.webp",
+        "post_id": 1000002746,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-murder-in-the-kitchen-2746",
+        "year": "2026"
+      },
+      {
+        "name": "مسلسل Silo مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-silo-1511/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/silo.webp",
+        "post_id": 1000001511,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-silo-1511"
+      },
+      {
+        "name": "مسلسل ما زلنا عائلة Still a Family مترجم",
+        "url": "https://faselhd.online/%D9%85%D8%B3%D9%84%D8%B3%D9%84-%D9%85%D8%A7-%D8%B2%D9%84%D9%86%D8%A7-%D8%B9%D8%A7%D8%A6%D9%84%D8%A9-still-a-family-2743/",
+        "source": "faselhd",
+        "type": "series",
+        "poster": "https://faselhd.online/public/upload/cover/%E5%A4%9A%E5%96%9C%E4%B8%80%E5%AE%B6%E4%BA%BA.webp",
+        "post_id": 1000002743,
+        "slug": "%D9%85%D8%B3%D9%84%D8%B3%D9%84-%D9%85%D8%A7-%D8%B2%D9%84%D9%86%D8%A7-%D8%B9%D8%A7%D8%A6%D9%84%D8%A9-still-a-family-2743",
+        "year": "2026"
+      }
+    ],
+    "movies": [
+      {
+        "name": "فيلم The Odyssey 2026 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-the-odyssey-2026-1688-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/the-odyssey-2026-13.webp",
+        "post_id": 1000001688,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-the-odyssey-2026-1688-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم Madden 2026 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-madden-2026-2751-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/%D9%81%D9%8A%D9%84%D9%85-madden-2026-%D9%85%D8%AA%D8%B1%D8%AC%D9%8510.webp",
+        "post_id": 1000002751,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-madden-2026-2751-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم Mutiny 2026 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-mutiny-2026-1986-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/mutiny-2026-35.webp",
+        "post_id": 1000001986,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-mutiny-2026-1986-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم Guarding Stars 2026 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-guarding-stars-2026-2750-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/%D9%81%D9%8A%D9%84%D9%85-guarding-stars-2026-%D9%85%D8%AA%D8%B1%D8%AC%D9%8533.webp",
+        "post_id": 1000002750,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-guarding-stars-2026-2750-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم Desire 2026 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-desire-2026-1675-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/desire-2026-32.webp",
+        "post_id": 1000001675,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-desire-2026-1675-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم My Christmas Cowboy 2026 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-my-christmas-cowboy-2026-2749-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/my-christmas-cowboy.webp",
+        "post_id": 1000002749,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-my-christmas-cowboy-2026-2749-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم The Last Sunrise 2026 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-the-last-sunrise-2026-2024-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/the-last-sunrise-2026-65.webp",
+        "post_id": 1000002024,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-the-last-sunrise-2026-2024-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم Appofeniacs 2026 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-appofeniacs-2026-2748-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/%D9%81%D9%8A%D9%84%D9%85-appofeniacs-2026-%D9%85%D8%AA%D8%B1%D8%AC%D9%8552.webp",
+        "post_id": 1000002748,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-appofeniacs-2026-2748-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم The Housemaid 2025 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-the-housemaid-2025-67-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/the-housemaid.jpg",
+        "post_id": 1000000067,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-the-housemaid-2025-67-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم Winter of the Crow 2025 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-winter-of-the-crow-2025-2747-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/%D9%81%D9%8A%D9%84%D9%85-winter-of-the-crow-2025-%D9%85%D8%AA%D8%B1%D8%AC%D9%8520.webp",
+        "post_id": 1000002747,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-winter-of-the-crow-2025-2747-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم Spider-Man: Brand New Day 2026 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-spider-man-brand-new-day-2026-1831-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/spider-man-brand-new-day-2026-4.webp",
+        "post_id": 1000001831,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-spider-man-brand-new-day-2026-1831-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      },
+      {
+        "name": "فيلم The Mosquito Bowl 2026 مترجم",
+        "url": "https://faselhd.online/%D9%81%D9%8A%D9%84%D9%85-the-mosquito-bowl-2026-2745-%D9%85%D8%AA%D8%B1%D8%AC%D9%85/",
+        "source": "faselhd",
+        "type": "movie",
+        "poster": "https://faselhd.online/public/upload/cover/%D9%81%D9%8A%D9%84%D9%85-the-mosquito-bowl-2026-%D9%85%D8%AA%D8%B1%D8%AC%D9%8518.webp",
+        "post_id": 1000002745,
+        "slug": "%D9%81%D9%8A%D9%84%D9%85-the-mosquito-bowl-2026-2745-%D9%85%D8%AA%D8%B1%D8%AC%D9%85"
+      }
+    ]
+  }
+}

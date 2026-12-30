@@ -108,7 +108,7 @@ def live_pages(browser):
     site.hold.update(('sahid4u', 'akwam.arabic'))
     page.goto(SITE, wait_until='domcontentloaded')
     slides = page.locator('.steps button')
-    expect(slides).to_have_count(5)
+    expect(slides).to_have_count(6)
     assert site.calls == Counter(LISTINGS)
     expect(page.locator('[data-section=series]')).to_contain_text('First akwam')
     expect(page.locator('[data-section=egypt]')).not_to_contain_text('First akwam')
@@ -116,7 +116,7 @@ def live_pages(browser):
     arrow.click()
     initial = page.locator('.feature h1').inner_text()
     site.release()
-    expect(slides).to_have_count(6)
+    expect(slides).to_have_count(7)
     expect(page.locator('.feature h1')).to_have_text(initial)
     expect(arrow).to_be_focused()
     assert page.locator('.film-logo').count() == 0
@@ -210,7 +210,7 @@ def slow_artwork(browser, *, legacy=False):
     page.route('https://images.weserv.nl/**', resize)
     page.set_viewport_size({'width': 1280, 'height': 850})
     page.goto(SITE, wait_until='domcontentloaded')
-    expect(page.locator('.steps button')).to_have_count(6)
+    expect(page.locator('.steps button')).to_have_count(7)
     movies = page.locator('[data-section=movies] .poster')
     series = page.locator('[data-section=series] .poster')
     expect(movies.first).to_be_in_viewport()
@@ -219,7 +219,10 @@ def slow_artwork(browser, *, legacy=False):
     page.clock.fast_forward(200)
     assert 0 < len(held) <= 8, 'Only the banner and visible movie posters should start'
     assert not retries and not own_art
+    # Switch away from an in-flight publisher image before its retry fires.
     old = page.evaluate("discovery.selection().featured[0].poster")
+    with page.expect_request(old):
+        page.locator('.steps button').nth(1).click()
     page.get_by_role('button', name='Next featured movie').click()
     page.clock.fast_forward(1800)
     expect(page.locator('.feature-cover')).to_be_visible()
@@ -282,8 +285,16 @@ def device_artwork(browser):
     assert 'https://img.test/match.jpg' in images
     assert not any(url.startswith(SITE) for url in images), images
     images.clear()
+    # Real published Arabic basenames are percent-encoded by the browser.
+    encoded = original.replace('example', '%D9%81%D9%8A%D9%84%D9%85-madden-2026')
+    show(encoded)
+    expect(page.locator('#resultsGrid .missing-art')).to_have_text('Cover test')
+    assert any(url.startswith('https://images.weserv.nl/') and parse_qs(urlsplit(url).query)['url'] == [encoded]
+               for url in images)
+    images.clear()
     # User-provided signed or unfamiliar addresses must never be given to a resizer.
-    for url in [original + '?token=private', 'https://unknown.test/poster.webp',
+    for url in [original + '?token=private', 'https://unknown.test/poster.webp', original.replace('example', 'a%2Fb'),
+                original.replace('example', 'a%5Cb'), original.replace('example', 'a%252Fb'),
                 SITE + 'api/proxy-image?url=https://img.test/photo.jpg', '/artwork/227-poster.jpg']:
         show(url)
         expect(page.locator('#resultsGrid .missing-art')).to_have_text('Cover test')
@@ -326,35 +337,50 @@ def artwork_recovery(browser):
 
 
 def daily_rotation(browser):
-    # A change in punctuation or conflicting provider years should not
-    # schedule two identical headlines.
-    site = Catalogue(browser, different_years=True)
-    page = site.page
-    page.goto(SITE)
-    expect(page.locator('.steps button')).to_have_count(6)
-    providers = Counter()
-    titles = set()
-    for hour in range(24):
-        if hour:
-            previous = page.locator('.feature h1').text_content()
-            page.clock.fast_forward(60 * MINUTE)
-            expect(page.locator('.feature h1')).not_to_have_text(previous)
-        providers[page.locator('.feature .provider-badge').text_content()] += 1
-        titles.add(page.evaluate("movieKey(document.querySelector('.feature h1').textContent)"))
-    assert len(titles) == 24 and sorted(providers.values()) == [4] * 6
-    site.close()
+    for single in (False, True):
+        site = Catalogue(browser, different_years=True)
+        if single:
+            site.down.update(set(LISTINGS) - {'faselhd'})
+        page = site.page
+        # Start 55 minutes before midnight in Cairo, on a device in another time zone.
+        page.clock.set_system_time(datetime(2026, 6, 1, 20, 5, tzinfo=timezone.utc))
+        page.goto(SITE)
+        steps = page.locator('.steps button')
+        expect(steps).to_have_count(2 if single else 7)
+        def lineup():
+            return steps.evaluate_all('buttons => buttons.map(b => b.title)')
+        first = lineup()
+        assert len(first) == len(set(first))
+        page.clock.fast_forward(54 * MINUTE)
+        page.wait_for_function("() => !document.querySelector('[aria-busy=true]')")
+        assert first == lineup()
+        # Cross Cairo midnight without needing to reload the document.
+        page.clock.fast_forward(2 * MINUTE)
+        expect(steps.first).not_to_have_attribute('title', first[0])
+        after = lineup()
+        assert first[1:] != after[1:] and len(set(after)) == len(after)
+        page.reload()
+        expect(steps).to_have_count(len(after))
+        assert after == lineup()
+        page.locator('#navigation [data-view=today]').click()
+        date = page.locator('.day-label')
+        expect(date).to_contain_text('2 June')
+        page.clock.fast_forward(24 * 60 * MINUTE)
+        expect(date).to_contain_text('3 June')
+        expect(page.locator('.pick').first).to_be_visible()
+        site.close()
 
 
 def refresh_and_recover(browser):
     site = Catalogue(browser)
     page = site.page
     page.goto(SITE)
-    expect(page.locator('.steps button')).to_have_count(6)
-    # The same programme must rotate at the next hour even when publishers
-    # haven't added a single new title in the meantime.
-    before = page.locator('.feature .provider-badge').text_content()
+    expect(page.locator('.steps button')).to_have_count(7)
+    # An hourly revalidation must not displace today's headline.
+    before = page.locator('.steps button').first.get_attribute('title')
     page.clock.fast_forward(56 * MINUTE)
-    expect(page.locator('.feature .provider-badge')).not_to_have_text(before)
+    page.wait_for_function("JSON.parse(localStorage.getItem('vortexDiscovery.v2.akwam')).sections.movies.updated * 1000 > Date.now() - 60000")
+    expect(page.locator('.steps button').first).to_have_attribute('title', before)
     assert site.calls == Counter({s: 2 for s in LISTINGS})
     site.down.add('akwam')
     site.partial.add('wecima')
@@ -395,7 +421,7 @@ def refresh_and_recover(browser):
     button.focus()
     site.edition = 'Fourth'
     page.clock.fast_forward(16 * MINUTE)
-    page.wait_for_function("localStorage.getItem('vortexDiscovery.v1.akwam').includes('Fourth')")
+    page.wait_for_function("localStorage.getItem('vortexDiscovery.v2.akwam').includes('Fourth')")
     expect(button).to_be_focused()
     expect(movies).to_contain_text('Third akwam')
     page.locator('#searchInput').focus()
@@ -406,7 +432,59 @@ def refresh_and_recover(browser):
     expect(page.locator('.film-logo')).to_be_visible()
     site.down.clear()
     page.evaluate("window.dispatchEvent(new Event('online'))")
-    expect(page.locator('.steps button')).to_have_count(6)
+    expect(page.locator('.steps button')).to_have_count(7)
+    site.close()
+
+
+def camera_quality(browser):
+    site = Catalogue(browser)
+    page = site.page
+    # Old snapshots lack the original badges and cannot be trusted on upgrade.
+    page.add_init_script("""{
+        const saved = {name:'Saved CAM', type:'movie', source:'akwam', url:'https://akwam.ss/movie/9/test',
+            poster:'https://img.test/cover.jpg'};
+        localStorage.setItem('vortexFavorites', JSON.stringify([saved]));
+        const old = {...saved, name:'Stale unlabelled film'};
+        localStorage.setItem('vortexDiscovery.v1.akwam', JSON.stringify({source:'akwam',
+            sections:{movies:{updated:Date.now()/1000, items:[old]}}}));
+    }""")
+    original = site.listing
+
+    def listing(key):
+        data = original(key)
+        for section in data['sections'].values():
+            rows = section['items']
+            rows[:0] = [dict(rows[1], name='Blocked ' + str(i), **fields) for i, fields in enumerate([
+                {'quality':'CAM'}, {'badges':['HD-TC']}, {'url':'https://akwam.ss/movie/7/Film-HD%20TS'},
+                {'label':'HD.CAMRip'}, {'quality_label':'نسخةHdTs'}, {'video_quality':'HDTC'}])]
+            rows.insert(0, dict(rows[1], name='Blocked [CAM]'))
+        return data
+
+    site.listing = listing
+    page.goto(SITE)
+    expect(page.locator('.steps button')).to_have_count(7)
+    assert site.calls == Counter(LISTINGS)
+    assert page.evaluate("""() => Object.keys(localStorage).filter(k => k.startsWith('vortexDiscovery.v2.'))
+        .every(k => !localStorage.getItem(k).includes('Blocked'))""")
+    for visit in range(2):
+        if visit:
+            page.evaluate("""() => {
+                const key = 'vortexDiscovery.v2.akwam';
+                const cached = JSON.parse(localStorage.getItem(key));
+                cached.sections.movies.items.unshift({...cached.sections.movies.items[0],
+                    name:'Blocked cached movie', quality:'HDTC'});
+                localStorage.setItem(key, JSON.stringify(cached));
+            }""")
+            page.reload()
+            expect(page.locator('.steps button')).to_have_count(7)
+        assert page.evaluate("""() => {
+            const lists = Object.values(discovery.selection()).filter(Array.isArray);
+            return lists.length === 7 && lists.every(list => list.length &&
+                !list.some(card => /Blocked|Stale/.test(card.name)));
+        }""")
+    assert site.calls == Counter(LISTINGS)
+    page.locator('#favoritesBtn').click()
+    expect(page.locator('#favoritesList')).to_contain_text('Saved CAM')
     site.close()
 
 
@@ -426,7 +504,7 @@ def search_isolation(browser):
     page.locator('#searchInput').press('Enter')
     expect(page.locator('.result-item')).to_have_count(1)
     site.release()
-    page.wait_for_function("localStorage.getItem('vortexDiscovery.v1.akwam') !== null")
+    page.wait_for_function("localStorage.getItem('vortexDiscovery.v2.akwam') !== null")
     page.clock.fast_forward(20 * MINUTE)
     expect(page.locator('#discover')).to_be_hidden()
     expect(page.locator('.result-item')).to_contain_text('Search match')
@@ -444,7 +522,7 @@ def shared_title(browser):
     expect(page.locator('.unavailable')).to_be_visible()
     assert not site.calls and [r.path for r in site.details] == ['/api/faselhd/post/234']
     page.keyboard.press('Escape')
-    expect(page.locator('.steps button')).to_have_count(6)
+    expect(page.locator('.steps button')).to_have_count(7)
     assert site.calls == Counter(LISTINGS)
     site.close()
 
@@ -459,6 +537,7 @@ def run():
         artwork_recovery(browser)
         daily_rotation(browser)
         refresh_and_recover(browser)
+        camera_quality(browser)
         search_isolation(browser)
         shared_title(browser)
         browser.close()

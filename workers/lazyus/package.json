@@ -1,0 +1,25 @@
+{
+  "name": "lazyus",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stage": "python3 prepare.py",
+    "dev": "npm run stage && cf dev",
+    "build": "npm run stage && cf build && python3 pages.py",
+    "test": "npm run build && node --test test/worker.mjs test/redirect.mjs && python3 test/browse.py && python3 test/ui.py && python3 test/media.py",
+    "deploy": "npm run stage && cf build && python3 pages.py --deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.2.3",
+    "cf": "1.4.0",
+    "miniflare": "5.20261217.1",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite-plus": "1.10.0"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000"
+  },
+  "engines": {
+    "node": "^22.19.0 || ^24.11.0 || >=26.0.0"
+  }
+}

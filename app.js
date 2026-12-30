@@ -3,8 +3,11 @@
 // ============================================================
 const state = {
     results:       [],
+    refreshSearchText: null,
+    sessionLibrary: false,
     groups:        new Map(),
     view:          'home',
+    browseFilters: {},
     query:         '',
     provider:      'all',
     currentUrl:    '',
@@ -97,6 +100,8 @@ function setSkeletons(show) {
 
 const sourceLabels = Object.fromEntries([...dom.providerOpts].map(opt => [opt.dataset.value, opt.textContent]));
 const allPicks = Object.values(catalog).flat();
+const offlinePicks = Object.fromEntries(Object.entries(catalog).map(([key, items]) =>
+    [key, items.filter(isDiscoveryPick)]));
 const wecimaSites = ['mywecima1.homes', 'wemycima1.living', 'mywecima1.cam',
     'myweciima.cam', 'wemycima1.cam', 'myweecima.boats', 'wemycimaa.lifestyle',
     'myweecima.site', 'wemycimaa.pics'];
@@ -139,7 +144,7 @@ function applyResultFilters() {
     if (focused && document.activeElement !== focused) focused.focus({preventScroll:true});
     dom.noMatches.hidden = !shells.length || visible > 0;
     if (!dom.noMatches.hidden) {
-        dom.noMatches.innerHTML = '<p>No results of this type.</p><button class="btn-secondary">Show all types</button>';
+        dom.noMatches.innerHTML = `<p>${tr('No results of this type.','مفيش نتائج من النوع ده.')}</p><button class="btn-secondary">${tr('Show all types','عرض كل الأنواع')}</button>`;
         dom.noMatches.querySelector('button').onclick = () => {
             dom.filterType.value = 'all';
             applyResultFilters();
@@ -157,8 +162,15 @@ function updateFavBadge() {
         dom.favCountBadge.hidden = count === 0;
     }
     if (dom.drawerCountLabel) {
-        dom.drawerCountLabel.textContent = `${count} saved`;
+        dom.drawerCountLabel.textContent = tr(`${count} saved`, `${count} محفوظ`);
     }
+}
+
+function updatePageTitle() {
+    const name = dom.brandName.textContent;
+    const title = state.view === 'home' ? tr('Movies & series','أفلام ومسلسلات') : pageName(state.view);
+    document.title = name + ' · ' + title;
+    document.getElementById('donationTitle').textContent = tr('Support ', 'ادعم ') + name;
 }
 
 function updateBranding() {
@@ -167,13 +179,10 @@ function updateBranding() {
     if (host.includes('lazyus')) name = 'Lazyus';
     else if (host.includes('zilos')) name = 'Zilos';
     if (dom.brandName) dom.brandName.innerText = name;
-    if (dom.pageTitle) dom.pageTitle.innerText = `${name} · Movies & series`;
-    document.getElementById('donationTitle').textContent = `Support ${name}`;
+    document.querySelector('.footer-brand').textContent = name;
+    updatePageTitle();
     state.storageKey = `${name.toLowerCase()}Favorites`;
-    try {
-        const saved = JSON.parse(localStorage.getItem(state.storageKey));
-        state.favorites = Array.isArray(saved) ? saved.filter(item => item?.url && item.name) : [];
-    } catch { state.favorites = []; }
+    readFavorites();
     updateFavBadge();
 }
 updateBranding();
@@ -312,12 +321,12 @@ function needsHostPage(url) {
     return /(^|\.)voe\.sx$/i.test(new URL(url).hostname) || new URL(url).hostname === 'egybestvid.com';
 }
 
-function renderPlayerFrame(id, url, title, referer, serverName = 'Selected server', nativeFile = false) {
+function renderPlayerFrame(id, url, title, referer, serverName = tr('Selected server','الخادم المحدد'), nativeFile = false) {
     const direct = nativeFile || prefersDirect(url);
     const src = direct ? 'about:blank' : url;
     const subText = direct
-        ? 'Preparing video…'
-        : 'Connecting to player…';
+        ? tr('Preparing video…','جارٍ تجهيز الفيديو…')
+        : tr('Connecting to player…','جارٍ الاتصال بالمشغّل…');
     return `<div class="embed-frame-wrap">
         <div class="embed-frame-stage">
             <div class="player-standby" aria-hidden="true">
@@ -333,10 +342,10 @@ function renderPlayerFrame(id, url, title, referer, serverName = 'Selected serve
         </div>
         <div class="player-resolve-tools">
             <button type="button" class="btn-secondary btn-sm player-resolve-btn"
-                data-frame-id="${escapeHtml(id)}" data-src="${escapeHtml(url)}" data-referer="${escapeHtml(referer)}">Play direct</button>
-            <button type="button" class="btn-secondary btn-sm player-download-btn">Download video</button>
+                data-frame-id="${escapeHtml(id)}" data-src="${escapeHtml(url)}" data-referer="${escapeHtml(referer)}">${tr('Play direct','تشغيل مباشر')}</button>
+            <button type="button" class="btn-secondary btn-sm player-download-btn">${tr('Download video','تحميل الفيديو')}</button>
             <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"
-                class="btn-secondary btn-sm player-open-link">Open host ↗</a>
+                class="btn-secondary btn-sm player-open-link">${tr('Open host ↗','فتح المصدر ↗')}</a>
             <span class="player-resolve-status" role="status"></span>
         </div>
     </div>`;
@@ -383,7 +392,7 @@ function directFilePicker(wrap, servers, selected, select) {
     let host;
     if (mirrors.length) {
         const label = document.createElement('label');
-        label.textContent = 'Server';
+        label.textContent = tr('Server','الخادم');
         host = document.createElement('select');
         host.id = 'videoServer';
         host.add(new Option('Direct', ''));
@@ -429,11 +438,15 @@ function adaptiveQualities(wrap, video, Hls) {
         if (heights.length < 2) return;
         const tools = wrap.querySelector('.player-resolve-tools');
         tools.querySelector('.playback-picker')?.remove();
-        const picker = qualityPicker(tools, 'Playback quality', ['Auto', ...heights.map(n => n + 'p')], value => {
+        const picker = qualityPicker(tools, tr('Playback quality','جودة التشغيل'), [tr('Auto','تلقائي'), ...heights.map(n => n + 'p')], value => {
             wrap._selectedHeight = parseInt(value, 10) || 0;
             hls.nextLevel = wrap._selectedHeight ? hls.levels.findIndex(level => level.height === wrap._selectedHeight) : -1;
         });
         if (wrap._selectedHeight) picker.value = wrap._selectedHeight + 'p';
+        video._controls?.setQuality([...picker.options], picker.value, value => {
+            picker.value = value;
+            picker.onchange();
+        });
     });
 }
 
@@ -519,7 +532,7 @@ function renderWatchPanel(source, item, data) {
         const buttons = row.querySelectorAll('.server-btn');
         const qualities = [...new Set(servers.map(server => server.quality))]
             .sort((a, b) => (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0));
-        const edition = qualities.filter(Boolean).length > 1 && qualityPicker(row, 'Server quality', qualities,
+        const edition = qualities.filter(Boolean).length > 1 && qualityPicker(row, tr('Server quality','جودة الخادم'), qualities,
             value => select(servers.findIndex(server => server.quality === value)));
         markSelection = () => {
             const index = selected;
@@ -539,7 +552,7 @@ function renderWatchPanel(source, item, data) {
         wrap._nextServer = () => select((selected + 1) % servers.length);
         const next = document.createElement('button');
         next.className = 'btn-secondary btn-sm next-server';
-        next.textContent = 'Next server';
+        next.textContent = tr('Next server','الخادم التالي');
         next.onclick = wrap._nextServer;
         if (picker) row.append(next);
         else wrap.querySelector('.player-resolve-tools').prepend(next);
@@ -637,6 +650,8 @@ function prefersDirect(url) {
 function teardownPlayerVideo(video) {
     if (!video) return;
     video._tearingDown = true;
+    video._controls?.destroy();
+    video._controls = null;
     clearTimeout(video._playbackTimer);
     clearTimeout(video._slowTimer);
     clearTimeout(video._reconnectTimer);
@@ -696,7 +711,7 @@ function switchPlayerServer(wrap, {name, url}, automatic = false, fallback = nul
     wrap.querySelector('.player-standby').hidden = false;
     wrap.querySelector('.player-standby-title').textContent = name;
     wrap.querySelector('.player-standby-sub').textContent = direct
-        ? 'Preparing video…' : 'Connecting to player…';
+        ? tr('Preparing video…','جارٍ تجهيز الفيديو…') : tr('Connecting to player…','جارٍ الاتصال بالمشغّل…');
     const open = wrap.querySelector('.player-open-link');
     open.hidden = false;
     open.href = url;
@@ -706,7 +721,7 @@ function switchPlayerServer(wrap, {name, url}, automatic = false, fallback = nul
     play.dataset.src = url;
     play.disabled = false;
     play.hidden = false;
-    play.textContent = 'Play direct';
+    play.textContent = tr('Play direct','تشغيل مباشر');
     if (prefersDirect(url)) window.vortexResolvePlayerStream(play, false, automatic, fallback);
 }
 
@@ -744,17 +759,17 @@ function loadHlsLibrary() {
 async function requestVideoDownload(path, status, wrap, title = dom.modalTitle.textContent.trim()) {
     const url = Downloads.fileLink(path, title, wrap._selectedHeight);
     if (new URL(url).pathname === '/api/akwam-stream') {
-        status.textContent = 'Preparing download…';
+        status.textContent = tr('Preparing download…','جارٍ تجهيز التحميل…');
         await Promise.race([Downloads.prepareAkwam(), new Promise(resolve => setTimeout(resolve, 1800))]);
     }
     const target = document.createElement('iframe');
     target.hidden = true;
-    target.title = 'Video download';
+    target.title = tr('Video download','تحميل الفيديو');
     target.setAttribute('sandbox', 'allow-same-origin allow-downloads');
     target.onload = () => {
         if (!target.contentDocument || target.contentWindow.location.href === 'about:blank') return;
         if (wrap._downloadFrame === target) {
-            let message = 'Download failed. Try another server.';
+            let message = tr('Download failed. Try another server.','فشل التحميل. جرّب خادم تاني.');
             try {
                 const data = JSON.parse(target.contentDocument.body.innerText);
                 if (typeof data.detail === 'string') message = data.detail;
@@ -772,7 +787,7 @@ async function requestVideoDownload(path, status, wrap, title = dom.modalTitle.t
     wrap._downloadFrame = target;
     target.src = url;
     document.body.append(target);
-    status.textContent = 'Download requested. Check your browser’s downloads.';
+    status.textContent = tr('Download requested. Check your browser’s downloads.','تم طلب التحميل. راجع التنزيلات في المتصفح.');
     setTimeout(() => target.remove(), 120000);
 }
 
@@ -922,8 +937,8 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         wrap.querySelector('.player-standby').hidden = false;
         wrap.querySelector('.player-open-link').hidden = false;
     }
-    status.textContent = downloadOnly ? 'Preparing download…' :
-        fallback ? 'Switching to server fallback…' : 'Connecting to the player…';
+    status.textContent = downloadOnly ? tr('Preparing download…','جارٍ تجهيز التحميل…') :
+        fallback ? tr('Switching to server fallback…','جارٍ تجربة الخادم البديل…') : tr('Connecting to the player…','جارٍ الاتصال بالمشغّل…');
     let cleanupDirect = null;
     let started = false;
     const recover = message => {
@@ -936,7 +951,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             if (initial && !started && wrap._autoAdvance && wrap._tryNextServer?.()) return;
             frame.src = 'about:blank';
             button.hidden = false;
-            button.textContent = 'Retry playback';
+            button.textContent = tr('Retry playback','إعادة محاولة التشغيل');
             status.textContent = '';
             wrap.querySelector('.player-standby').hidden = true;
             const recovery = document.createElement('div');
@@ -944,17 +959,17 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             const note = document.createElement('p');
             note.setAttribute('role', 'status');
             const host = new URL(embedUrl).hostname === 'egybestvid.com' ? 'EgyBestVid' : 'Voe';
-            note.textContent = host + ' couldn’t play this video here.';
+            note.textContent = host + tr(' couldn’t play this video here.',' تعذّر عليه تشغيل الفيديو هنا.');
             const open = wrap.querySelector('.player-open-link');
             const link = open.cloneNode(false);
             open.hidden = true;
             link.className = 'btn-primary';
-            link.textContent = 'Open ' + host + ' ↗';
+            link.textContent = tr('Open ','فتح ') + host + ' ↗';
             recovery.append(note, link);
             if (wrap._nextServer) {
                 const retry = document.createElement('button');
                 retry.className = 'btn-secondary';
-                retry.textContent = 'Try next server';
+                retry.textContent = tr('Try next server','تجربة الخادم التالي');
                 retry.onclick = wrap._nextServer;
                 recovery.append(retry);
             }
@@ -965,23 +980,23 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         // a stream that has started, a download or a user's explicit selection.
         if (initial && !started && wrap._tryNextServer?.()) return;
         button.hidden = false;
-        button.textContent = 'Retry direct';
+        button.textContent = tr('Retry direct','إعادة التشغيل المباشر');
         const lower = wrap.querySelector('.lower-quality');
         if (lower) lower.hidden = false;
         if (!wrap._filePath && !isMediaFile(embedUrl) && !isFaselPlayer(embedUrl)) {
             frame.style.display = '';
             if (frame.getAttribute('src') === 'about:blank') frame.src = embedUrl;
-            status.textContent = 'Using the host player. Press play in the video.';
+            status.textContent = tr('Using the host player. Press play in the video.','اضغط على تشغيل في مشغّل المصدر.');
             return;
         }
         const sub = wrap.querySelector('.player-standby-sub');
-        if (sub) sub.textContent = 'Try another server or quality.';
+        if (sub) sub.textContent = tr('Try another server or quality.','جرّب خادم أو جودة تانية.');
         status.textContent = message;
     };
     const quickFallback = initial && (wrap._autoAdvance || wrap._nextServer) && (hasNativePlayer(embedUrl) ||
         (wrap._autoAdvance && needsHostPage(embedUrl)) || /(^|\.)vidmoly\./i.test(new URL(embedUrl).hostname));
     const faselPlayer = isFaselPlayer(embedUrl);
-    if (faselPlayer && !downloadOnly && !fallback) status.textContent = 'Checking the FaselHD stream…';
+    if (faselPlayer && !downloadOnly && !fallback) status.textContent = tr('Checking the FaselHD stream…','جارٍ فحص الفيديو على FaselHD…');
     const browserPlayer = faselPlayer || isStreamtapePlayer(embedUrl);
     const mirrorTime = initial && !fallback && wrap._mirrorDeadline ? Math.max(1, wrap._mirrorDeadline - performance.now()) : 0;
     const resolveTimeout = browserPlayer ? 28000 : wrap._filePath || quickFallback ? 9000 : 35000;
@@ -1026,6 +1041,9 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         frame.style.display = 'none';
         frame.src = 'about:blank';
         frame.insertAdjacentElement('afterend', video);
+        if (typeof PlayerControls !== 'undefined') {
+            PlayerControls.attach(video, {title:dom.modalTitle.textContent});
+        }
 
         let resumeAt = fallback?.position ?? wrap._resumeAt ?? 0;
         let position = resumeAt;
@@ -1076,7 +1094,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             video.dataset.delivery = mode;
             if (started) status.textContent = delivery();
         };
-        status.textContent = direct ? 'Connecting directly…' : 'Starting server fallback…';
+        status.textContent = direct ? tr('Connecting directly…','جارٍ الاتصال المباشر…') : tr('Starting server fallback…','جارٍ الاتصال بخادم بديل…');
         // A long MP4 can still be fetching its index at this point. Offer the
         // smaller edition without interrupting a quality the viewer chose.
         const suggestLowerQuality = () => {
@@ -1110,7 +1128,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             clearTimeout(video._playbackTimer);
             reconnected = true;
             resumeAt = video.currentTime || position;
-            status.textContent = 'Reconnecting to Akwam…';
+            status.textContent = tr('Reconnecting to Akwam…','جارٍ إعادة الاتصال بأكوام…');
             video._reconnectTimer = setTimeout(() => {
                 video._reconnectTimer = null;
                 if (video._tearingDown || !video.isConnected) return;
@@ -1126,7 +1144,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             clearTimeout(video._playbackTimer);
             const remaining = mirrorTime && !started ? Math.max(1, wrap._mirrorDeadline - performance.now()) : 0;
             video._playbackTimer = setTimeout(() => reconnect('Playback timed out'), remaining || (direct ? 9000 : 30000));
-            if (performance.now() - start > 8000) status.textContent = 'Buffering video…';
+            if (performance.now() - start > 8000) status.textContent = tr('Buffering video…','جارٍ تحميل الفيديو…');
         };
         video.addEventListener('progress', checkProgress);
         checkProgress();
@@ -1153,7 +1171,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
         });
         video.addEventListener('waiting', () => {
             if (started && !video._tearingDown) {
-                status.textContent = 'Buffering video…';
+                status.textContent = tr('Buffering video…','جارٍ تحميل الفيديو…');
                 suggestLowerQuality();
                 if ((direct || wrap._filePath) && !video.paused) checkProgress();
             }
@@ -1166,7 +1184,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
             status.textContent = delivery();
             if (paused || !video.paused) return;
             video.play().catch(() => {
-                if (!video._tearingDown) status.textContent = 'Press play to start.';
+                if (!video._tearingDown) status.textContent = tr('Press play to start.','اضغط على تشغيل للبدء.');
             });
         }, { once: true });
         video.addEventListener('error', () => reconnect('Playback failed'));
@@ -1224,7 +1242,7 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
     } catch (error) {
         if (wrap[slot] !== controller) return;
         const message = error.name === 'AbortError' ? 'Host resolution timed out' : (error.message || 'Direct playback failed');
-        if (downloadOnly) status.textContent = 'Download unavailable. Check the other file options.';
+        if (downloadOnly) status.textContent = tr('Download unavailable. Check the other file options.','التحميل مش متاح. جرّب ملف تاني.');
         else if (cleanupDirect) cleanupDirect(message);
         else recover(message);
     } finally {
@@ -1238,18 +1256,27 @@ window.vortexResolvePlayerStream = async function(button, downloadOnly = false, 
 };
 
 const offlineFeatures = [
-    ['2h 47m', 'Sci-Fi', 'Adventure', 'Paul Atreides joins Chani and the Fremen to take back Arrakis. To save the people he loves, he must face the future he fears.'],
-    ['2h 57m', 'Crime', 'Thriller', 'A trail of riddles takes Batman deep into Gotham’s criminal underworld and leads him back to his own family.'],
-    ['2h 49m', 'Sci-Fi', 'Drama', 'With Earth running out of food, a former pilot leaves his children behind to search for a home beyond our solar system.'],
-    ['3h 1m', 'Drama', 'History', 'J. Robert Oppenheimer gathers a team in the New Mexico desert to build the atomic bomb. Years later, he must answer for the choices he made there.']
-].map(([duration, genre, subgenre, summary], i) =>
-    ({...catalog.movies[i], duration, genres:[genre, subgenre], summary}));
+    [167, ['Sci-Fi', 'Adventure'], ['خيال علمي','مغامرة'],
+        'Paul Atreides joins Chani and the Fremen to take back Arrakis. To save the people he loves, he must face the future he fears.',
+        'يتّحد بول أتريدس مع تشاني وشعب الفريمن لاستعادة أراكيس. ولإنقاذ من يحب، عليه أن يواجه المستقبل الذي يخشاه.'],
+    [177, ['Crime', 'Thriller'], ['جريمة','إثارة'],
+        'A trail of riddles takes Batman deep into Gotham’s criminal underworld and leads him back to his own family.',
+        'تقود سلسلة من الألغاز باتمان إلى أعماق عالم الجريمة في غوثام، حيث يكتشف أسرارًا تتعلق بعائلته.'],
+    [169, ['Sci-Fi', 'Drama'], ['خيال علمي','دراما'],
+        'With Earth running out of food, a former pilot leaves his children behind to search for a home beyond our solar system.',
+        'مع تناقص الغذاء على الأرض، يترك طيّار سابق طفليه وينطلق في رحلة عبر الفضاء بحثًا عن موطن جديد للبشرية.'],
+    [181, ['Drama', 'History'], ['دراما','تاريخي'],
+        'J. Robert Oppenheimer gathers a team in the New Mexico desert to build the atomic bomb. Years later, he must answer for the choices he made there.',
+        'يجمع روبرت أوبنهايمر فريقًا في صحراء نيو مكسيكو لبناء القنبلة الذرية. بعد سنوات، يواجه عواقب قراراته.']
+].map(([runtime, genres, arGenres, summary, arSummary], i) =>
+    ({...catalog.movies[i], runtime, genres, arGenres, summary, arSummary})).filter(isDiscoveryPick);
+
 let chosenFeature;
 
 // Only known public, unsigned image paths can use the external image cache.
 // No arbitrary hosts, query strings, credentials or page referrers.
 const publicCovers = {
-    'faselhd.online': /^\/public\/upload\/cover\/[\w.-]+$/,
+    'faselhd.online': /^\/public\/upload\/cover\/[\p{L}\p{M}\p{N}_.-]+$/u,
     'mywecima1.homes': /^\/uploads\/thumbs\/[\w.-]+$/,
     'wemycima1.living': /^\/uploads\/thumbs\/[\w.-]+$/,
     'w13.royal-drama.com': /^\/uploads\/thumbs\/[\w.-]+$/,
@@ -1259,6 +1286,17 @@ const publicCovers = {
     'egydead.ca': /^\/storage\/title-posters\/[\w.-]+$/,
 };
 const slowArtworkHosts = new Map();
+
+function publicCover(host, path) {
+    if (!Object.hasOwn(publicCovers, host)) return false;
+    // Check the decoded filename, but never decode separators, signed queries
+    // or a second layer of escapes into a URL for the external image cache.
+    if (host === 'faselhd.online') {
+        if (/%(?:2f|5c|25)/i.test(path)) return false;
+        try { path = decodeURIComponent(path); } catch { return false; }
+    }
+    return publicCovers[host].test(path) && /\.(?:jpe?g|webp|png|avif)$/i.test(path);
+}
 
 function preferResized(host) {
     if (!slowArtworkHosts.has(host)) {
@@ -1274,15 +1312,16 @@ function artworkSources(urls, banner) {
     for (const raw of urls) {
         const remote = remoteMediaUrl(raw);
         if (!remote) continue;
+        if (typeof packagedArtwork !== 'undefined' && Object.hasOwn(packagedArtwork, remote)) {
+            sources.set(packagedArtwork[remote], {host:location.host, cached:false});
+        }
         const url = new URL(remote);
         if (url.protocol === 'http:') url.protocol = 'https:';
         if (url.origin === location.origin) continue;
         const host = url.host;
         const catalogueArt = host === 'images.metahub.space' &&
             /^\/(?:poster|background|logo)\/medium\/tt\d{7,10}\/img$/.test(url.pathname);
-        const publicImage = !url.search && !url.hash && (catalogueArt ||
-            (Object.prototype.hasOwnProperty.call(publicCovers, host) && publicCovers[host].test(url.pathname) &&
-             /\.(?:jpe?g|webp|png|avif)$/i.test(url.pathname)));
+        const publicImage = !url.search && !url.hash && (catalogueArt || publicCover(host, url.pathname));
         if (publicImage && host === 'img-akwam.dl365s.com' && (banner || devicePixelRatio > 1) &&
                 !navigator.connection?.saveData) {
             url.pathname = url.pathname.replace('/thumb/178x260/', banner ? '/thumb/534x780/' : '/thumb/356x520/');
@@ -1433,121 +1472,16 @@ function artworkBackground(img) {
     return canvas;
 }
 
-function featureArt(hero, item) {
-    const container = hero.querySelector('.backdrop');
-    container.replaceChildren();
-    container.classList.remove('portrait');
-    loadArtwork(container, [item.backdrop, item.poster], img => {
-        if (img.naturalWidth < img.naturalHeight * 1.25) {
-            container.classList.add('portrait');
-            img.className = 'feature-cover';
-            container.append(artworkBackground(img));
-        }
-        container.append(img);
-    }, () => container.replaceChildren(), true);
-}
 
-function featureBanner(featured) {
-    const hero = document.createElement('section');
-    hero.className = 'feature';
-    hero.setAttribute('aria-label', 'Featured movies');
-    hero.setAttribute('aria-roledescription', 'carousel');
-    hero.innerHTML = `<div class="backdrop"></div>
-        <div class="container feature-inner">
-            <div class="feature-text" aria-live="polite" aria-atomic="true"></div>
-            <div class="feature-controls">
-                <button class="arrow" aria-label="Previous featured movie">${icon('back')}</button>
-                <div class="steps"></div>
-                <button class="arrow" aria-label="Next featured movie">${icon('next')}</button>
-            </div>
-        </div>`;
-    const content = hero.querySelector('.feature-text');
-    let current = 0;
-    const dots = featured.map((item, i) => {
-        const button = document.createElement('button');
-        button.setAttribute('aria-label', 'Show ' + titleMeta(item).title);
-        button.onclick = () => show(i);
-        hero.querySelector('.steps').append(button);
-        return button;
-    });
-    function show(index) {
-        const i = current = (index + featured.length) % featured.length;
-        const item = featured[i];
-        chosenFeature = {url:item.url, hour:Math.floor(Date.now() / 3600000)};
-        const {title, year} = titleMeta(item);
-        const minutes = Number(item.runtime);
-        const duration = item.duration || (minutes > 0 ?
-            [minutes >= 60 && Math.floor(minutes / 60) + 'h', minutes % 60 && (minutes % 60) + 'm'].filter(Boolean).join(' ') : '');
-        const genres = Array.isArray(item.genres) ? item.genres : [];
-        const meta = [year, duration, ...genres, /مدبلج/.test(item.name) && 'Dubbed']
-            .filter(Boolean).map(s => `<span>${escapeHtml(s)}</span>`).join('');
-        const offline = featured === offlineFeatures;
-        hero.dataset.feature = offline ? i : 'live';
-        featureArt(hero, item);
-        content.innerHTML = `<h1 dir="auto">${escapeHtml(title)}</h1>
-            <div class="film-meta">${meta}<span class="provider-badge">${escapeHtml(sourceLabels[item.source])}</span></div>
-            ${item.summary ? '<p dir="auto">' + escapeHtml(item.summary) + '</p>' : ''}
-            <div class="feature-actions"><button class="btn-primary">${icon('play')}Watch now</button></div>`;
-        if (offline) {
-            const heading = content.querySelector('h1');
-            loadArtwork(heading, [item.logo], img => {
-                img.className = 'film-logo';
-                img.alt = title;
-                heading.replaceChildren(img);
-            }, () => { heading.textContent = title; });
-        }
-        content.querySelector('.btn-primary').onclick = () => handleItemClick(item, item.type, offline ? 'auto' : true);
-        content.querySelector('.feature-actions').append(saveButton(item, true));
-        dots.forEach((button, idx) => button.setAttribute('aria-pressed', String(idx === i)));
-    }
-    const [prev, next] = hero.querySelectorAll('.arrow');
-    hero.querySelector('.feature-controls').hidden = featured.length < 2;
-    prev.onclick = () => show(current - 1);
-    next.onclick = () => show(current + 1);
-    let start;
-    hero.ontouchstart = event => { start = event.touches[0]; };
-    hero.ontouchend = event => {
-        if (!start || event.target.closest('button')) return;
-        const dx = event.changedTouches[0].clientX - start.clientX;
-        const dy = event.changedTouches[0].clientY - start.clientY;
-        if (Math.abs(dx) > Math.max(50, Math.abs(dy) * 1.75)) show(current - Math.sign(dx));
-    };
-    // A late provider can add more slides without changing the one on screen.
-    const keep = chosenFeature?.hour === Math.floor(Date.now() / 3600000);
-    show(keep ? Math.max(0, featured.findIndex(item => item.url === chosenFeature.url)) : 0);
-    return hero;
-}
 
-function rail(heading, items, view) {
-    const section = document.createElement('section');
-    section.className = 'rail-section';
-    section.dataset.section = view;
-    section.setAttribute('aria-label', heading);
-    section.innerHTML = `<div class="rail-head"><h2>${heading}</h2>
-        <div class="rail-controls">
-            <a href="/?view=${view}" data-view="${view}">View all</a>
-            <button class="arrow" aria-label="Previous ${heading}">${icon('back')}</button>
-            <button class="arrow" aria-label="More ${heading}">${icon('next')}</button>
-        </div></div><div class="rail"></div>`;
-    const strip = section.querySelector('.rail');
-    items.forEach((item, index) => strip.append(titleCard(item, 'pick', index)));
-    const [prev, next] = section.querySelectorAll('button.arrow');
-    const refresh = () => {
-        prev.disabled = strip.scrollLeft < 2;
-        next.disabled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 2;
-    };
-    prev.onclick = () => strip.scrollBy({left:-strip.clientWidth});
-    next.onclick = () => strip.scrollBy({left:strip.clientWidth});
-    strip.onscroll = refresh;
-    if (window.ResizeObserver) railObserver.observe(strip);
-    requestAnimationFrame(refresh);
-    return section;
-}
 const railObserver = window.ResizeObserver ? new ResizeObserver(entries => entries.forEach(entry => entry.target.onscroll())) : null;
 
 function setView(view) {
     state.view = view;
-    if (view === 'search') discovery.setActive(false);
+    state.browseFilters = {};
+    document.body.dataset.view = view;
+    updatePageTitle();
+    if (view === 'search' || view === 'library') discovery.setActive(false);
     dom.discover.hidden = view === 'search';
     dom.results.hidden = !dom.discover.hidden;
     railObserver?.disconnect();
@@ -1563,6 +1497,7 @@ function setView(view) {
     dom.filterType.value = 'all';
     dom.searchStatus.replaceChildren();
     state.results = [];
+    state.refreshSearchText = null;
     state.groups.clear();
     closeMenus();
     syncClearBtn();
@@ -1574,11 +1509,15 @@ let displayedPicks, deferredPicks = false;
 function renderDiscovery() {
     const view = state.view;
     if (view === 'search') return;
-    const feed = discovery.selection();
-    const signature = JSON.stringify(view === 'home' || !feed ? feed : feed[view === 'egypt' ? 'arabic' : view]);
+    const library = view === 'library';
+    const feed = library ? null : discovery.selection();
+    const items = library ? state.favorites.slice().reverse() : !feed ? null :
+        {movies:feed.movies, series:feed.series, egypt:feed.arabic}[view];
+    // Successful revalidation alone should never reset the visible artwork.
+    const signature = JSON.stringify([view, isArabic, Boolean(feed?.updated),
+        items || (feed && {...feed, updated:undefined})]);
     if (displayedPicks === signature && dom.discover.childElementCount) return;
-    // Let navigation keep working as more providers arrive. A focused title
-    // or a dialog's return target must stay in place until the viewer moves on.
+    // A focused title or a dialog's return target stays put during refreshes.
     const navigation = document.activeElement?.closest('.feature-controls button, .rail-controls .arrow');
     if (dom.discover.childElementCount && (document.body.classList.contains('is-locked') ||
             (!navigation && dom.discover.contains(document.activeElement)))) {
@@ -1591,37 +1530,41 @@ function renderDiscovery() {
         [strip.parentElement.dataset.section, strip.scrollLeft]));
     railObserver?.disconnect();
     dom.discover.replaceChildren();
-    dom.discover.setAttribute('aria-busy', String(!feed));
+    dom.discover.setAttribute('aria-busy', String(!feed && !library));
     const section = document.createElement('div');
     section.className = 'container collections';
-    if (!feed) {
-        if (view === 'home') dom.discover.innerHTML = '<div class="feature-inner feature-loading"></div>';
-        section.innerHTML = '<p class="listing-note" role="status">Loading picks…</p><div class="grid" aria-hidden="true">' +
-            '<div class="skeleton"></div>'.repeat(6) + '</div>';
+    if (view === 'home') {
+        const featured = highlights(feed);
+        if (featured.length) dom.discover.append(featureBanner(featured, feed?.day ?? cairoDay()));
+    }
+    if (library) {
+        cataloguePage(section, view, items);
+    } else if (!feed) {
+        section.innerHTML = `<p class="listing-note" role="status">${tr('Loading picks…','جارٍ تحميل الاختيارات…')}</p>
+            <div class="grid" aria-hidden="true">${'<div class="skeleton"></div>'.repeat(6)}</div>`;
     } else {
-        const localTitle = feed.arabic.length ? 'Arabic cinema' : 'Egyptian cinema';
-        const items = {movies:feed.movies, series:feed.series, egypt:feed.arabic}[view];
-        if (view === 'home' ? feed.offline : !items.length) {
-            section.innerHTML = '<p class="listing-note" role="status">Showing offline picks. We’ll check for new titles again shortly.</p>';
+        if (feed.offline || (items && !items.length)) {
+            section.innerHTML = `<p class="listing-note" role="status">${tr('Showing offline picks. We’ll check for new titles shortly.',
+                'نعرض اختيارات محفوظة وسنحاول تحديثها قريبًا.')}</p>`;
         }
         if (view === 'home') {
-            dom.discover.append(featureBanner(feed.featured.length ? feed.featured : offlineFeatures));
-            if (feed.picks.length || !feed.movies.length) {
-                section.append(rail('Movie picks', feed.picks.length ? feed.picks : catalog.movies, 'movies'));
-            }
-            section.append(rail('Series picks', feed.shows.length ? feed.shows : catalog.series, 'series'));
-            if (feed.local.length || !feed.arabic.length) {
-                section.append(rail(localTitle, feed.local.length ? feed.local : catalog.egypt, 'egypt'));
-            }
+            const films = feed.movies.length ? feed.picks : rotate(offlinePicks.movies, feed.day);
+            const series = feed.shows.length ? feed.shows : rotate(offlinePicks.series, feed.day);
+            const arabic = feed.arabic.length ? feed.local : rotate(offlinePicks.egypt, feed.day);
+            if (films.length) section.append(rail(tr('Movies to watch','أفلام نرشّحها لك'), films, 'movies'));
+            section.append(rail(tr('Series to explore','مسلسلات مميّزة'), series, 'series'));
+            if (arabic.length) section.append(rail(pageName('egypt'), arabic, 'egypt'));
+        } else if (view === 'today') {
+            cataloguePage(section, view, todayTitles(feed));
         } else {
-            const title = {movies:'Movies', series:'Series', egypt:localTitle}[view];
-            const fallback = view === 'movies' ? [...catalog.movies, ...catalog.egypt] : catalog[view];
-            const grid = document.createElement('div');
-            grid.className = 'grid';
-            (items.length ? items : fallback).forEach((item, index) => grid.append(titleCard(item, 'pick', index)));
-            const heading = document.createElement('h1');
-            heading.textContent = title;
-            section.append(heading, grid);
+            const fallback = view === 'movies' ? [...offlinePicks.movies, ...offlinePicks.egypt] : offlinePicks[view];
+            cataloguePage(section, view, items.length ? items : fallback);
+        }
+        if (!feed.offline && !feed.updated) {
+            const message = document.createElement('p');
+            message.className = 'listing-note';
+            message.textContent = tr('Showing saved listings while the catalogues refresh.', 'نعرض قوائم محفوظة لحين تحديث المصادر.');
+            section.append(message);
         }
     }
     dom.discover.append(section);
@@ -1637,6 +1580,7 @@ function renderDiscovery() {
         next?.focus({preventScroll:true});
     }
 }
+
 document.addEventListener('focusout', () => {
     if (deferredPicks) requestAnimationFrame(renderDiscovery);
 });
@@ -1648,7 +1592,7 @@ function browse(view = 'home', push = true) {
     setView(view);
     showLoading(false);
     setSkeletons(false);
-    discovery.setActive(true);
+    if (view !== 'library') discovery.setActive(true);
     renderDiscovery();
     if (push) rememberView(view === 'home' ? {} : {view});
 }
@@ -1669,7 +1613,7 @@ function restoreView() {
         dom.searchInput.value = query;
         doSearch(false);
     } else {
-        browse(Object.hasOwn(catalog, view) ? view : 'home', false);
+        browse(Object.hasOwn(browseLabels, view) && view !== 'search' ? view : 'home', false);
     }
 }
 
@@ -1683,7 +1627,7 @@ function showRecent() {
     const terms = loadRecentSearches();
     if (!terms.length || dom.searchInput.value) return;
     dom.recent.hidden = false;
-    dom.recent.innerHTML = '<div><strong>Recent searches</strong><button type="button">Clear</button></div>';
+    dom.recent.innerHTML = `<div><strong>${tr('Recent searches','عمليات البحث الأخيرة')}</strong><button type="button">${tr('Clear','مسح')}</button></div>`;
     dom.recent.querySelector('button').onclick = () => {
         try { localStorage.removeItem(RECENT_KEY); } catch {}
         closeMenus();
@@ -1700,8 +1644,13 @@ function showRecent() {
 
 function selectSource(source) {
     state.provider = Object.hasOwn(sourceLabels, source) ? source : 'all';
-    dom.searchInput.placeholder = state.provider === 'egydead' ? 'Title or EgyDead link' :
-        state.provider === 'akwam' ? 'Title or Akwam link' : 'Search titles';
+    dom.searchInput.placeholder = matchMedia('(max-width: 600px)').matches && document.activeElement !== dom.searchInput ?
+        tr('Search','بحث') : state.provider === 'egydead' ? tr('Title or EgyDead link','اسم أو رابط EgyDead') :
+        state.provider === 'akwam' ? tr('Title or Akwam link','اسم أو رابط أكوام') : tr('Search movies & series','ابحث عن فيلم أو مسلسل');
+    sourceLabels.all = tr('All sources','كل المصادر');
+    dom.sourceToggle.title = tr('Search source · ','مصدر البحث · ') + sourceLabels[state.provider];
+    dom.sourceToggle.setAttribute('aria-label', dom.sourceToggle.title);
+    dom.sourceToggle.classList.toggle('filtered', state.provider !== 'all');
     dom.providerOpts.forEach(option => {
         const selected = state.provider === option.dataset.value;
         option.classList.toggle('active', selected);
@@ -1710,6 +1659,25 @@ function selectSource(source) {
     dom.sourceToggle.querySelector('span').textContent = sourceLabels[state.provider];
     closeMenus();
 }
+
+selectSource(state.provider);
+document.getElementById('languageBtn').onclick = () => {
+    setLanguage(!isArabic);
+    try { localStorage.setItem(languageKey, document.documentElement.lang); } catch {}
+    selectSource(state.provider);
+    updatePageTitle();
+    updateFavBadge();
+    if (state.view === 'search') {
+        // Translate the current results without repeating a network request
+        // or losing a selected filter if a provider has since gone offline.
+        if (state.results.length) {
+            dom.resultsGrid.replaceChildren();
+            state.groups.clear();
+            renderResults(state.results);
+        }
+        state.refreshSearchText?.();
+    } else renderDiscovery();
+};
 
 dom.sourceToggle.onclick = () => {
     const opening = dom.providerSwitch.hidden;
@@ -1742,10 +1710,15 @@ document.addEventListener('click', event => {
     const link = event.target.closest('a[data-view], .brand-lockup');
     if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (dom.drawer.classList.contains('active')) closeDrawer();
     browse(link.dataset.view || 'home');
+    if (!link.isConnected) document.querySelector('#main').focus({preventScroll:true});
 });
 dom.searchForm.addEventListener('focusout', event => {
-    if (!dom.searchForm.contains(event.relatedTarget)) closeMenus();
+    if (!dom.searchForm.contains(event.relatedTarget)) {
+        dom.searchForm.classList.remove('expanded');
+        closeMenus();
+    }
 });
 dom.searchForm.onkeydown = event => {
     if (event.key === 'Escape') {
@@ -1754,14 +1727,23 @@ dom.searchForm.onkeydown = event => {
             event.preventDefault();
             (inSources ? dom.sourceToggle : dom.searchInput).focus();
             closeMenus();
-        }
+        } else if (dom.searchForm.classList.contains('expanded')) document.activeElement.blur();
     }
 };
 dom.searchForm.onsubmit = event => {
     event.preventDefault();
     if (!event.isComposing) doSearch();
 };
-dom.searchInput.onfocus = showRecent;
+dom.searchInput.onfocus = () => {
+    // Expanding on button focus would move the search/source controls
+    // between pointerdown and click on a narrow touchscreen.
+    dom.searchForm.classList.add('expanded');
+    selectSource(state.provider);
+    showRecent();
+};
+dom.searchInput.onblur = () => {
+    if (innerWidth <= 600) dom.searchInput.placeholder = tr('Search','بحث');
+};
 dom.searchInput.oninput = () => {
     syncClearBtn();
     if (dom.searchInput.value) closeMenus();
@@ -1774,8 +1756,17 @@ dom.clearSearchBtn.onclick = () => {
     dom.searchInput.focus();
 };
 window.addEventListener('popstate', () => {
+    if (dom.drawer.classList.contains('active')) closeDrawer();
+    if (dom.donationOverlay.classList.contains('active')) closeDonation();
     if (dom.overlay.style.display === 'flex') closeModal();
+    if (location.hash.startsWith('#import=') && checkUrlParams()) {
+        sharedOnLoad = true;
+        return;
+    }
     restoreView();
+});
+window.addEventListener('hashchange', () => {
+    if (location.hash.startsWith('#import=') && checkUrlParams()) sharedOnLoad = true;
 });
 
 function prepareInteractiveRows(root) {
@@ -2081,7 +2072,7 @@ function openModal(title, showBack = false, wideVideo = false) {
     document.body.classList.add('is-locked');
     dom.modalBackBtn.style.display = showBack ? 'flex' : 'none';
     dom.shareModalBtn.style.display = state.activeItem ? 'flex' : 'none';
-    if (dom.modalExpandBtn && !wideVideo) dom.modalExpandBtn.style.display = 'none';
+    if (dom.modalExpandBtn) dom.modalExpandBtn.style.display = wideVideo ? 'inline-flex' : 'none';
     // Wide mode for video embeds
     if (wideVideo) dom.mainModal.classList.add('modal-wide');
     else           dom.mainModal.classList.remove('modal-wide');
@@ -2198,9 +2189,9 @@ window.copyToClipboard = async (text, btn) => {
     try {
         await navigator.clipboard.writeText(text);
         const orig = btn.innerText;
-        btn.innerText = 'Copied'; btn.classList.add('btn-success');
+        btn.innerText = tr('Copied','تم النسخ'); btn.classList.add('btn-success');
         setTimeout(() => { btn.innerText = orig; btn.classList.remove('btn-success'); }, 2000);
-    } catch { showToast('Copy failed. Select the link to copy it manually.'); }
+    } catch { showToast(tr('Copy failed. Select the link to copy it manually.','تعذّر النسخ. حدّد الرابط وانسخه يدويًا.')); }
 };
 
 // ============================================================
@@ -2235,24 +2226,71 @@ dom.favoritesBtn.onclick = openDrawer;
 dom.closeDrawer.onclick  = closeDrawer;
 dom.libraryFilter.addEventListener('input', renderFavorites);
 
+function readFavorites() {
+    // In private browsing or when storage is full, keep unsaved tab changes.
+    if (state.sessionLibrary) return;
+    try {
+        const saved = JSON.parse(localStorage.getItem(state.storageKey));
+        state.favorites = Array.isArray(saved) ? saved.filter(item =>
+            typeof item?.url === 'string' && item.url && typeof item.name === 'string' && item.name) : [];
+    } catch { /* Keep the current list when storage is unavailable. */ }
+}
+
 function saveFavorites() {
-    try { localStorage.setItem(state.storageKey, JSON.stringify(state.favorites)); }
-    catch { showToast('Favorites are only available for this session.', 'warning'); }
+    try {
+        localStorage.setItem(state.storageKey, JSON.stringify(state.favorites));
+        state.sessionLibrary = false;
+    } catch {
+        state.sessionLibrary = true;
+        showToast(tr('Favorites are only available for this session.','هتفضل مكتبتك متاحة لحد ما تقفل الصفحة بس.'), 'warning');
+    }
     updateFavBadge();
 }
 
+window.addEventListener('storage', event => {
+    if (event.key !== null && event.key !== state.storageKey || state.sessionLibrary) return;
+    readFavorites();
+    updateFavBadge();
+    const urls = new Set(state.favorites.map(item => item.url));
+    document.querySelectorAll('.fav-toggle').forEach(button => updateFavoriteButton(button, urls.has(button.dataset.url)));
+    if (dom.drawer.classList.contains('active')) {
+        const previous = document.activeElement;
+        renderFavorites();
+        if (!previous.isConnected || previous.hidden) dom.closeDrawer.focus();
+    }
+    if (state.view === 'library') renderDiscovery();
+});
+
 function toggleFavorite(item, type) {
+    const remove = state.favorites.some(entry => entry.url === item.url);
+    // Merge this one user's action with changes made in another tab.
+    readFavorites();
     const idx = state.favorites.findIndex(f => f.url === item.url);
-    if (idx >= 0) state.favorites.splice(idx, 1);
-    else           state.favorites.push({ ...item, type });
+    if (remove && idx >= 0) state.favorites.splice(idx, 1);
+    if (!remove && idx < 0) state.favorites.push({ ...item, type });
     saveFavorites();
     document.querySelectorAll('.fav-toggle').forEach(button => {
-        if (button.dataset.url === item.url) updateFavoriteButton(button, idx < 0);
+        if (button.dataset.url === item.url) updateFavoriteButton(button, !remove);
     });
     if (dom.drawer.classList.contains('active')) renderFavorites();
+    if (state.view === 'library') {
+        const button = document.activeElement;
+        const oldCards = [...dom.discover.querySelectorAll('.pick-shell:not([hidden]) .fav-toggle')];
+        const index = oldCards.indexOf(button);
+        if (index >= 0) button.blur();
+        renderDiscovery();
+        if (index >= 0) {
+            const remaining = dom.discover.querySelectorAll('.pick-shell:not([hidden]) .fav-toggle');
+            (remaining[Math.min(index, remaining.length - 1)] ||
+                dom.discover.querySelector('.empty-state:not([hidden]) :is(a,button)'))?.focus();
+        }
+    }
 }
 
 const iconPaths = {
+    info: '<circle cx="12" cy="12" r="9.25"/><path d="M12 11v5m0-9v.6"/>',
+    share: '<circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.5 10.5 7-4m-7 7 7 4"/>',
+    sparkle: '<path fill="currentColor" stroke="none" d="M9.7 2.5C11 9 12.5 10.4 18.8 12c-6.3 1.4-7.8 3-9.1 9.5C8.4 15 7 13.4.5 12 7 10.4 8.4 9 9.7 2.5Z"/><path d="M19 2v6m-3-3h6"/>',
     download: '<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
     copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/>',
     save: '<path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1Z"/>',
@@ -2267,12 +2305,12 @@ function icon(name) {
 
 function updateFavoriteButton(button, saved) {
     button.classList.toggle('active', saved);
-    const action = saved ? 'Remove from library' : 'Save to library';
+    const action = saved ? tr('Remove from library','إزالة من المكتبة') : tr('Save to library','حفظ في المكتبة');
     button.title = action;
     button.setAttribute('aria-label', `${action} · ${button.dataset.name}`);
     button.setAttribute('aria-pressed', String(saved));
     const label = button.querySelector('span');
-    if (label) label.textContent = saved ? 'Saved' : 'Save';
+    if (label) label.textContent = saved ? tr('Saved','محفوظ') : tr('Save','حفظ');
 }
 
 function saveButton(item, withLabel = false) {
@@ -2293,11 +2331,25 @@ function featuredMatch(item) {
         p.name.toLowerCase() === title.toLowerCase() && (!year || String(year) === p.year)));
 }
 
+function releasePortrait(item) {
+    if (typeof releasePortraits === 'undefined' || /مدبلج/.test(item.name)) return;
+    const {title, year} = titleMeta(item);
+    if (!year) return;
+    const key = movieKey(title);
+    return releasePortraits.find(([name, type, date]) =>
+        String(year) === date && item.type === type && movieKey(name) === key)?.[3];
+}
+
 function fillPoster(wrap, item, alternates = []) {
     const {title} = titleMeta(item);
     wrap.dataset.title = title;
     const urls = [item, ...alternates].flatMap(card => [card.poster, card.thumbnail, card.image]);
-    urls.push(featuredMatch(item)?.poster, item.backdrop);
+    const portrait = releasePortrait(item);
+    if (portrait && ['wecima','royaldrama','faselhd'].includes(item.source)) urls.unshift(portrait);
+    else if (portrait) urls.push(portrait);
+    const curated = featuredMatch(item)?.poster;
+    if (curated) urls.unshift(curated);
+    urls.push(item.backdrop);
     loadArtwork(wrap, urls, img => {
         wrap.classList.remove('missing-art', 'wide-art');
         wrap.replaceChildren(img);
@@ -2317,8 +2369,14 @@ function fillPoster(wrap, item, alternates = []) {
 function poster(item) {
     const wrap = document.createElement('span');
     wrap.className = 'poster';
+    wrap.setAttribute('aria-hidden', 'true');
     fillPoster(wrap, item);
     return wrap;
+}
+
+function typeName(type) {
+    const names = {movie:'فيلم', series:'مسلسل', episode:'حلقة', season:'موسم', collection:'مجموعة'};
+    return isArabic && Object.hasOwn(names, type) ? names[type] : type;
 }
 
 function titleCard(item, kind, index = 0) {
@@ -2328,7 +2386,11 @@ function titleCard(item, kind, index = 0) {
     const open = document.createElement('button');
     open.type = 'button';
     open.className = kind;
-    open.setAttribute('aria-label', 'Open ' + item.name);
+    // Let the visible title, year, episode and publisher name distinguish
+    // different editions for voice control and screen readers.
+    const action = document.createElement('span');
+    action.className = 'sr-only';
+    action.textContent = tr('Open ', 'فتح ');
     open.title = item.name;
     const info = document.createElement('span');
     info.className = 'title-info';
@@ -2338,9 +2400,14 @@ function titleCard(item, kind, index = 0) {
     // Keep the episode number visible when the title wraps or reads right to left.
     const chapter = item.source === 'egydead' && ['season','episode'].includes(item.type) &&
         title.match(/^(.+) · Season (\d+)(?: · Episode (\d+))?$/);
-    const label = chapter ? (chapter[3] ? `S${chapter[2]} E${chapter[3]}` : `Season ${chapter[2]}`) : item.type;
-    const pickLabel = /مدبلج/.test(item.name) ? 'Dubbed' :
-        item.type === 'series' && allPicks.includes(item) ? 'Season 1' : !year ? (item.type === 'series' ? 'Series' : 'Movie') : '';
+    if (chapter?.[3]) {
+        open.setAttribute('aria-description', tr(`Season ${chapter[2]}, episode ${chapter[3]}`,
+            `الموسم ${chapter[2]}، الحلقة ${chapter[3]}`));
+    }
+    const label = chapter ? (chapter[3] ? tr(`S${chapter[2]} E${chapter[3]}`, `م${chapter[2]} ح${chapter[3]}`) : tr(`Season ${chapter[2]}`,`الموسم ${chapter[2]}`)) : typeName(item.type);
+    const pickLabel = /مدبلج/.test(item.name) ? tr('Dubbed','مدبلج') :
+        item.type === 'series' && allPicks.includes(item) ? tr('Season 1','الموسم 1') :
+        !year ? (item.type === 'series' ? tr('Series','مسلسل') : tr('Movie','فيلم')) : '';
     const details = kind === 'pick' ? (pickLabel ? '<span>' + pickLabel + '</span>' : '') :
         `<span class="type-badge${chapter ? ' chapter-number' : ''}">${escapeHtml(label)}</span>`;
     info.innerHTML = `<strong dir="auto">${escapeHtml(chapter ? chapter[1] : title)}</strong>
@@ -2348,13 +2415,14 @@ function titleCard(item, kind, index = 0) {
     if (item.catalogue_only) {
         const notice = document.createElement('span');
         notice.className = 'catalogue-only';
-        notice.textContent = 'Listing only';
+        notice.textContent = tr('Listing only','معلومات فقط');
         info.append(notice);
     }
-    open.append(poster(item), info);
+    open.append(action, poster(item), info);
     const badge = document.createElement('span');
     badge.className = 'provider-badge';
     badge.textContent = source;
+    badge.dir = 'ltr';
     if (kind === 'drawer-item') info.querySelector('.metadata').append(badge);
     else open.append(badge);
     open.onclick = () => {
@@ -2442,7 +2510,7 @@ function showChoices(group) {
     openModal(title);
     const label = document.createElement('h3');
     label.className = 'panel-label';
-    label.textContent = episodes ? `${group.length} episodes · ${sourceLabels[group[0].source]}` : 'Choose a source';
+    label.textContent = episodes ? `${group.length} ${tr('episodes','حلقة')} · ${sourceLabels[group[0].source]}` : tr('Choose a source','اختر المصدر');
     dom.modalList.append(label);
     const sorted = [...group].sort((a, b) => episodes ? a.episode - b.episode :
         Number(Boolean(a.catalogue_only)) - Number(Boolean(b.catalogue_only)));
@@ -2464,9 +2532,9 @@ function showChoices(group) {
         row.className = 'choice';
         const open = document.createElement('button');
         open.className = 'list-item';
-        const name = episodes ? `Episode ${item.episode}` :
+        const name = episodes ? tr('Episode ','الحلقة ') + item.episode :
             [sourceLabels[item.source], catalogueHost(item)].filter(Boolean).join(' · ');
-        open.innerHTML = `<span>${escapeHtml(name)}</span>${item.catalogue_only ? '<span class="size-tag">Listing only</span>' : icon('next')}`;
+        open.innerHTML = `<span>${escapeHtml(name)}</span>${item.catalogue_only ? '<span class="size-tag">' + tr('Listing only','معلومات فقط') + '</span>' : icon('next')}`;
         open.onclick = () => openAt(index);
         row.append(open, saveButton(item));
         if (episodes) row.dataset.epSearch = (item.episode + ' ' + name + ' ' + item.name).toLowerCase();
@@ -2487,9 +2555,8 @@ function updateGroup(entry) {
     const title = first.collection || titleMeta(first).title;
     const episodes = first.type === 'episode';
     const label = episodes && first.source === 'royaldrama' && !entry.expanded
-        ? 'View episodes' : `${group.length} ${episodes ? 'episodes' : 'sources'}`;
+        ? tr('View episodes','عرض الحلقات') : `${group.length} ${episodes ? tr('episodes','حلقة') : tr('sources','مصادر')}`;
     open.title = title;
-    open.setAttribute('aria-label', `Open ${title} · ${label}`);
     open.onclick = () => openGroup(entry);
     info.querySelector('strong').textContent = title;
     info.querySelector('.catalogue-only')?.remove();
@@ -2499,7 +2566,7 @@ function updateGroup(entry) {
     badge.title = sources.join(', ');
     info.querySelector('.metadata').innerHTML = episodes ?
         `<span>${label}</span>` :
-        `<span>${escapeHtml(titleMeta(first).year)}</span><span class="type-badge">movie</span><span>${label}</span>`;
+        `<span>${escapeHtml(titleMeta(first).year)}</span><span class="type-badge">${typeName('movie')}</span><span>${label}</span>`;
     // Saving a choice must preserve its actual provider, season and URL.
     shell.querySelector('.fav-toggle')?.remove();
     if (group.some(item => !item.catalogue_only) && +shell.dataset.rank >= 4) shell.dataset.rank -= 4;
@@ -2540,32 +2607,40 @@ function renderFavorites() {
     dom.favoritesList.replaceChildren();
     dom.libraryFilter.hidden = dom.shareFavoritesBtn.hidden = !state.favorites.length;
     if (!state.favorites.length) {
-        dom.favoritesList.innerHTML = `<div class="drawer-empty">${icon('save')}<h3>Your library is empty</h3><p>Use the bookmark on a title to save it here.</p></div>`;
+        dom.favoritesList.innerHTML = `<div class="drawer-empty">${icon('save')}<h3>${tr('Your library is empty','مكتبتك فارغة')}</h3><p>${tr('Use the bookmark on a title to save it here.','اضغط على علامة الحفظ على أي فيلم أو مسلسل لإضافته هنا.')}</p></div>`;
         return;
     }
     const query = dom.libraryFilter.value.trim().toLocaleLowerCase();
     const matches = state.favorites.filter(item => item.name.toLocaleLowerCase().includes(query));
     if (!matches.length) {
-        dom.favoritesList.innerHTML = '<div class="drawer-empty" role="status">No saved titles match your search.</div>';
+        dom.favoritesList.innerHTML = `<div class="drawer-empty" role="status">${tr('No saved titles match your search.','مفيش أعمال محفوظة بالاسم ده.')}</div>`;
         return;
     }
     matches.forEach((item, index) => dom.favoritesList.append(titleCard(item, 'drawer-item', index)));
 }
 
-function handleItemClick(item, type, playNow = false) {
-    state.modalHistory = [];
+function handleItemClick(item, type, playNow = false, fromDetails = false) {
+    state.modalHistory = fromDetails ? [() => showFilmDetails(item)] : [];
     const pending = openItem(item, type, playNow);
     const active = state.activeItem;
-    pending.catch(() => {
+    pending.then(() => {
+        if (!fromDetails || playNow || state.activeItem?.url !== item.url) return;
+        const files = dom.modalList.querySelector('details.downloads-section');
+        if (files) {
+            files.open = true;
+            files.querySelector('summary')?.focus({preventScroll:true});
+            files.scrollIntoView({block:'nearest'});
+        }
+    }).catch(() => {
         if (active !== state.activeItem) return;
         showModalLoading(false);
         titleUnavailable();
     });
 }
 
-function titleUnavailable(message = 'Could not load this title.') {
+function titleUnavailable(message = tr('Could not load this title.','تعذّر تحميل هذا العمل.')) {
     const item = state.activeItem;
-    dom.modalTitle.textContent = item?.name || 'Title unavailable';
+    dom.modalTitle.textContent = item?.name || tr('Title unavailable','العمل غير متاح');
     dom.modalList.innerHTML = `<div class="unavailable"><p>${escapeHtml(message)}</p><div class="recovery"></div></div>`;
     if (!item) return;
     const actions = dom.modalList.querySelector('.recovery');
@@ -2573,7 +2648,7 @@ function titleUnavailable(message = 'Could not load this title.') {
     if (match && ((item.slug && item.slug === match.wecima) || titleMeta(item).year === match.year)) {
         const open = document.createElement('button');
         open.className = 'btn-primary';
-        open.textContent = match.type === 'series' ? 'View episodes on Akwam' : 'Watch on Akwam';
+        open.textContent = match.type === 'series' ? tr('View episodes on Akwam','عرض الحلقات على أكوام') : tr('Watch on Akwam','شاهد على أكوام');
         open.onclick = () => handleItemClick(match, match.type, true);
         actions.append(open);
     }
@@ -2587,9 +2662,9 @@ function titleUnavailable(message = 'Could not load this title.') {
         actions.append(link);
     };
     const url = remoteMediaUrl(item.url);
-    if (url) addLink(url, 'Open ' + (sourceLabels[item.source] || 'original'));
+    if (url) addLink(url, tr('Open ','فتح ') + (sourceLabels[item.source] || tr('original','المصدر')));
     if (item.source === 'egydead' && /^https:\/\/t\.me\/egydead2\/\d+$/.test(item.announcement_url)) {
-        addLink(item.announcement_url, 'View announcement');
+        addLink(item.announcement_url, tr('View announcement','عرض الإعلان'));
     }
     const search = otherSourcesButton(item);
     if (actions.querySelector('.btn-primary')) search.className = 'btn-secondary';
@@ -2599,7 +2674,7 @@ function titleUnavailable(message = 'Could not load this title.') {
 function otherSourcesButton(item) {
     const button = document.createElement('button');
     button.className = 'btn-primary';
-    button.textContent = 'Find other sources';
+    button.textContent = tr('Find other sources','البحث في مصادر أخرى');
     button.onclick = () => {
         closeModal();
         selectSource('all');
@@ -2615,7 +2690,7 @@ async function openItem(item, type, playNow) {
     state.activeItem = { ...item, type };
     if (item.catalogue_only) {
         openModal(item.name);
-        titleUnavailable('This listing opens on ' + sourceLabels[item.source] + '. You may need to verify your browser there.');
+        titleUnavailable(tr('This listing opens on ','العمل متاح على ') + sourceLabels[item.source] + tr('. You may need to verify your browser there.','. ممكن تحتاج تأكيد المتصفح هناك.'));
         return;
     }
     if (item.source === 'egydead') {
@@ -2646,7 +2721,7 @@ async function handleAkwamClick(item, type, playNow = false, cached = null) {
         showModalLoading(false);
 
         if (!state.currentEpisodes.length) {
-            titleUnavailable('No episodes available for this series.');
+            titleUnavailable(tr('No episodes available for this series.','مفيش حلقات متاحة للمسلسل ده.'));
             return;
         }
         const currentViewRenderer = () => {
@@ -2701,7 +2776,7 @@ async function findMovieStream(movie) {
 function addQualityButton(tools) {
     const button = document.createElement('button');
     button.className = 'btn-secondary btn-sm';
-    button.textContent = 'Change quality';
+    button.textContent = tr('Change quality','تغيير الجودة');
     button.onclick = () => dom.modalBackBtn.click();
     tools.prepend(button);
     return button;
@@ -2719,7 +2794,7 @@ function playMovieStream(movie, stream, resumeAt, qualities = null, automatic = 
         if (version !== modalVersion) return;
         state.modalHistory.pop();
         state.activeItem = movie;
-        showToast('The stream didn’t start. Trying Akwam…');
+        showToast(tr('The stream didn’t start. Trying Akwam…','تعذّر التشغيل. بنجرّب أكوام…'));
         // Skip the homepage lookup on retry so we cannot loop back here.
         handleQualitySelect(movie.url, true, qualities, resumeAt);
     };
@@ -2735,7 +2810,7 @@ async function offerMovieStream(movie, stream, onSelect) {
     const row = document.createElement('button');
     row.className = 'list-item stream-choice';
     row.disabled = true;
-    row.textContent = 'Checking stream…';
+    row.textContent = tr('Checking stream…','جارٍ فحص الفيديو…');
     dom.modalList.append(row);
     const alternative = stream || await findMovieStream(movie);
     if (!row.isConnected) return false;
@@ -2752,7 +2827,7 @@ async function offerMovieStream(movie, stream, onSelect) {
 
 async function handleQualitySelect(url, autoPlay = false, cached = null, resumeAt = 0, stream = null) {
     Downloads.prepareAkwam();
-    openModal(state.activeItem?.name || 'Select quality', state.modalHistory.length > 0);
+    openModal(state.activeItem?.name || tr('Select quality','اختر الجودة'), state.modalHistory.length > 0);
     const version = modalVersion;
     const item = state.activeItem;
     const connection = navigator.connection;
@@ -2777,7 +2852,7 @@ async function handleQualitySelect(url, autoPlay = false, cached = null, resumeA
     if (!data) return;
     if (!data.qualities?.length) {
         if (await option || version !== modalVersion) return;
-        titleUnavailable('No video qualities are available from this source.');
+        titleUnavailable(tr('No video qualities are available from this source.','المصدر ده مفيهوش جودة متاحة للتشغيل.'));
         return;
     }
     const smaller = data.qualities.find(q => q.quality === '480p');
@@ -2798,7 +2873,7 @@ async function handleQualitySelect(url, autoPlay = false, cached = null, resumeA
     }
     const heading = document.createElement('h3');
     heading.className = 'panel-label';
-    heading.textContent = 'Select quality · Akwam';
+    heading.textContent = tr('Select quality · Akwam','اختر الجودة · أكوام');
     if (resumeAt > 0) {
         const minutes = Math.floor(resumeAt / 60);
         const seconds = String(Math.floor(resumeAt % 60)).padStart(2, '0');
@@ -2809,7 +2884,7 @@ async function handleQualitySelect(url, autoPlay = false, cached = null, resumeA
 }
 
 async function resolveFinalUrl(choice, resumeAt, useSmaller) {
-    openModal('Preparing video…', state.modalHistory.length > 0);
+    openModal(tr('Preparing video…','جارٍ تجهيز الفيديو…'), state.modalHistory.length > 0);
     showModalLoading(true);
     const page = choice.download_url || choice.watch_url || choice.link_id;
     const link = /^https?:/i.test(page) ? page : 'https://' + page;
@@ -2836,7 +2911,7 @@ async function resolveFinalUrl(choice, resumeAt, useSmaller) {
             const lower = document.createElement('button');
             lower.className = 'btn-primary btn-sm lower-quality';
             lower.hidden = !!file;
-            lower.textContent = 'Switch to 480p';
+            lower.textContent = tr('Switch to 480p','تبديل إلى 480p');
             lower.onclick = () => useSmaller(dom.modalList.querySelector('video')?.currentTime);
             quality.after(lower);
         }
@@ -2844,7 +2919,7 @@ async function resolveFinalUrl(choice, resumeAt, useSmaller) {
     if (file && tools) {
         const copy = document.createElement('button');
         copy.className = 'btn-secondary btn-sm';
-        copy.textContent = 'Copy video link';
+        copy.textContent = tr('Copy video link','نسخ رابط الفيديو');
         copy.onclick = () => Downloads.copy(Downloads.fileLink(file, item.name), tools);
         tools.append(copy);
     }
@@ -2922,8 +2997,8 @@ function appendEpisodeFilter(container, rows) {
         const input = document.createElement('input');
         input.type = 'search';
         input.className = 'episode-filter-input';
-        input.placeholder = `Filter ${rows.length} episodes…`;
-        input.setAttribute('aria-label', 'Filter episodes');
+        input.placeholder = tr(`Filter ${rows.length} episodes…`, `ابحث في ${rows.length} حلقة…`);
+        input.setAttribute('aria-label', tr('Filter episodes','تصفية الحلقات'));
         const count = document.createElement('span');
         count.className = 'episode-filter-count';
         count.textContent = `${rows.length}/${rows.length}`;
@@ -2996,7 +3071,7 @@ async function egyDeadShowEpisodes(item, cached = null) {
     dom.modalTitle.innerText = item.seriesTitle ? `${item.seriesTitle} · ${item.name}` : `${item.name} — Episodes`;
 
     if (!episodes.length && data.next_offset == null) {
-        titleUnavailable('No episodes were available for this season.');
+        titleUnavailable(tr('No episodes were available for this season.','مفيش حلقات متاحة للموسم ده.'));
         return;
     }
 
@@ -3070,7 +3145,7 @@ function appendEgyDeadMore(item, data, collection, showList) {
 }
 
 async function egyDeadShowWatch(item) {
-    openModal(`Loading…`, state.modalHistory.length > 0, false);
+    openModal(tr('Loading…','جارٍ التحميل…'), state.modalHistory.length > 0, false);
     showModalLoading(true);
     const data = await loadModal(egyDeadGetWatch(item.url));
     if (!data) return;
@@ -3118,7 +3193,7 @@ async function faselhdShowEpisodes(seriesItem, season) {
     dom.modalTitle.innerText = `${seriesItem.name} — ${season.name}`;
 
     if (episodes.length === 0) {
-        titleUnavailable('No episodes were available for this season.');
+        titleUnavailable(tr('No episodes were available for this season.','مفيش حلقات متاحة للموسم ده.'));
         return;
     }
 
@@ -3126,7 +3201,7 @@ async function faselhdShowEpisodes(seriesItem, season) {
 }
 
 async function faselhdShowDetail(item) {
-    openModal('Loading…', state.modalHistory.length > 0);
+    openModal(tr('Loading…','جارٍ التحميل…'), state.modalHistory.length > 0);
     showModalLoading(true);
 
     let detail;
@@ -3214,7 +3289,7 @@ async function wecimaShowEpisodes(seriesItem, season, preloadedEpisodes, postId)
     dom.modalTitle.innerText = season.season_number ? `${seriesItem.name} — S${season.season_number}` : seriesItem.name;
 
     if (episodes.length === 0) {
-        titleUnavailable('No episodes were available for this season.');
+        titleUnavailable(tr('No episodes were available for this season.','مفيش حلقات متاحة للموسم ده.'));
         return;
     }
 
@@ -3223,7 +3298,7 @@ async function wecimaShowEpisodes(seriesItem, season, preloadedEpisodes, postId)
 }
 
 async function wecimaShowDetail(item) {
-    openModal(`Loading…`, state.modalHistory.length > 0);
+    openModal(tr('Loading…','جارٍ التحميل…'), state.modalHistory.length > 0);
     showModalLoading(true);
     const data = await loadModal(wecimaDetail(item.url));
     if (!data) return;
@@ -3273,7 +3348,7 @@ async function sahid4uShowEpisodes(seasonItem, cached = null) {
     dom.modalTitle.innerText = [state.activeItem?.name, seasonItem.name].filter(Boolean).join(' · ');
 
     if (episodes.length === 0) {
-        titleUnavailable('No episodes were available for this season.');
+        titleUnavailable(tr('No episodes were available for this season.','مفيش حلقات متاحة للموسم ده.'));
         return;
     }
 
@@ -3281,7 +3356,7 @@ async function sahid4uShowEpisodes(seasonItem, cached = null) {
 }
 
 async function sahid4uShowWatch(item) {
-    openModal('Loading…', state.modalHistory.length > 0);
+    openModal(tr('Loading…','جارٍ التحميل…'), state.modalHistory.length > 0);
     showModalLoading(true);
 
     const data = await loadModal(sahid4uGetWatchDownload(item.url));
@@ -3377,7 +3452,7 @@ function renderEpisodeNavigation(episodes, idx, openAt, pagination = null) {
     navigation.className = 'episode-nav';
     const label = document.createElement('span');
     label.className = 'ep-nav-title';
-    label.textContent = 'Episode ' + (current.episode || current.number || idx + 1);
+    label.textContent = tr('Episode ','الحلقة ') + (current.episode || current.number || idx + 1);
     const step = (name, delta) => {
         const next = episodes[idx + delta];
         const button = document.createElement('button');
@@ -3390,19 +3465,19 @@ function renderEpisodeNavigation(episodes, idx, openAt, pagination = null) {
             button.onclick = async () => {
                 const version = modalVersion;
                 button.disabled = true;
-                button.textContent = 'Loading…';
+                button.textContent = tr('Loading…','جارٍ التحميل…');
                 try {
                     await pagination.load();
                     if (version !== modalVersion) return;
                     const following = episodes.indexOf(current) + 1;
                     if (episodes[following]) return openAt(following);
                     button.disabled = !pagination.hasMore();
-                    button.textContent = button.disabled ? 'Next' : 'Retry';
-                    if (button.disabled) showToast('No later episodes are available.');
+                    button.textContent = button.disabled ? 'Next' : tr('Retry','إعادة المحاولة');
+                    if (button.disabled) showToast(tr('No later episodes are available.','مفيش حلقات تالية متاحة.'));
                 } catch {
                     if (version !== modalVersion) return;
                     button.disabled = false;
-                    button.textContent = 'Retry';
+                    button.textContent = tr('Retry','إعادة المحاولة');
                 }
             };
         }
@@ -3528,20 +3603,20 @@ function catalogMatches(source, query, type) {
 function showEmptyResults(all, failed) {
     const source = state.provider;
     const link = AkwamWorker.titleLink(state.query) || egyDeadLink(state.query);
-    const text = failed ? (all ? 'Couldn’t reach the selected sources.' :
-        sourceLabels[source] + ' search is unavailable here.') : 'No matching titles found.';
-    const hint = link ? 'Check the link or search by title.' :
-        source === 'egydead' && !failed ? 'Try a shorter title or paste an EgyDead title link.' :
-        all ? 'Try another title or a shorter spelling.' : failed ?
-        'Open the provider’s website or look for the same title on other sources.' :
-        'Try searching across all six sources.';
+    const text = failed ? (all ? tr('Couldn’t reach the selected sources.','تعذّر الاتصال بالمصادر المحددة.') :
+        sourceLabels[source] + tr(' search is unavailable here.',' غير متاح للبحث حاليًا.')) : tr('No matching titles found.','مفيش نتائج مطابقة.');
+    const hint = link ? tr('Check the link or search by title.','راجع الرابط أو ابحث باسم العمل.') :
+        source === 'egydead' && !failed ? tr('Try a shorter title or paste an EgyDead title link.','جرّب اسمًا أقصر أو الصق رابط العمل من EgyDead.') :
+        all ? tr('Try another title or a shorter spelling.','جرّب اسمًا تاني أو جزءًا من الاسم.') : failed ?
+        tr('Open the provider’s website or look for the same title on other sources.','افتح موقع المصدر أو ابحث عن نفس العمل في باقي المصادر.') :
+        tr('Try searching across all six sources.','جرّب البحث في المصادر الستة.');
     dom.noMatches.hidden = false;
     dom.noMatches.innerHTML = `<h2>${escapeHtml(text)}</h2><p>${hint}</p><div class="recovery">
-        <button class="btn-primary">${all || link ? 'Edit search' : 'Search all sources'}</button></div>`;
+        <button class="btn-primary">${all || link ? tr('Edit search','تعديل البحث') : tr('Search all sources','البحث في كل المصادر')}</button></div>`;
     if (!all && failed) {
         const open = document.createElement('a');
         open.className = 'btn-secondary';
-        open.textContent = 'Open ' + sourceLabels[source] + ' ↗';
+        open.textContent = tr('Open ','فتح ') + sourceLabels[source] + ' ↗';
         open.href = sourceSearchUrl(source, state.query, 'movie');
         open.target = '_blank';
         open.rel = 'noopener noreferrer';
@@ -3575,13 +3650,54 @@ async function doSearch(push = true) {
     state.query = query;
     const all = state.provider === 'all';
     setView('search');
+    if (matchMedia('(max-width: 540px)').matches && dom.searchForm.contains(document.activeElement)) {
+        document.activeElement.blur();
+    }
     if (push) rememberView(all ? {q:query} : {q:query, source:state.provider});
-    dom.resultsTitle.textContent = link ? sourceLabels[state.provider] + ' title' : `Results for “${query}”`;
     const providers = all ? Object.keys(searches) : [state.provider];
     const jobs = akwamLink ? [['akwam', new URL(akwamLink).pathname.split('/')[1]]] :
         providers.flatMap(p => p === 'akwam' ? [[p, 'movie'], [p, 'series']] : [[p, 'movie']]);
     const failed = [];
     let remaining = jobs.length;
+    state.refreshSearchText = () => {
+        dom.resultsTitle.textContent = link ? sourceLabels[state.provider] + tr(' title','') : tr(`Results for “${query}”`, `نتائج البحث عن «${query}»`);
+        if (remaining === jobs.length) return;
+        const count = state.groups.size;
+        dom.searchStatus.textContent = tr(`${count} ${count === 1 ? 'match' : 'matches'}`, `${count} نتيجة`);
+        const site = !all && catalogueHost(state.results[0]);
+        if (site) dom.searchStatus.append(' · ' + site);
+        if (!all && site === 'egydead.ca' && state.results.length >= 20 && !state.results[0].catalogue_date) {
+            dom.searchStatus.append(tr(' · For more matches, refine your search or paste an EgyDead link.',' · لنتائج أكتر، اكتب اسمًا أدق أو الصق رابط EgyDead.'));
+        }
+        const saved = state.results.find(item => item.source === 'egydead' && item.catalogue_date);
+        if (saved) {
+            const checked = new Date(saved.catalogue_date + 'T00:00:00Z');
+            const date = checked.toLocaleDateString(tr('en-GB','ar-EG'), {
+                day:'numeric', month:'short', year:'numeric', timeZone:'UTC'
+            });
+            dom.searchStatus.append(' · ' + (all ? tr('EgyDead catalogue','فهرس EgyDead') : tr('Saved catalogue','فهرس محفوظ')) + tr(' from ',' بتاريخ ') + date + ' · ');
+            const original = document.createElement('a');
+            original.textContent = tr('Search on EgyDead ↗','البحث على EgyDead ↗');
+            original.href = sourceSearchUrl('egydead', query);
+            original.target = '_blank';
+            original.rel = 'noopener noreferrer';
+            dom.searchStatus.append(original);
+        }
+        if (failed.length) {
+            dom.searchStatus.append(tr(' · Live search unavailable on ',' · البحث المباشر غير متاح حاليًا على '));
+            failed.forEach(({source, type, link}, index) => {
+                link.textContent = source === 'akwam' ? sourceLabels[source] + ' ' + typeName(type) : sourceLabels[source];
+                if (index) dom.searchStatus.append(', ');
+                dom.searchStatus.append(link);
+            });
+        }
+        if (!remaining) {
+            showLoading(false);
+            setSkeletons(false);
+            if (!count) showEmptyResults(all, failed.length === jobs.length);
+        }
+    };
+    state.refreshSearchText();
     showLoading(true);
     setSkeletons(true);
     const seen = new Set();
@@ -3595,11 +3711,10 @@ async function doSearch(push = true) {
         if (version !== searchVersion) return;
         if (!items || (items.length && items.every(item => item.catalogue_only))) {
             const link = document.createElement('a');
-            link.textContent = source === 'akwam' ? sourceLabels[source] + ' ' + type : sourceLabels[source];
             link.href = sourceSearchUrl(source, query, type);
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
-            failed.push(link);
+            failed.push({source, type, link});
             items = [...(items || []), ...catalogMatches(source, query, type)];
         }
         remaining--;
@@ -3617,39 +3732,7 @@ async function doSearch(push = true) {
             }
             renderResults(fresh);
         }
-        const count = state.groups.size;
-        dom.searchStatus.textContent = `${count} ${count === 1 ? 'match' : 'matches'}`;
-        const site = !all && catalogueHost(fresh[0]);
-        if (site) dom.searchStatus.append(' · ' + site);
-        if (!all && site === 'egydead.ca' && fresh.length >= 20 && !fresh[0].catalogue_date) {
-            dom.searchStatus.append(' · For more matches, refine your search or paste an EgyDead link.');
-        }
-        const saved = state.results.find(item => item.source === 'egydead' && item.catalogue_date);
-        if (saved) {
-            const checked = new Date(saved.catalogue_date + 'T00:00:00Z');
-            const date = checked.toLocaleDateString('en-GB', {
-                day:'numeric', month:'short', year:'numeric', timeZone:'UTC'
-            });
-            dom.searchStatus.append(' · ' + (all ? 'EgyDead catalogue' : 'Saved catalogue') + ' from ' + date + ' · ');
-            const original = document.createElement('a');
-            original.textContent = 'Search on EgyDead ↗';
-            original.href = sourceSearchUrl('egydead', query);
-            original.target = '_blank';
-            original.rel = 'noopener noreferrer';
-            dom.searchStatus.append(original);
-        }
-        if (failed.length) {
-            dom.searchStatus.append(' · Live search unavailable on ');
-            failed.forEach((link, index) => {
-                if (index) dom.searchStatus.append(', ');
-                dom.searchStatus.append(link);
-            });
-        }
-        if (!remaining) {
-            showLoading(false);
-            setSkeletons(false);
-            if (!count) showEmptyResults(all, failed.length === jobs.length);
-        }
+        state.refreshSearchText();
     }));
 }
 
@@ -3662,7 +3745,7 @@ document.addEventListener('keydown', e => {
         if (btn) {
             e.preventDefault();
             btn.click();
-            showToast(`Source: ${btn.textContent.trim()}`);
+            showToast(tr('Source · ','المصدر · ') + btn.textContent.trim());
         }
         return;
     }
@@ -3676,6 +3759,7 @@ document.addEventListener('keydown', e => {
 if (dom.scrollTopBtn) {
     const toggleScrollTop = () => {
         dom.scrollTopBtn.hidden = window.scrollY < 480;
+        document.querySelector('.site-header').classList.toggle('scrolled', window.scrollY > 18);
     };
     window.addEventListener('scroll', toggleScrollTop, { passive: true });
     dom.scrollTopBtn.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3749,7 +3833,7 @@ function shareActiveItem() {
     if (navigator.share) {
         navigator.share({
             title: state.activeItem.name,
-            text: `Watch ${state.activeItem.name} on ${dom.brandName.innerText || 'Vortex'}`,
+            text: tr('Watch ','شاهد ') + state.activeItem.name + tr(' on ',' على ') + dom.brandName.textContent,
             url: shareUrl
         }).catch(err => {
             if (err.name !== 'AbortError') copyShareUrl(shareUrl);
@@ -3761,17 +3845,17 @@ function shareActiveItem() {
 
 function shareFavoritesList() {
     if (state.favorites.length === 0) {
-        showToast('Your favorites list is empty.', 'warning');
+        showToast(tr('Your favorites list is empty.','مكتبتك فارغة.'), 'warning');
         return;
     }
     const data = state.favorites.map(f => ({ ...shareFields(f), th: f.poster || f.thumbnail }));
     const code = encodeShareData(data);
-    const shareUrl = `${window.location.origin}${window.location.pathname}?favs=${code}`;
+    const shareUrl = `${location.origin}${location.pathname}#import=${code}`;
 
     if (navigator.share) {
         navigator.share({
-            title: 'My Favorites List',
-            text: `Check out my favorites list on ${dom.brandName.innerText || 'Vortex'}`,
+            title: tr('My Favorites List','مكتبتي'),
+            text: tr('Check out my favorites list on ','شوف مكتبتي على ') + dom.brandName.textContent,
             url: shareUrl
         }).catch(err => {
             if (err.name !== 'AbortError') copyShareUrl(shareUrl);
@@ -3783,13 +3867,13 @@ function shareFavoritesList() {
 
 function copyShareUrl(url) {
     navigator.clipboard.writeText(url)
-        .then(() => showToast('Share link copied to clipboard!'))
-        .catch(() => showToast('Failed to copy link.', 'danger'));
+        .then(() => showToast(tr('Share link copied to clipboard!','تم نسخ رابط المشاركة.')))
+        .catch(() => showToast(tr('Failed to copy link.','تعذّر نسخ الرابط.'), 'danger'));
 }
 
 function openImportDialog(sharedFavs) {
     state.modalHistory = [() => closeModal()];
-    openModal('Import Shared Favorites', true);
+    openModal(tr('Import Shared Favorites','استيراد مكتبة'), true);
     
     const count = sharedFavs.length;
     dom.modalList.innerHTML = `
@@ -3799,17 +3883,18 @@ function openImportDialog(sharedFavs) {
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
-            <h3>Import Shared List?</h3>
-            <p>Someone shared a list of <strong>${count}</strong> favorite titles with you. Would you like to add them to your favorites?</p>
+            <h3>${tr('Add these titles to your library?', 'إضافة العناوين لمكتبتك؟')}</h3>
+            <p>${tr(`This list contains ${count} titles. We’ll skip any you already saved.`, `القائمة فيها ${count} عمل. هنضيف العناوين الجديدة بس ونحتفظ بكل اللي حفظته قبل كده.`)}</p>
             <div class="import-dialog-actions">
-                <button class="btn-primary" id="btnImportConfirm">Import & merge</button>
-                <button class="btn-secondary" id="btnImportCancel">Cancel</button>
+                <button class="btn-primary" id="btnImportConfirm">${tr('Import & merge','استيراد ودمج')}</button>
+                <button class="btn-secondary" id="btnImportCancel">${tr('Cancel','إلغاء')}</button>
             </div>
         </div>
     `;
     
     document.getElementById('btnImportCancel').onclick = closeModal;
     document.getElementById('btnImportConfirm').onclick = () => {
+        readFavorites();
         let importedCount = 0;
         sharedFavs.forEach(item => {
             const exists = state.favorites.some(f => f.url === item.url);
@@ -3822,9 +3907,9 @@ function openImportDialog(sharedFavs) {
         if (importedCount > 0) {
             saveFavorites();
             renderFavorites();
-            showToast(`Successfully imported ${importedCount} new favorites!`);
+            showToast(tr(`Successfully imported ${importedCount} new favorites!`, `تمت إضافة ${importedCount} إلى مكتبتك.`));
         } else {
-            showToast('All items are already in your favorites list.');
+            showToast(tr('All items are already in your favorites list.','كل العناوين موجودة بالفعل في مكتبتك.'));
         }
         closeModal();
     };
@@ -3840,17 +3925,19 @@ function checkUrlParams() {
             window.history.replaceState({}, document.title, window.location.pathname);
             state.activeItem = item;
             handleItemClick(item, item.type);
-            showToast(`Opening shared title: ${item.name}`);
+            showToast(tr('Opening shared title · ','جارٍ فتح العمل · ') + item.name);
             return true;
         }
     }
     
-    const favsCode = params.get('favs');
+    // A fragment keeps a library transfer out of HTTP requests and server logs.
+    const imported = new URLSearchParams(location.hash.slice(1)).get('import');
+    const favsCode = imported || params.get('favs');
     if (favsCode) {
         const data = decodeShareData(favsCode);
         const sharedFavs = Array.isArray(data) ? data.map(readSharedTitle).filter(Boolean) : [];
         if (sharedFavs.length > 0) {
-            window.history.replaceState({}, document.title, window.location.pathname);
+            window.history.replaceState({}, document.title, imported ? '/?view=library' : location.pathname);
             openImportDialog(sharedFavs);
             return true;
         }

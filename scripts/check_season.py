@@ -8,6 +8,11 @@ from urllib.parse import urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
+if __package__:
+    from .playback_cli import parse_playback_args
+else:
+    from playback_cli import parse_playback_args
+
 
 def open_search(page, site, provider, title):
     # Start directly on the provider so that the all-source home feed is never
@@ -135,7 +140,7 @@ def main():
     parser.add_argument('--seek', type=float, default=92)
     parser.add_argument('--play-for', type=int, default=1, help='Seconds of playback to verify after seeking')
     parser.add_argument('--width', type=int, default=390)
-    args = parser.parse_args()
+    args = parse_playback_args(parser)
     if (min(args.season) < 1 or args.seek <= 0 or args.play_for < 1 or args.width < 320
             or (args.count is not None and args.count < 1)):
         parser.error('Invalid season, seek time, width or episode count')

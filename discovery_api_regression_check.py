@@ -80,6 +80,56 @@ def movie(number=1, **fields):
                  'poster': 'https://img-akwam.dl365s.com/cover.jpg'}, **fields)
 
 
+def test_camera_editions_are_skipped_before_deduplication_and_the_section_limit():
+    excluded = [movie(quality=label) for label in (
+        'CAM', 'HDTS', 'hdTc', 'CAMRip', 'HD CAM', 'HD.TS', 'HD-TC', 'HDCAMRip',
+        'HD_TS 1080p', 'HD\u200fTC', 'نسخةCAM', 'ＨＤＴＳ', '720p HDTC', 'HD–TC')]
+    excluded.extend([movie(name='Film [CAM]'), movie(badges=[{'label':'HDTS'}]),
+                     movie(url='https://akwam.ss/movie/27/film-HD%20TC')])
+    good = movie(name='The Cameraman', quality='HDTV', summary='Uses a dash cam',
+                 poster='https://img-akwam.dl365s.com/CAM.jpg')
+    movies = [good, movie(2, name='Camila'), movie(3, name='Webcam'), movie(4, quality='WEB-DL')]
+    movies.extend(movie(i) for i in range(5, 15))
+    rows = feed._sections('akwam', 'movies', excluded + movies)['movies']
+    assert [r['url'] for r in rows] == [r['url'] for r in movies[:feed.LIMIT]]
+    assert rows[0]['name'] == 'The Cameraman'
+
+
+def test_badges_outside_the_title_and_search_isolation(monkeypatch):
+    markup = '''<div class="entry-box"><span class="label quality">HDTS</span>
+        <a href="/movie/7/film"><img src="https://img-akwam.dl365s.com/7.jpg">
+        <h3 class="entry-title">Film</h3></a></div>'''
+    response = SimpleNamespace(url='https://akwam.ss/movies', content=markup.encode(), raise_for_status=lambda: None)
+    assert not feed.akwam._links(response, 'movie', listing=True)
+    assert feed.akwam._links(response, 'movie')[0]['name'] == 'Film'
+    grid = '''<h1><mark>Film</mark></h1><ul id="pm-grid"><li class="col-md-3" data-video-id="9">
+        <div class="pm-video-thumb"><a href="/watch.php?vid=film" title="Film HD">
+        <div class="pm-video-labels"><div class="ribon"><span class="hot">HDCAM</span></div></div>
+        <img src="/film.jpg"></a></div></li></ul>'''
+    monkeypatch.setattr(mywecima, 'page', lambda *_: BeautifulSoup(grid, 'html.parser'))
+    assert not mywecima.browse('movies')
+    assert mywecima.search('Film')[0]['name'] == 'Film HD'
+    assert not royaldrama_api._parse_grid(grid, 'movie')
+    assert royaldrama_api._parse_grid(grid, suggestions=True)[0]['name'] == 'Film HD'
+    card = BeautifulSoup('''<section data-home-section="movies"><article class="cinema-card">
+        <span class="cinema-quality">HD-TC</span><img src="/film.jpg"><div class="cinema-card-caption">
+        <h3><a href="/movie-18/">Film</a></h3></div></article></section>''', 'html.parser')
+    assert not faselhd_api._catalog_cards(card, discovery=True)
+    assert faselhd_api._catalog_cards(card)[0]['name'] == 'Film'
+    box = BeautifulSoup('''<div class="Thumb--GridItem"><span data-quality="CAM"></span>
+        <a href="/فيلم-film/" title="فيلم Film"><img src="/film.jpg"></a></div>''', 'html.parser')
+    monkeypatch.setattr(shahid4u_fans, '_fetch_page', lambda *_: box)
+    assert not shahid4u_fans.browse('movies')
+    assert next(shahid4u_fans._grid(box))[2] == 'Film'
+    records = [{'id':1, 'name':'Film', 'model_type':'title', 'video_quality':'HDTS'},
+               {'id':2, 'name':'HDTC - مترجم Film 2026', 'model_type':'title'},
+               {'id':3, 'name':'HD - مترجم Film 2026', 'model_type':'title', 'year':2026}]
+    section = {'slug':'Movies', 'content':{'data':records}}
+    monkeypatch.setattr(egydead_ca, '_loader', lambda *_: {'channel':{'content':{'data':[section]}}})
+    assert [c['url'] for c in egydead_ca.homepage()] == ['https://egydead.ca/titles/3/film']
+    assert len(egydead_ca.cards(records)) == 3
+
+
 def test_only_fixed_sources_and_public_metadata(monkeypatch, clock):
     bad = [None, {}, movie(name=None), movie(type='episode'), movie(catalogue_only=True),
            movie(url='https://akwam.ss@other.test/movie/4'), movie(url='https://akwam.ss/watch/4'),

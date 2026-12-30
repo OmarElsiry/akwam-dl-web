@@ -1,10 +1,22 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["fra1"],
-  "build": {
-    "env": {
-      "VERCEL_PYTHON_COMPILEALL": "0"
-    }
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "",
+  "outputDirectory": "vercel-static",
+  "git": {
+    "deploymentEnabled": false
   },
-  "buildCommand": "python scripts/build_browser.py"
+  "redirects": [
+    {
+      "source": "/",
+      "destination": "https://lazyus.pages.dev/",
+      "permanent": false
+    },
+    {
+      "source": "/index.html",
+      "destination": "https://lazyus.pages.dev/",
+      "permanent": false
+    }
+  ]
 }

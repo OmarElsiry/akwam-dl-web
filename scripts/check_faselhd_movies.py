@@ -7,7 +7,12 @@ from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import sync_playwright
 
-from scripts.check_season import check_playback, open_search
+if __package__:
+    from .check_season import check_playback, open_search
+    from .playback_cli import parse_playback_args
+else:
+    from check_season import check_playback, open_search
+    from playback_cli import parse_playback_args
 
 
 def words(value):
@@ -74,7 +79,7 @@ def main():
     parser.add_argument('site')
     parser.add_argument('--movie', nargs=2, action='append', required=True, metavar=('TITLE', 'YEAR'))
     parser.add_argument('--width', type=int, default=390)
-    args = parser.parse_args()
+    args = parse_playback_args(parser)
     if args.width < 320 or any(not re.fullmatch(r'(19|20)[0-9]{2}', year) for _, year in args.movie):
         parser.error('Supply a valid width and four-digit release years')
     passed = True

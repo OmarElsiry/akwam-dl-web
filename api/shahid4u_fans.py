@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 
 from .provider_links import EPISODE_SUFFIX, SEASON_NAMES, SEASON_SUFFIX, TITLE_PREFIX, card_poster, web_link
 from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
+from .release_quality import camera_badge
 
 BASE = 'https://shahid4u.fans'
 ORIGINS = {BASE}
@@ -117,6 +118,8 @@ def browse(section):
     soup = _fetch_page(f'{BASE}/category/{quote(slug).lower()}/')
     items = {}
     for link, url, name in _grid(soup):
+        if camera_badge(link.find_parent(class_='Thumb--GridItem') or link):
+            continue
         series = bool(EPISODE.search(name) or '/series/' in url)
         if series != (section == 'series'):
             continue

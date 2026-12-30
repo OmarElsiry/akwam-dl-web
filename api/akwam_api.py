@@ -8,6 +8,7 @@ from time import monotonic
 
 from bs4 import BeautifulSoup
 from .provider_links import card_poster, web_link
+from .release_quality import camera_badge
 from urllib.parse import urljoin, urlparse, quote_plus, unquote
 
 from requests import Session, get
@@ -219,6 +220,8 @@ class AkwamAPI:
             if url in results:
                 continue
             card = link.find_parent(class_='entry-box') or link
+            if listing and camera_badge(card):
+                continue
             if section == 'episode':
                 card = link.find_parent(class_='bg-primary2') or card
             title = card.select_one('h2, .entry-title' if section == 'episode' else '.entry-title')

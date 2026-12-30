@@ -1,5 +1,8 @@
 import asyncio
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
@@ -8,6 +11,32 @@ from fastapi import HTTPException
 import api.index as api_index
 import api.browser_extractor as browser_extractor
 from api.video_resolver import ResolvedVideo, VideoResolver
+from scripts import check_akwam, check_faselhd_movies, check_season
+
+
+def check_vercel_playback_opt_in():
+    # Stop at browser startup even if the CLI guard regresses.
+    for script, options in (
+        (check_akwam, []),
+        (check_faselhd_movies, ["--movie", "Fixture", "2026"]),
+        (check_season, ["faselhd", "Fixture", "--season", "1"]),
+    ):
+        for site, flags, allowed in (
+            ("https://lazyus.vercel.app/", [], False),
+            ("https://preview.VERCEL.APP.:443/", [], False),
+            ("http://127.0.0.1:8000/", [], True),
+            ("https://lazyus.vercel.app/", ["--allow-vercel"], True),
+        ):
+            argv = [script.__name__, site, *options, *flags]
+            with patch("sys.argv", argv), redirect_stderr(StringIO()) as errors, \
+                    patch.object(script, "sync_playwright", side_effect=SystemExit(0)) as start:
+                try:
+                    script.main()
+                except SystemExit as exc:
+                    assert exc.code == (0 if allowed else 2), argv
+                assert start.called == allowed, argv
+                if not allowed:
+                    assert "--allow-vercel" in errors.getvalue(), argv
 
 
 def check_player_modal_teardown():
@@ -431,6 +460,7 @@ def check_media_proxy_streams_and_forwards_range():
 
 
 def run():
+    check_vercel_playback_opt_in()
     check_player_modal_teardown()
     check_provider_referers_reach_direct_player()
     check_hls_rewrite()

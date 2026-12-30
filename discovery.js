@@ -1,3 +1,42 @@
+// Keep in sync with api/release_quality.py. A quality tag can be next to an
+// Arabic title or a resolution. Don't match words like Camera or HDTV.
+function hasCameraQuality(value) {
+    if (Array.isArray(value)) return value.some(hasCameraQuality);
+    if (value && typeof value === 'object') {
+        return ['name','title','slug','quality','quality_label','video_quality','label','badge','badges']
+            .some(key => hasCameraQuality(value[key]));
+    }
+    if (typeof value !== 'string') return false;
+    const text = value.normalize('NFKC').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '');
+    return /(?:^|[^a-z])(?:(?:hd[\s._–—-]*)?cam(?:[\s._–—-]*rip)?|hd[\s._–—-]*t[\s._–—-]*[sc])(?![a-z])/i.test(text);
+}
+
+function isDiscoveryPick(item) {
+    if (!item || hasCameraQuality(item)) return false;
+    // Publishers also list announcements. Only trust an explicit year here,
+    // since a number at the end of a film title can be part of its name.
+    if (/^20\d\d$/.test(item.year) && Number(item.year) > new Date(cairoDay() * 86400000).getUTCFullYear()) return false;
+    // A hostname ending in .cam or a poster filename is not a release label.
+    try { return !hasCameraQuality(decodeURIComponent(new URL(item.url).pathname)); }
+    catch { return false; }
+}
+
+// A calendar day in Cairo, independent of the viewer's time zone. Using a date
+// ordinal (rather than elapsed 24-hour periods) also covers Egypt's DST changes.
+const cairoDate = new Intl.DateTimeFormat('en-GB', {
+    timeZone:'Africa/Cairo', day:'2-digit', month:'2-digit', year:'numeric'
+});
+function cairoDay(ms = Date.now()) {
+    const [date, month, year] = cairoDate.format(ms).split('/').map(Number);
+    return Date.UTC(year, month - 1, date) / 86400000;
+}
+
+function rotate(items, index) {
+    if (!items.length) return [];
+    const start = index % items.length;
+    return items.slice(start).concat(items.slice(0, start));
+}
+
 // The API caches public metadata per provider. Keep the last good copy of each
 // section on this device so a slow page, a reload or a short outage costs no blank rows.
 function createDiscovery(sources, onChange) {
@@ -5,7 +44,8 @@ function createDiscovery(sources, onChange) {
     const FRESH = 15 * MINUTE;
     const RETRY = 2 * MINUTE;
     const MAX_AGE = 24 * 60 * MINUTE;
-    const STORAGE = 'vortexDiscovery.v1.';
+    // v1 dropped poster badges, so those rows cannot be checked after an upgrade.
+    const STORAGE = 'vortexDiscovery.v2.';
     // Akwam's Arabic catalogue can take many seconds longer than its main
     // listings. It can arrive and retry independently of movies and shows.
     const listings = sources.flatMap(source => source === 'akwam' ? [
@@ -15,6 +55,26 @@ function createDiscovery(sources, onChange) {
     const feeds = new Map();
     const due = new Map();
     let timer, loading = false, active = false, restored = false, firstVisit = true;
+    let dayTimer;
+
+    // The next date boundary is independent of network retries. On a day when
+    // clocks change, midnight need not be exactly 24 hours from the previous one.
+    function scheduleDay() {
+        clearTimeout(dayTimer);
+        if (!active || document.hidden) return;
+        const now = Date.now();
+        const today = cairoDay(now);
+        let low = now, high = now + 27 * 3600000;
+        while (high - low > 100) {
+            const mid = Math.floor((low + high) / 2);
+            if (cairoDay(mid) === today) low = mid;
+            else high = mid;
+        }
+        dayTimer = setTimeout(() => {
+            if (active && !document.hidden) onChange();
+            scheduleDay();
+        }, high - now);
+    }
 
     function validFeed({source, key}, data) {
         if (data?.source !== source) return {};
@@ -27,7 +87,7 @@ function createDiscovery(sources, onChange) {
                 Date.now() - updated >= MAX_AGE || !Array.isArray(section.items)) continue;
             const items = section.items.filter(item => item?.source === source &&
                 item.type === (name === 'series' ? 'series' : 'movie') &&
-                typeof item.name === 'string' && item.name.trim() && !item.catalogue_only &&
+                typeof item.name === 'string' && item.name.trim() && !item.catalogue_only && isDiscoveryPick(item) &&
                 remoteMediaUrl(item.url).startsWith('https://') && remoteMediaUrl(item.poster).startsWith('https://')
             ).slice(0, 12);
             if (items.length) sections[name] = {updated:section.updated, items};
@@ -79,8 +139,7 @@ function createDiscovery(sources, onChange) {
     function schedule() {
         clearTimeout(timer);
         if (!active || document.hidden || loading) return;
-        const hour = 60 * MINUTE;
-        const delay = Math.min(hour - Date.now() % hour, ...listings.map(({key}) => (due.get(key) || 0) - Date.now()));
+        const delay = Math.min(...listings.map(({key}) => (due.get(key) || 0) - Date.now()));
         timer = setTimeout(refresh, Math.max(100, delay));
     }
 
@@ -113,12 +172,18 @@ function createDiscovery(sources, onChange) {
     function setActive(value) {
         active = value;
         if (active && !restored) restore();
+        scheduleDay();
         if (active) refresh();
         else clearTimeout(timer);
     }
 
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('pageshow', refresh);
+    function resume() {
+        scheduleDay();
+        if (active && !document.hidden) onChange();
+        refresh();
+    }
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('pageshow', resume);
     window.addEventListener('online', () => {
         for (const {key} of listings) {
             if (!feeds.has(key) || nextCheck(feeds.get(key)) <= Date.now()) due.delete(key);
@@ -128,9 +193,8 @@ function createDiscovery(sources, onChange) {
 
     function selection() {
         const now = Date.now();
-        const hour = Math.floor(now / (60 * MINUTE));
-        const offset = hour % sources.length;
-        const order = [...sources.slice(offset), ...sources.slice(0, offset)];
+        const day = cairoDay(now);
+        const order = rotate(sources, day);
         const rows = (source, section) => {
             const row = feeds.get(source + '.' + section)?.[section] || feeds.get(source)?.[section];
             return row && now - row.updated * 1000 < MAX_AGE ? row.items : [];
@@ -159,7 +223,10 @@ function createDiscovery(sources, onChange) {
             return key + (year || years.get(key) || '');
         };
         const mix = (section, limit, seen = new Set(), forBanner = false) => {
-            const queues = (forBanner ? sources : order).map(source => rows(source, section).slice());
+            const queues = order.map(source => {
+                const row = rows(source, section);
+                return forBanner ? rotate(row, day) : row.slice();
+            });
             const result = [];
             for (let round = 0; round < limit; round++) {
                 for (const queue of queues) {
@@ -191,17 +258,11 @@ function createDiscovery(sources, onChange) {
         const series = mix('series', 12);
         const arabic = mix('arabic', 12);
         if (firstVisit && !movies.length && !series.length && !arabic.length) return null;
-        // Allocate a full day's distinct releases in stable provider order first.
-        // Every six hours the lead returns to a provider with its next movie.
-        const slots = mix(movies.length ? 'movies' : 'arabic', 4, new Set(), true);
-        const turn = Math.floor(hour / sources.length) + offset;
-        const featured = [];
+        // Rotate both the leading provider and each provider's film, so the
+        // whole lineup changes even when no new releases arrive overnight.
+        const featured = mix(movies.length ? 'movies' : 'arabic', 1, new Set(), true);
         const shown = new Set();
-        for (const source of order) {
-            const choices = slots.filter(item => item.source === source);
-            if (!choices.length) continue;
-            const item = choices[turn % choices.length];
-            featured.push(item);
+        for (const item of featured) {
             shown.add(release(item));
             shown.add(item.url);
         }
@@ -210,9 +271,11 @@ function createDiscovery(sources, onChange) {
         const shows = mix('series', 3);
         const allMovies = [...movies, ...mix('arabic', 12, movieKeys)];
         return {
-            featured, movies:allMovies, series, arabic,
+            day, featured, movies:allMovies, series, arabic,
             picks, shows, local,
             offline:!movies.length && !series.length && !arabic.length,
+            updated:Math.max(0, ...[...feeds.values()].flatMap(sections =>
+                Object.values(sections).map(row => row.updated * 1000).filter(time => now - time < MAX_AGE))),
         };
     }
 

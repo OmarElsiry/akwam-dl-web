@@ -1,2 +1,13 @@
+# Only the redirect configuration and its static fallback belong on Vercel.
+# In particular, never upload api/ or the server-side browser.
+/*
+!vercel.json
+!vercel-static/
+/vercel-static/*
+!/vercel-static/index.html
+
 # Local image fixtures used by the offline browser checks.
 artwork/
+
+# Cloudflare has a separate build and hostname.
+workers/lazyus/

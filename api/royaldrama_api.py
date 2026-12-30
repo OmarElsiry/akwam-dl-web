@@ -7,6 +7,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests as _req
 
 from .provider_links import log_provider_failure, download_links, web_link
+from .release_quality import camera_badge
 
 BASE = "https://w13.royal-drama.com"
 HOMEPAGE = BASE + "/home16"
@@ -108,6 +109,8 @@ def _parse_grid(html: str, force_type: str | None = None, *, suggestions: bool =
     items = []
     seen = set()
     for block in soup.select(selector):
+        if not suggestions and camera_badge(block):
+            continue
         for anchor in block.select('a[href*="watch.php"]'):
             url = _watch_url(anchor["href"])
             name = (anchor.get("title") or anchor.get_text(" ", strip=True)).strip()

@@ -67,11 +67,21 @@ function catalogueData(html, route) {
         const sections = data?.channel?.content?.data;
         if (!Array.isArray(sections)) throw new Error('Invalid homepage');
         const fields = [...titleFields, 'backdrop', 'description', 'runtime'];
+        function channelTitle(title) {
+            const card = pick(title, fields);
+            // A badge can be plain text or an object with extra private fields.
+            const values = [title.quality, title.quality_label, title.video_quality, title.badge, title.label,
+                ...(Array.isArray(title.badges) ? title.badges.slice(0, 12) : [])];
+            const badges = values.map(v => typeof v === 'string' ? v : v?.label || v?.name)
+                .filter(v => typeof v === 'string' && v.length <= 100);
+            if (badges.length) card.badges = badges;
+            return card;
+        }
         const rows = sections.filter(s => ['trending', 'Movies', 'series'].includes(s?.slug) &&
             Array.isArray(s.content?.data)).map(s => ({
             slug:s.slug,
             content:{data:s.content.data.filter(t => t?.model_type === 'title')
-                .slice(0, 20).map(t => pick(t, fields))},
+                .slice(0, 20).map(channelTitle)},
         }));
         if (!rows.some(s => s.content.data.length)) throw new Error('Empty homepage');
         return {channel:{content:{data:rows}}};

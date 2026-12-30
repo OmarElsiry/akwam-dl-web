@@ -84,7 +84,7 @@ def run():
         expect(page.locator(".pick")).to_have_count(34)
         assert page.locator(".pick > .provider-badge").count() == page.locator(".pick").count()
         expect(page.locator(".feature .provider-badge")).to_have_text("Akwam")
-        page.get_by_role("button", name="Open Severance", exact=True).click()
+        page.get_by_role("button", name="Open Severance").click()
         expect(page.locator(".episode-item")).to_have_count(6)
         page.get_by_role("button", name="Download season").click()
         expect(page.locator(".season-progress")).to_contain_text("5 of 6 available")
