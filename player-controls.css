@@ -94,7 +94,7 @@
 .watch-transport [data-action=play]:hover { background: #ffca6e; }
 .watch-transport [data-action=play] .icon { width: 48%; height: 48%; }
 .watch-transport [data-action=play]:focus-visible { outline-offset: 4px; }
-.watch-transport .watch-minutes {
+.watch-transport .watch-long-skip {
     width: auto;
     padding: 0 14px;
     height: var(--button);
@@ -283,7 +283,7 @@
     .watch-opening span::before { width: 12px; height: 12px; }
     .watch-opening span { gap: 3px; padding: 6px 8px; }
     .watch-transport { top: 41%; gap: 10px; }
-    .watch-transport .watch-minutes { font-size: 12px; padding: 0 9px; }
+    .watch-transport .watch-long-skip { font-size: 12px; padding: 0 9px; }
     .watch-dock { padding-top: 18px; padding-bottom: 2px; }
     .watch-tools { gap: 1px; }
     .watch-volume { display: none; }
@@ -298,7 +298,7 @@
 @container player (max-width: 370px) {
     .watch-ui { --button: 36px; --main: 1.14; --pad: 9px; }
     .watch-transport { top: 39%; gap: 6px; }
-    .watch-transport .watch-minutes { font-size: 11px; padding-inline: 7px; }
+    .watch-transport .watch-long-skip { font-size: 11px; padding-inline: 7px; }
     .watch-dock { padding-top: 10px; }
     .watch-clock { font-size: 11px; }
     .watch-rate { min-width: 38px; font-size: 12px; }
@@ -306,7 +306,7 @@
 }
 @container player (max-width: 305px) {
     .watch-transport { gap: 4px; }
-    .watch-transport .watch-minutes { padding-inline: 5px; }
+    .watch-transport .watch-long-skip { padding-inline: 5px; }
     .watch-total { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

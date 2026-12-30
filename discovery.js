@@ -1,3 +1,7 @@
+// Unreported capabilities stay on the regular layout.
+const lightMode = !!navigator.connection?.saveData || navigator.deviceMemory <= 2 || navigator.hardwareConcurrency <= 2;
+document.documentElement.classList.toggle('light-mode', lightMode);
+
 // Keep in sync with api/release_quality.py. A quality tag can be next to an
 // Arabic title or a resolution. Don't match words like Camera or HDTV.
 function hasCameraQuality(value) {
@@ -154,12 +158,17 @@ function createDiscovery(sources, onChange) {
             let batch;
             const notify = () => { if (active && !document.hidden) onChange(); };
             const fallback = firstVisit && setTimeout(() => { firstVisit = false; notify(); }, 2500);
-            await Promise.all(pending.map(async listing => {
-                await load(listing);
-                if (!batch && feeds.has(listing.key)) {
-                    batch = setTimeout(() => { batch = null; notify(); }, 250);
+            async function pull() {
+                while (pending.length && active && !document.hidden) {
+                    const listing = pending.shift();
+                    await load(listing);
+                    if (!batch && feeds.has(listing.key)) {
+                        batch = setTimeout(() => { batch = null; notify(); }, lightMode ? 650 : 250);
+                    }
                 }
-            }));
+            }
+            const slots = lightMode ? Math.min(2, pending.length) : pending.length;
+            await Promise.all(Array.from({length:slots}, pull));
             clearTimeout(batch);
             clearTimeout(fallback);
             loading = false;
@@ -190,6 +199,18 @@ function createDiscovery(sources, onChange) {
         }
         refresh();
     });
+
+    // The home page merges duplicate films. Keep the underlying catalogue
+    // links available for a later search or a different playback source.
+    function recentMovies(source) {
+        if (!restored) restore();
+        const result = [];
+        for (const section of ['movies', 'arabic']) {
+            const row = feeds.get(source + '.' + section)?.[section] || feeds.get(source)?.[section];
+            if (row && Date.now() - row.updated * 1000 < MAX_AGE) result.push(...row.items);
+        }
+        return result;
+    }
 
     function selection() {
         const now = Date.now();
@@ -279,5 +300,5 @@ function createDiscovery(sources, onChange) {
         };
     }
 
-    return {setActive, selection};
+    return {setActive, selection, recentMovies};
 }

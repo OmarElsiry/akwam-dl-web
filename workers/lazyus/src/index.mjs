@@ -2,12 +2,15 @@
 // belong to the publisher. No request, credential or Range header is relayed.
 import { catalogueRedirect, editions, egyBestFiles, inertListing, readPage } from './listing.mjs';
 import { catalogueData, requestPage } from './egydead.mjs';
+import wecimaHosts from '../../../api/wecima_hosts.json' with {type:'json'};
+
+const currentWecima = new Map(wecimaHosts.flatMap(hosts => hosts.map(host => [host, hosts[0]])));
 
 const sites = {
   akwam: 'https://akwam.ss',
   egydead: 'https://egydead.ca',
   sahid4u: 'https://shahid4u.fans',
-  wecima: 'https://mywecima1.homes',
+  wecima: 'https://' + wecimaHosts[0][0],
   royaldrama: 'https://w13.royal-drama.com',
   faselhd: 'https://faselhd.online',
 };
@@ -49,7 +52,13 @@ function titlePage(source, value, action) {
   }
   if ((action === 'watch' || action === 'downloads') && source !== 'wecima' && source !== 'royaldrama') return;
   if (source === 'wecima' || source === 'royaldrama') {
-    if (url.origin !== base && !(source === 'wecima' && url.hostname === 'wemycima1.living')) return;
+    // Old bookmarks use the same video ID. Rebuild on the current origin
+    // without following publisher redirects to arbitrary destinations.
+    if (source === 'wecima') {
+      const current = currentWecima.get(url.hostname);
+      if (!current) return;
+      url.hostname = current;
+    } else if (url.origin !== base) return;
     if (path !== '/watch.php' || !/^\?vid=[\w-]{1,64}$/.test(url.search)) return;
     if (action === 'downloads') return url.origin + '/downloads.php' + url.search;
     return url.origin + (action === 'watch' ? (source === 'wecima' ? '/play.php' : '/view.php') : path) + url.search;

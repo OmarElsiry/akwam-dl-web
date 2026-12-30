@@ -52,11 +52,11 @@ const PlayerControls = (() => {
         layer.innerHTML = `
             <div class="watch-title" dir="auto"></div>
             <div class="watch-transport">
-                <button type="button" data-action="back-minutes" class="watch-minutes" hidden></button>
+                <button type="button" data-action="back-30" class="watch-long-skip" hidden></button>
                 <button type="button" data-action="back"></button>
                 <button type="button" data-action="play"></button>
                 <button type="button" data-action="forward"></button>
-                <button type="button" data-action="forward-minutes" class="watch-minutes" hidden></button>
+                <button type="button" data-action="forward-30" class="watch-long-skip" hidden></button>
             </div>
             <div class="watch-dock">
                 <div class="watch-progress">
@@ -156,8 +156,8 @@ const PlayerControls = (() => {
         const shortBack = button('back', skip(true), tr('Back 10 seconds','ترجيع ١٠ ثواني'), () => skipBy(-10));
         const play = button('play', svg('play'), tr('Play','تشغيل'), usePlay);
         const shortForward = button('forward', skip(false), tr('Forward 10 seconds','تقديم ١٠ ثواني'), () => skipBy(10));
-        const back = button('back-minutes', tr('−10 min','−١٠ د'), tr('Back 10 minutes','ترجيع ١٠ دقايق'), () => skipBy(-600));
-        const forward = button('forward-minutes', tr('+10 min','+١٠ د'), tr('Forward 10 minutes','تقديم ١٠ دقايق'), () => skipBy(600));
+        const back = button('back-30', tr('−30 s','−٣٠ ث'), tr('Back 30 seconds','ترجيع ٣٠ ثانية'), () => skipBy(-30));
+        const forward = button('forward-30', tr('+30 s','+٣٠ ث'), tr('Forward 30 seconds','تقديم ٣٠ ثانية'), () => skipBy(30));
         // Include the printed sign and units in the name used by voice control.
         back.setAttribute('aria-label', back.textContent + tr(' · Rewind',' · ترجيع'));
         forward.setAttribute('aria-label', forward.textContent + tr(' · Skip forward',' · تقديم'));
@@ -221,7 +221,7 @@ const PlayerControls = (() => {
             const end = duration();
             seek.max = end || 1;
             seek.disabled = shortBack.disabled = shortForward.disabled = !end;
-            back.hidden = forward.hidden = end < 600;
+            back.hidden = forward.hidden = end < 30;
             text(total, ' / ' + (video.duration === Infinity ? tr('Live','مباشر') : time(video.duration)));
             progress();
             buffered();
@@ -470,7 +470,7 @@ const PlayerControls = (() => {
                     navigating = true;
                     (el === seek || seek.disabled ? mute : seek).focus();
                 } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
-                    skipBy((key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 600 : 10));
+                    skipBy((key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 30 : 10));
                 } else if (key === 'MediaRewind' || key === 'j') skipBy(-10);
                 else if (key === 'MediaFastForward' || key === 'l') skipBy(10);
                 else if (key === 'Home') go(0);

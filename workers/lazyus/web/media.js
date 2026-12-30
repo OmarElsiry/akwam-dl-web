@@ -72,6 +72,32 @@ const PublicMedia = (() => {
     function available(data) {
         return [...data.servers, ...data.downloads].some(entry => direct(entry.url) || edition(entry.url));
     }
+    // A published embed ID can still yield a signed link whose manifest is
+    // unavailable to this browser. Check the playlist header, never segments.
+    async function canOpenPlaylist(entry, signal) {
+        try {
+            const [file] = await read(entry, signal);
+            if (!file || !cdn(file.url) || !playlist(file.url)) return false;
+            const response = await fetch(file.url, {
+                signal, credentials:'omit', referrerPolicy:'no-referrer', redirect:'error', cache:'no-store'
+            });
+            if (!response.ok || !response.body) {
+                await response.body?.cancel();
+                return false;
+            }
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let prefix = '';
+            try {
+                while (prefix.length < 7) {
+                    const {value, done} = await reader.read();
+                    if (done) return false;
+                    prefix += decoder.decode(value.subarray(0, 10), {stream:true});
+                }
+                return prefix.startsWith('#EXTM3U');
+            } finally { await reader.cancel(); }
+        } catch { return false; }
+    }
     async function files(data, signal) {
         const entries = [...data.servers, ...data.downloads];
         const choices = new Map(), qualities = new Set();
@@ -134,7 +160,10 @@ const PublicMedia = (() => {
             if (video.error?.code !== 1) fail();
         }, {signal});
         if (resume?.time) video.addEventListener('loadedmetadata', () => {
-            if (resume.time < video.duration) video.currentTime = resume.time;
+            // A different provider may publish a cut with a different timeline.
+            if (resume.time < video.duration && (!resume.crossSource || Math.abs(resume.duration - video.duration) <= 2)) {
+                video.currentTime = resume.time;
+            }
         }, {signal, once:true});
         if (resume?.rate) video.defaultPlaybackRate = video.playbackRate = resume.rate;
         if (resume) {
@@ -164,7 +193,7 @@ const PublicMedia = (() => {
             if (signal.aborted || stopped) return;
             if (!Hls.isSupported()) return fail();
             const hls = video._hls = new Hls({
-                enableWorker:false, maxBufferLength:30, maxMaxBufferLength:60, backBufferLength:30,
+                autoStartLoad:false, enableWorker:false, maxBufferLength:30, maxMaxBufferLength:60, backBufferLength:30,
                 xhrSetup(xhr, address) {
                     if (!cdn(address)) throw new Error('Unknown playlist host');
                     xhr.withCredentials = false;
@@ -181,14 +210,18 @@ const PublicMedia = (() => {
                     picker.add(new Option(tr('Auto','تلقائي'), '-1'));
                     hls.levels.forEach((level, i) => picker.add(new Option(
                         level.height ? level.height + 'p' : Math.round(level.bitrate / 1000) + ' kbps', i)));
+                    const medium = hls.levels.findIndex(level => level.height === 480);
+                    if (medium !== -1) hls.startLevel = hls.loadLevel = medium;
+                    picker.value = String(medium);
                     picker.onchange = () => { hls.currentLevel = Number(picker.value); };
                     if (video._controls) {
-                        video._controls.setQuality([...picker.options], '-1', value => { hls.currentLevel = Number(value); });
+                        video._controls.setQuality([...picker.options], picker.value, value => { hls.currentLevel = Number(value); });
                     } else {
                         stage.after(picker);
                         signal.addEventListener('abort', () => picker.remove(), {once:true});
                     }
                 }
+                hls.startLoad();
                 begin();
             });
             timer = setTimeout(fail, 15000);
@@ -196,5 +229,5 @@ const PublicMedia = (() => {
             hls.loadSource(src);
         }).catch(fail);
     }
-    return {available, direct, cdn, edition, playlist, playback, files, play};
+    return {available, canOpenPlaylist, direct, cdn, edition, playlist, playback, files, play};
 })();

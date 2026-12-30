@@ -6,6 +6,8 @@ const state = {
     refreshSearchText: null,
     sessionLibrary: false,
     groups:        new Map(),
+    searchPage:    1,
+    drawerPage:    1,
     view:          'home',
     browseFilters: {},
     query:         '',
@@ -26,6 +28,7 @@ const dom = {
     searchBtn:       document.getElementById('searchBtn'),
     searchInput:     document.getElementById('searchInput'),
     resultsGrid:     document.getElementById('resultsGrid'),
+    resultsPages:    document.getElementById('resultsPages'),
     loading:         document.getElementById('loading'),
     overlay:         document.getElementById('overlay'),
     mainModal:       document.getElementById('mainModal'),
@@ -102,12 +105,17 @@ const sourceLabels = Object.fromEntries([...dom.providerOpts].map(opt => [opt.da
 const allPicks = Object.values(catalog).flat();
 const offlinePicks = Object.fromEntries(Object.entries(catalog).map(([key, items]) =>
     [key, items.filter(isDiscoveryPick)]));
-const wecimaSites = ['mywecima1.homes', 'wemycima1.living', 'mywecima1.cam',
-    'myweciima.cam', 'wemycima1.cam', 'myweecima.boats', 'wemycimaa.lifestyle',
-    'myweecima.site', 'wemycimaa.pics'];
+// Pages and the Python catalogue use api/wecima_hosts.json. Keep the
+// standalone HTML fallback in sync for saved links and direct searches.
+const wecimaCatalogues = typeof publishedWecimaHosts !== 'undefined' ? publishedWecimaHosts : [
+    ['mywecima1.boats','mywecima1.lat','mywecima1.lol','mywecima1.homes','mywecima1.cam','myweciima.cam','myweecima.boats','myweecima.site'],
+    ['wemycima1.lol','wemycima1.quest','wemycima1.living','wemycima1.cam','wemycimaa.lifestyle','wemycimaa.pics']
+];
+const wecimaOrigins = new Map(wecimaCatalogues.flatMap(hosts => hosts.map(host => [host, hosts[0]])));
+const wecimaSites = [...wecimaOrigins.keys()];
 
 function catalogueHost(item) {
-    const url = remoteMediaUrl(item?.url);
+    const url = remoteMediaUrl(item && savedUrl(item));
     if (!url) return '';
     const host = new URL(url).hostname.replace(/^www\./, '');
     return ['egydead.ca', 'shfu.cam', 'shahid4u.fans', 'shahid4u2.net', ...wecimaSites].includes(host) ? host : '';
@@ -125,24 +133,51 @@ function titleMeta(item) {
     return { title: label, year: item.year || '' };
 }
 
-function applyResultFilters() {
-    const shells = Array.from(dom.resultsGrid.children);
+function applyResultFilters(requested = state.searchPage, arriving = false) {
     const type = dom.filterType.value;
     const sort = dom.filterSort.value;
-    shells.sort((a,b) => {
-        if (sort === 'az') return a.dataset.title.localeCompare(b.dataset.title, undefined, {sensitivity:'base'});
-        if (sort === 'year') return (+b.dataset.year || 0) - (+a.dataset.year || 0);
-        return Number(a.dataset.rank) - Number(b.dataset.rank);
+    const entries = [...state.groups.values()];
+    const matching = entries.filter(({group}) => type === 'all' || group[0].type === type);
+    const byTitle = sort === 'az' && new Intl.Collator(tr('en','ar'), {sensitivity:'base'});
+    matching.sort((a,b) => {
+        if (byTitle) return byTitle.compare(a.title, b.title);
+        if (sort === 'year') return (+b.year || 0) - (+a.year || 0);
+        return a.rank - b.rank;
     });
+    // Keep a remote user's current card or open dialog's return target on
+    // screen when a later source inserts a better match before it.
+    if (arriving) {
+        const anchor = dom.resultsGrid.contains(document.activeElement) ? document.activeElement : state.lastFocus;
+        if (anchor && dom.resultsGrid.contains(anchor)) {
+            const at = matching.findIndex(entry => entry.shell?.contains(anchor));
+            if (at >= 0) requested = 1 + Math.floor(at / titlesPerPage);
+        }
+    }
+    const {rows, page} = pageItems(matching, dom.resultsPages, requested, number => {
+        applyResultFilters(number);
+        focusPage(dom.resultsGrid);
+    });
+    state.searchPage = page;
     const focused = dom.resultsGrid.contains(document.activeElement) ? document.activeElement : null;
-    let visible = 0;
-    shells.forEach((shell, index) => {
-        shell.hidden = type !== 'all' && shell.dataset.type !== type;
-        if (!shell.hidden) visible++;
+    const visible = new Set(rows);
+    for (const entry of entries) {
+        if (!entry.shell || visible.has(entry)) continue;
+        clearArtwork(entry.shell);
+        entry.shell.remove();
+        entry.shell = null;
+    }
+    rows.forEach((entry, index) => {
+        if (!entry.shell) {
+            entry.shell = titleCard(entry.group[0], 'result-item');
+            if (entry.group.length > 1) updateGroup(entry);
+        }
+        const {shell} = entry;
         if (shell !== dom.resultsGrid.children[index]) dom.resultsGrid.insertBefore(shell, dom.resultsGrid.children[index]);
     });
-    if (focused && document.activeElement !== focused) focused.focus({preventScroll:true});
-    dom.noMatches.hidden = !shells.length || visible > 0;
+    if (focused && document.activeElement !== focused) {
+        (focused.isConnected ? focused : dom.resultsGrid.querySelector('.result-item'))?.focus({preventScroll:true});
+    }
+    dom.noMatches.hidden = !entries.length || matching.length > 0;
     if (!dom.noMatches.hidden) {
         dom.noMatches.innerHTML = `<p>${tr('No results of this type.','مفيش نتائج من النوع ده.')}</p><button class="btn-secondary">${tr('Show all types','عرض كل الأنواع')}</button>`;
         dom.noMatches.querySelector('button').onclick = () => {
@@ -153,7 +188,7 @@ function applyResultFilters() {
     }
 }
 
-dom.filterType.onchange = dom.filterSort.onchange = applyResultFilters;
+dom.filterType.onchange = dom.filterSort.onchange = () => applyResultFilters(1);
 
 function updateFavBadge() {
     const count = state.favorites.length;
@@ -270,8 +305,8 @@ function playableServers(data, pageUrl) {
         ...(data.servers || [])
     ];
     const wecima = wecimaSites.includes(catalogueHost({url: pageUrl}));
-    const priority = ({url}) => {
-        if (isMediaFile(url)) return 0;
+    const priority = ({url, quality}) => {
+        if (isMediaFile(url)) return quality === '480p' ? -1 : 0;
         const host = new URL(url).hostname;
         // This player publishes a browser-readable HLS playlist on Wecima.
         if (wecima && host.startsWith('uqload.') && hasNativePlayer(url)) return 0.4;
@@ -432,6 +467,7 @@ function adaptiveQualities(wrap, video, Hls) {
             const cap = data.levels.findIndex(level => level.height === targetHeight);
             if (cap >= 0) hls.autoLevelCapping = cap;
         }
+        if (!wrap._selectedHeight && heights.includes(480) && heights.length > 1) wrap._selectedHeight = 480;
         const selected = data.levels.findIndex(level => level.height === wrap._selectedHeight);
         if (wrap._selectedHeight > 0 && selected >= 0) hls.loadLevel = selected;
         else wrap._selectedHeight = 0;
@@ -669,6 +705,7 @@ function teardownPlayerVideo(video) {
 
 function teardownPlayerContent(root = dom.mainModal) {
     if (!root) return;
+    clearArtwork(root);
     Downloads.cancel();
     movieLookup?.abort();
     root.querySelectorAll('a[download][href^="blob:"]').forEach(link => URL.revokeObjectURL(link.href));
@@ -1277,8 +1314,7 @@ let chosenFeature;
 // No arbitrary hosts, query strings, credentials or page referrers.
 const publicCovers = {
     'faselhd.online': /^\/public\/upload\/cover\/[\p{L}\p{M}\p{N}_.-]+$/u,
-    'mywecima1.homes': /^\/uploads\/thumbs\/[\w.-]+$/,
-    'wemycima1.living': /^\/uploads\/thumbs\/[\w.-]+$/,
+    ...Object.fromEntries(wecimaCatalogues.map(([host]) => [host, /^\/uploads\/thumbs\/[\w.-]+$/])),
     'w13.royal-drama.com': /^\/uploads\/thumbs\/[\w.-]+$/,
     'shahid4u.fans': /^\/wp-content\/uploads\/\d{4}\/\d{2}\/[\w.-]+$/,
     'img-akwam.dl365s.com': /^\/thumb\/\d+x\d+\/uploads\/[\w.-]+$/,
@@ -1318,21 +1354,24 @@ function artworkSources(urls, banner) {
         const url = new URL(remote);
         if (url.protocol === 'http:') url.protocol = 'https:';
         if (url.origin === location.origin) continue;
+        if (wecimaOrigins.has(url.host) && /^\/uploads\/thumbs\/[\w.-]+$/.test(url.pathname)) {
+            url.hostname = wecimaOrigins.get(url.host);
+        }
         const host = url.host;
         const catalogueArt = host === 'images.metahub.space' &&
             /^\/(?:poster|background|logo)\/medium\/tt\d{7,10}\/img$/.test(url.pathname);
         const publicImage = !url.search && !url.hash && (catalogueArt || publicCover(host, url.pathname));
         if (publicImage && host === 'img-akwam.dl365s.com' && (banner || devicePixelRatio > 1) &&
-                !navigator.connection?.saveData) {
+                !lightMode) {
             url.pathname = url.pathname.replace('/thumb/178x260/', banner ? '/thumb/534x780/' : '/thumb/356x520/');
         }
         if (publicImage && host === 'image.tmdb.org') {
             url.pathname = url.pathname.replace(/\/p\/(?:original|w1280)\//,
-                banner ? (innerWidth < 700 ? '/p/w780/' : '/p/w1280/') : '/p/w342/');
+                banner ? (lightMode || innerWidth < 700 ? '/p/w780/' : '/p/w1280/') : '/p/w342/');
         }
         const direct = url.href;
         if (sources.has(direct)) continue;
-        const width = banner ? (innerWidth < 700 ? 720 : 1080) : 360;
+        const width = banner ? (lightMode || innerWidth < 700 ? 720 : 1080) : lightMode ? 240 : 360;
         const alternate = publicImage && 'https://images.weserv.nl/?url=' + encodeURIComponent(direct) +
             '&w=' + width + '&output=webp&q=82&we';
         const preferCache = alternate && preferResized(host);
@@ -1382,6 +1421,10 @@ function legacyArtworkObserver() {
     };
 }
 
+function clearArtwork(root) {
+    for (const frame of root.querySelectorAll('.poster, .backdrop, .feature h1')) pendingArtwork.get(frame)?.stop();
+}
+
 function loadArtwork(frame, urls, ready, missing, banner = false) {
     pendingArtwork.get(frame)?.stop();
     const pending = new Set();
@@ -1405,7 +1448,7 @@ function loadArtwork(frame, urls, ready, missing, banner = false) {
         if (!visible || !queue.length) return;
         // Keep a slow original alive until its alternative has really loaded.
         // If both stall, free the oldest slot to try another known cover.
-        const delay = navigator.connection?.saveData ? 3000 : 1200;
+        const delay = lightMode ? 3000 : 1200;
         timer = setTimeout(() => {
             if (pending.size === 2) cancel(pending.values().next().value);
             next();
@@ -1485,12 +1528,17 @@ function setView(view) {
     dom.discover.hidden = view === 'search';
     dom.results.hidden = !dom.discover.hidden;
     railObserver?.disconnect();
+    clearArtwork(dom.discover);
     dom.discover.replaceChildren();
     document.querySelectorAll('#navigation a').forEach(link => {
         if (link.dataset.view === view) link.setAttribute('aria-current','page');
         else link.removeAttribute('aria-current');
     });
+    clearArtwork(dom.resultsGrid);
     dom.resultsGrid.replaceChildren();
+    dom.resultsPages.replaceChildren();
+    dom.resultsPages.hidden = true;
+    state.searchPage = 1;
     dom.resultsGrid.classList.remove('landscape-results');
     dom.resultsFilterBar.hidden = dom.noMatches.hidden = true;
     dom.filterSort.value = 'default';
@@ -1529,6 +1577,7 @@ function renderDiscovery() {
     const scroll = new Map([...dom.discover.querySelectorAll('.rail')].map(strip =>
         [strip.parentElement.dataset.section, strip.scrollLeft]));
     railObserver?.disconnect();
+    clearArtwork(dom.discover);
     dom.discover.replaceChildren();
     dom.discover.setAttribute('aria-busy', String(!feed && !library));
     const section = document.createElement('div');
@@ -1671,6 +1720,7 @@ document.getElementById('languageBtn').onclick = () => {
         // Translate the current results without repeating a network request
         // or losing a selected filter if a provider has since gone offline.
         if (state.results.length) {
+            clearArtwork(dom.resultsGrid);
             dom.resultsGrid.replaceChildren();
             state.groups.clear();
             renderResults(state.results);
@@ -2076,7 +2126,7 @@ function openModal(title, showBack = false, wideVideo = false) {
     // Wide mode for video embeds
     if (wideVideo) dom.mainModal.classList.add('modal-wide');
     else           dom.mainModal.classList.remove('modal-wide');
-    requestAnimationFrame(() => dom.closeModal.focus());
+    dom.closeModal.focus({preventScroll:true});
 }
 
 function closeModal() {
@@ -2115,8 +2165,9 @@ dom.modalBackBtn.onclick = () => {
         const prev = state.modalHistory.pop();
         const video = dom.modalList.querySelector('video');
         const position = video && !video.ended ? video.currentTime : 0;
+        const duration = video?.duration;
         teardownPlayerContent(dom.modalList);
-        prev(position);
+        prev(position, duration);
     }
 };
 dom.closeModal.onclick = closeModal;
@@ -2130,7 +2181,7 @@ function openDonation() {
     dom.donationOverlay.classList.add('active');
     dom.donationOverlay.setAttribute('aria-hidden', 'false');
     document.body.classList.add('is-locked');
-    requestAnimationFrame(() => dom.closeDonation.focus());
+    dom.closeDonation.focus({preventScroll:true});
 }
 
 function closeDonation() {
@@ -2199,6 +2250,8 @@ window.copyToClipboard = async (text, btn) => {
 // ============================================================
 function openDrawer() {
     state.lastFocus = document.activeElement;
+    state.drawerPage = 1;
+    dom.favoritesList.scrollTop = 0;
     dom.libraryFilter.value = '';
     renderFavorites();
     dom.drawer.classList.add('active');
@@ -2208,7 +2261,8 @@ function openDrawer() {
     dom.drawerOverlay.setAttribute('aria-hidden', 'false');
     dom.favoritesBtn.setAttribute('aria-expanded', 'true');
     document.body.classList.add('is-locked');
-    requestAnimationFrame(() => dom.closeDrawer.focus());
+    // A deferred focus can steal the first key press from a TV remote.
+    dom.closeDrawer.focus({preventScroll:true});
 }
 function closeDrawer() {
     dom.drawer.classList.remove('active');
@@ -2224,15 +2278,28 @@ function closeDrawer() {
 
 dom.favoritesBtn.onclick = openDrawer;
 dom.closeDrawer.onclick  = closeDrawer;
-dom.libraryFilter.addEventListener('input', renderFavorites);
+dom.libraryFilter.addEventListener('input', () => {
+    state.drawerPage = 1;
+    dom.favoritesList.scrollTop = 0;
+    renderFavorites();
+});
+
+function savedUrl(item) {
+    return item.source === 'wecima' ? catalogueLink(item.url)?.url || item.url : item.url;
+}
 
 function readFavorites() {
     // In private browsing or when storage is full, keep unsaved tab changes.
     if (state.sessionLibrary) return;
     try {
         const saved = JSON.parse(localStorage.getItem(state.storageKey));
-        state.favorites = Array.isArray(saved) ? saved.filter(item =>
-            typeof item?.url === 'string' && item.url && typeof item.name === 'string' && item.name) : [];
+        const unique = new Map();
+        for (const item of Array.isArray(saved) ? saved : []) {
+            if (typeof item?.url !== 'string' || !item.url || typeof item.name !== 'string' || !item.name) continue;
+            const url = savedUrl(item);
+            if (!unique.has(url)) unique.set(url, {...item, url});
+        }
+        state.favorites = [...unique.values()];
     } catch { /* Keep the current list when storage is unavailable. */ }
 }
 
@@ -2262,15 +2329,16 @@ window.addEventListener('storage', event => {
 });
 
 function toggleFavorite(item, type) {
-    const remove = state.favorites.some(entry => entry.url === item.url);
+    const url = savedUrl(item);
+    const remove = state.favorites.some(entry => entry.url === url);
     // Merge this one user's action with changes made in another tab.
     readFavorites();
-    const idx = state.favorites.findIndex(f => f.url === item.url);
+    const idx = state.favorites.findIndex(f => f.url === url);
     if (remove && idx >= 0) state.favorites.splice(idx, 1);
-    if (!remove && idx < 0) state.favorites.push({ ...item, type });
+    if (!remove && idx < 0) state.favorites.push({ ...item, type, url });
     saveFavorites();
     document.querySelectorAll('.fav-toggle').forEach(button => {
-        if (button.dataset.url === item.url) updateFavoriteButton(button, !remove);
+        if (button.dataset.url === url) updateFavoriteButton(button, !remove);
     });
     if (dom.drawer.classList.contains('active')) renderFavorites();
     if (state.view === 'library') {
@@ -2317,10 +2385,10 @@ function saveButton(item, withLabel = false) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = withLabel ? 'fav-toggle hero-save btn-secondary' : 'fav-toggle';
-    button.dataset.url = item.url;
+    button.dataset.url = savedUrl(item);
     button.dataset.name = item.name;
     button.innerHTML = icon('save') + (withLabel ? '<span></span>' : '');
-    updateFavoriteButton(button, state.favorites.some(saved => saved.url === item.url));
+    updateFavoriteButton(button, state.favorites.some(saved => saved.url === button.dataset.url));
     button.onclick = () => toggleFavorite(item, item.type);
     return button;
 }
@@ -2331,13 +2399,19 @@ function featuredMatch(item) {
         p.name.toLowerCase() === title.toLowerCase() && (!year || String(year) === p.year)));
 }
 
+let portraitIndex;
 function releasePortrait(item) {
     if (typeof releasePortraits === 'undefined' || /مدبلج/.test(item.name)) return;
     const {title, year} = titleMeta(item);
     if (!year) return;
-    const key = movieKey(title);
-    return releasePortraits.find(([name, type, date]) =>
-        String(year) === date && item.type === type && movieKey(name) === key)?.[3];
+    if (!portraitIndex) {
+        portraitIndex = new Map();
+        for (const [name, type, date, url] of releasePortraits) {
+            const key = type + date + movieKey(name);
+            if (!portraitIndex.has(key)) portraitIndex.set(key, url);
+        }
+    }
+    return portraitIndex.get(item.type + year + movieKey(title));
 }
 
 function fillPoster(wrap, item, alternates = []) {
@@ -2355,7 +2429,7 @@ function fillPoster(wrap, item, alternates = []) {
         wrap.replaceChildren(img);
         if (img.naturalWidth > img.naturalHeight * 1.2 && !wrap.closest('.landscape-results, .episode-item')) {
             wrap.classList.add('wide-art');
-            wrap.prepend(artworkBackground(img));
+            if (!lightMode) wrap.prepend(artworkBackground(img));
         }
     }, () => {
         // A grouped search result can already have a working cover.
@@ -2440,13 +2514,7 @@ function titleCard(item, kind, index = 0) {
         };
     }
     shell.append(open, save);
-    if (kind === 'result-item') {
-        const q = state.query.toLowerCase();
-        const name = title.toLowerCase();
-        const rank = name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : 3;
-        const episodePenalty = item.type === 'episode' && !/(الحلق|episode|\bs\d+\s*e\d+)/i.test(q) ? 0.85 : 0;
-        Object.assign(shell.dataset, { title, year, type:item.type, rank:rank + episodePenalty + (item.catalogue_only ? 4 : 0) });
-    }
+    if (kind !== 'drawer-item') filmRatings.add(shell, item, 'card');
     return shell;
 }
 
@@ -2509,6 +2577,7 @@ function showChoices(group) {
     state.modalHistory = [];
     openModal(title);
     const label = document.createElement('h3');
+    if (!episodes) filmRatings.add(dom.modalList, group[0], 'detail');
     label.className = 'panel-label';
     label.textContent = episodes ? `${group.length} ${tr('episodes','حلقة')} · ${sourceLabels[group[0].source]}` : tr('Choose a source','اختر المصدر');
     dom.modalList.append(label);
@@ -2545,10 +2614,14 @@ function showChoices(group) {
         appendEpisodeFilter(dom.modalList, rows);
     }
     dom.modalList.append(...rows);
+    if (!episodes && typeof PublicPlayer !== 'undefined') {
+        PublicPlayer.groupEditions(sorted, rows, () => showChoices(group));
+    }
 }
 
 function updateGroup(entry) {
     const {shell, group} = entry;
+    if (!shell) return;
     const open = shell.querySelector('.result-item');
     const first = group[0];
     const info = shell.querySelector('.title-info');
@@ -2568,8 +2641,10 @@ function updateGroup(entry) {
         `<span>${label}</span>` :
         `<span>${escapeHtml(titleMeta(first).year)}</span><span class="type-badge">${typeName('movie')}</span><span>${label}</span>`;
     // Saving a choice must preserve its actual provider, season and URL.
-    shell.querySelector('.fav-toggle')?.remove();
-    if (group.some(item => !item.catalogue_only) && +shell.dataset.rank >= 4) shell.dataset.rank -= 4;
+    const save = shell.querySelector('.fav-toggle');
+    if (save && save === document.activeElement) open.focus({preventScroll:true});
+    if (save && save === state.lastFocus) state.lastFocus = open;
+    save?.remove();
     // Prefer posters over a cropped landscape still, irrespective of which
     // search request returned first. Keep the previous image if a swap fails.
     const candidates = group.filter(it => it.poster || it.thumbnail);
@@ -2579,31 +2654,34 @@ function updateGroup(entry) {
 }
 
 function renderResults(items) {
-    const fragment = document.createDocumentFragment();
     const changed = new Set();
-    items.forEach((item, i) => {
+    const q = state.query.toLowerCase();
+    items.forEach(item => {
         const key = groupKey(item);
         let entry = state.groups.get(key);
         if (entry) {
             entry.group.push(item);
+            if (!item.catalogue_only && entry.rank >= 4) entry.rank -= 4;
             changed.add(entry);
             return;
         }
-        const shell = titleCard(item, 'result-item', i);
-        state.groups.set(key, {shell, group:[item]});
-        fragment.append(shell);
+        const {title, year} = titleMeta(item);
+        const name = title.toLowerCase();
+        const rank = name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : 3;
+        const episodePenalty = item.type === 'episode' && !/(الحلق|episode|\bs\d+\s*e\d+)/i.test(q) ? 0.85 : 0;
+        state.groups.set(key, {group:[item], title, year, rank:rank + episodePenalty + (item.catalogue_only ? 4 : 0)});
     });
     changed.forEach(updateGroup);
-    dom.resultsGrid.append(fragment);
     dom.resultsFilterBar.hidden = false;
     const available = new Set(state.results.map(item => item.type));
     for (const option of dom.filterType.options) {
         option.hidden = option.value !== 'all' && !available.has(option.value);
     }
-    applyResultFilters();
+    applyResultFilters(state.searchPage, true);
 }
 
 function renderFavorites() {
+    clearArtwork(dom.favoritesList);
     dom.favoritesList.replaceChildren();
     dom.libraryFilter.hidden = dom.shareFavoritesBtn.hidden = !state.favorites.length;
     if (!state.favorites.length) {
@@ -2616,7 +2694,14 @@ function renderFavorites() {
         dom.favoritesList.innerHTML = `<div class="drawer-empty" role="status">${tr('No saved titles match your search.','مفيش أعمال محفوظة بالاسم ده.')}</div>`;
         return;
     }
-    matches.forEach((item, index) => dom.favoritesList.append(titleCard(item, 'drawer-item', index)));
+    const nav = document.createElement('nav');
+    const {rows, page} = pageItems(matches, nav, state.drawerPage, number => {
+        state.drawerPage = number;
+        renderFavorites();
+        focusPage(dom.favoritesList);
+    });
+    state.drawerPage = page;
+    dom.favoritesList.append(...rows.map((item, index) => titleCard(item, 'drawer-item', index)), nav);
 }
 
 function handleItemClick(item, type, playNow = false, fromDetails = false) {
@@ -2624,8 +2709,10 @@ function handleItemClick(item, type, playNow = false, fromDetails = false) {
     const pending = openItem(item, type, playNow);
     const active = state.activeItem;
     pending.then(() => {
-        if (!fromDetails || playNow || state.activeItem?.url !== item.url) return;
-        const files = dom.modalList.querySelector('details.downloads-section');
+        if (!fromDetails || playNow) return;
+        const url = typeof PublicDirectory === 'undefined' ? item.url : PublicDirectory.title(item.source, item.url);
+        if (state.activeItem?.url !== url) return;
+        const files = dom.modalList.querySelector('details.downloads-section:not(.movie-sources)');
         if (files) {
             files.open = true;
             files.querySelector('summary')?.focus({preventScroll:true});
@@ -2736,10 +2823,6 @@ async function handleAkwamClick(item, type, playNow = false, cached = null) {
     }
 }
 
-function movieKey(name) {
-    return name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-}
-
 async function findMovieStream(movie) {
     // Full MP4 files can require several megabytes of index data before the
     // browser can play anything. Look for a segmented edition of this film.
@@ -2831,7 +2914,6 @@ async function handleQualitySelect(url, autoPlay = false, cached = null, resumeA
     const version = modalVersion;
     const item = state.activeItem;
     const connection = navigator.connection;
-    const conserveData = connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
     const automatic = autoPlay === 'auto' && !connection?.saveData;
     showModalLoading(!cached || automatic);
     if (automatic) {
@@ -2868,8 +2950,7 @@ async function handleQualitySelect(url, autoPlay = false, cached = null, resumeA
     if (autoPlay) {
         const previous = data.qualities.find(q => q.quality === autoPlay);
         if (previous) return select(previous);
-        if (smaller && conserveData) return select(smaller);
-        return select(data.qualities.find(q => q.quality === '720p') || data.qualities[0]);
+        return select(smaller || data.qualities.find(q => q.quality === '720p') || data.qualities[0]);
     }
     const heading = document.createElement('h3');
     heading.className = 'panel-label';
@@ -3522,6 +3603,11 @@ function catalogueLink(query) {
         const url = new URL(query);
         if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
         const path = decodeURIComponent(url.pathname);
+        if (wecimaOrigins.has(url.hostname) && path === '/watch.php' &&
+                /^\?vid=[\w-]{1,64}$/.test(url.search) && !url.hash) {
+            url.hostname = wecimaOrigins.get(url.hostname);
+            return {source:'wecima', url:url.href};
+        }
         if (url.host === 'shahid4u.fans' && /^\/(?:series\/|مشاهدة-|فيلم-|مسلسل-)[^/]+\/?$/u.test(path)) {
             return {source:'sahid4u', url:url.origin + url.pathname};
         }
@@ -3661,7 +3747,7 @@ async function doSearch(push = true) {
     let remaining = jobs.length;
     state.refreshSearchText = () => {
         dom.resultsTitle.textContent = link ? sourceLabels[state.provider] + tr(' title','') : tr(`Results for “${query}”`, `نتائج البحث عن «${query}»`);
-        if (remaining === jobs.length) return;
+        if (remaining === jobs.length && !state.groups.size) return;
         const count = state.groups.size;
         dom.searchStatus.textContent = tr(`${count} ${count === 1 ? 'match' : 'matches'}`, `${count} نتيجة`);
         const site = !all && catalogueHost(state.results[0]);
@@ -3697,10 +3783,20 @@ async function doSearch(push = true) {
             if (!count) showEmptyResults(all, failed.length === jobs.length);
         }
     };
-    state.refreshSearchText();
     showLoading(true);
     setSkeletons(true);
     const seen = new Set();
+    if (!link && typeof PublicDirectory !== 'undefined') {
+        const known = PublicDirectory.exactMovies(query, providers);
+        if (known.length) {
+            setSkeletons(false);
+            if (!all && state.provider === 'wecima') dom.resultsGrid.classList.add('landscape-results');
+            for (const item of known) seen.add(new URL(item.url).href);
+            state.results.push(...known);
+            renderResults(known);
+        }
+    }
+    state.refreshSearchText();
     await Promise.all(jobs.map(async ([source, type]) => {
         let items;
         try {
@@ -3809,7 +3905,7 @@ function decodeShareData(str) {
 
 function shareFields(item) {
     return {
-        s: item.source, t: item.type, n: item.name, u: item.url,
+        s: item.source, t: item.type, n: item.name, u: savedUrl(item),
         id: item.post_id, slug: item.slug, y: item.year,
         listing: item.catalogue_only || undefined, announcement: item.announcement_url
     };
@@ -3819,7 +3915,7 @@ function readSharedTitle(data) {
     if (!data || !Object.hasOwn(searches, data.s) || typeof data.n !== 'string' || !data.n.trim() ||
             typeof data.t !== 'string' || !remoteMediaUrl(data.u)) return null;
     return {
-        source: data.s, type: data.t, name: data.n, url: data.u,
+        source: data.s, type: data.t, name: data.n, url: savedUrl({source:data.s, url:data.u}),
         post_id: data.id, slug: data.slug, thumbnail: data.th, year: data.y,
         catalogue_only: data.listing === true, announcement_url: data.announcement
     };

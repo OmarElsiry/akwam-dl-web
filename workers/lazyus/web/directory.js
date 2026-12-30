@@ -3,10 +3,10 @@
 const PublicDirectory = (() => {
     const sites = {
         akwam:'akwam.ss', egydead:'egydead.ca', sahid4u:'shahid4u.fans',
-        faselhd:'faselhd.online', wecima:'mywecima1.homes', royaldrama:'w13.royal-drama.com'
+        faselhd:'faselhd.online', wecima:publishedWecimaHosts[0][0], royaldrama:'w13.royal-drama.com'
     };
     const imageHosts = new Set([...Object.values(sites), 'img-akwam.dl365s.com',
-        'image.tmdb.org', 'images.metahub.space', 'wemycima1.living', 'www.faselhd.si']);
+        'image.tmdb.org', 'images.metahub.space', ...publishedWecimaHosts.flat(), 'www.faselhd.si']);
     // Keep the full search index separate from the rotating offline picks.
     const entries = Object.values(publishedListings).flatMap(group => Object.values(group).flat());
     const backups = new Map();
@@ -30,7 +30,7 @@ const PublicDirectory = (() => {
     }
     let releases;
     function index() {
-        if (!releases) releases = fetch('/releases.json').then(r => {
+        if (!releases) releases = fetch('/releases.json', {signal:AbortSignal.timeout(7500)}).then(r => {
             if (!r.ok) throw new Error('Unavailable release index');
             return r.json();
         }).catch(() => { releases = null; return []; });
@@ -56,8 +56,10 @@ const PublicDirectory = (() => {
         if (/[\\?#\u0000-\u001f]/.test(path)) return '';
         u.hash = '';
         if (source === 'wecima' || source === 'royaldrama') {
-            const valid = host === sites[source] || source === 'wecima' && host === 'wemycima1.living';
-            return valid && path === '/watch.php' && /^\?vid=[\w-]{1,64}$/.test(search) ? u.href : '';
+            const current = source === 'wecima' ? wecimaOrigins.get(host) : host === sites[source] && host;
+            if (!current || path !== '/watch.php' || !/^\?vid=[\w-]{1,64}$/.test(search)) return '';
+            u.hostname = current;
+            return u.href;
         }
         if (search) return '';
         if (source === 'akwam' && /^(?:ak\.sv|akwam\.(?:ss|to|it))$/.test(host)
@@ -92,7 +94,14 @@ const PublicDirectory = (() => {
     }
     const clean = text => (text || '').trim().replace(/\s+/g, ' ').slice(0, 240);
     const yearOf = text => String(text || '').match(/(?:19|20)\d\d/)?.[0] || '';
-    const uniq = rows => [...new Map(rows.map(card => [card.url,card])).values()];
+    function uniq(rows) {
+        const unique = new Map();
+        for (const row of rows) {
+            const key = row.source === 'wecima' ? title(row.source, row.url) || row.url : row.url;
+            if (!unique.has(key)) unique.set(key, key === row.url ? row : {...row, url:key});
+        }
+        return [...unique.values()];
+    }
     function cameraBadge(box) {
         // Don't concatenate a badge into the neighboring title when the
         // publisher sends e.g. <span>CAM</span><span>Movie</span>.
@@ -108,7 +117,8 @@ const PublicDirectory = (() => {
         const data = page.channel?.content?.data?.flatMap(row => row.content?.data || []) || page.results || [page.title];
         return data.flatMap(row => {
             if (!row || !row.name || !Number.isSafeInteger(row.id) || row.model_type !== 'title') return [];
-            if (page.channel && hasCameraQuality(row)) return [];
+            const camera = hasCameraQuality(row);
+            if (page.channel && camera) return [];
             const year = yearOf(row.year || row.release_date);
             const name = clean(row.name).replace(/^(?:(?:HD|4K)\s*-\s*|متر[جح]م\s+|فيلم\s+|مسلسل\s+)+/i, '')
                 .replace(/(?:\s+(?:فيلم|مسلسل|مترجم))+$/, '').replace(year ? new RegExp(' ' + year + '$') : /$^/, '');
@@ -117,7 +127,7 @@ const PublicDirectory = (() => {
             return [{name, year, source:'egydead', type:row.is_series ? 'series' : 'movie',
                 url:'https://egydead.ca/titles/' + row.id + '/' + encodeURIComponent(slug || row.id),
                 poster:picture(row.poster, 'egydead'), backdrop:picture(row.backdrop, 'egydead', true),
-                summary:clean(row.description), runtime:row.runtime}];
+                summary:clean(row.description), runtime:row.runtime, ...(camera ? {quality:'CAM'} : {})}];
         });
     }
     function cards(source, page, group) {
@@ -135,7 +145,8 @@ const PublicDirectory = (() => {
             if (!href || result.has(href)) continue;
             const box = a.closest('.entry-box,.bg-primary2,.Thumb--GridItem,.list-movie,.cinema-card')
                 || a.closest(source === 'faselhd' ? '.item' : 'li') || a.closest('.pm-video-thumb') || a;
-            if (group !== 'search' && cameraBadge(box)) continue;
+            const camera = cameraBadge(box);
+            if (group !== 'search' && camera) continue;
             const img = box.querySelector('img, .media-cover[data-src], [data-lazy-style]');
             const raw = img?.dataset.src || img?.dataset.original || img?.dataset.lazySrc ||
                 img?.dataset.lazyStyle?.match(/url\(\s*["']?([^)"']+)/)?.[1] || img?.getAttribute('src');
@@ -157,6 +168,7 @@ const PublicDirectory = (() => {
             }
             const year = yearOf(box.querySelector('.badge-secondary,.year')?.textContent || name);
             const item = {source, name, url:href, poster:picture(raw, source), type, year};
+            if (camera) item.quality = 'CAM';
             if (source === 'faselhd') item.slug = new URL(href).pathname.slice(1).replace(/\/$/, '');
             result.set(href, item);
             if (result.size >= 60) break;
@@ -191,6 +203,24 @@ const PublicDirectory = (() => {
     }
     const normalize = raw => String(raw || '').normalize('NFKD').toLowerCase().replace(/\p{M}+/gu, '')
         .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    // Show exact movie matches without waiting for the search endpoint.
+    // The normal live requests still run and contribute new URLs.
+    function exactMovies(query, sources) {
+        const needle = normalize(query);
+        if (!needle) return [];
+        const matches = [];
+        const recent = sources.flatMap(source => discovery.recentMovies(source));
+        for (const item of [...recent, ...entries, ...allPicks]) {
+            if (item.type !== 'movie' || !sources.includes(item.source) || item.catalogue_only) continue;
+            const {title:name, year} = titleMeta(item);
+            if (!/^(?:19|20)\d\d$/.test(year)) continue;
+            const label = normalize(name);
+            if (label !== needle && label + ' ' + year !== needle) continue;
+            const canonical = title(item.source, item.url);
+            if (canonical && isDiscoveryPick(item)) matches.push({...item, url:canonical});
+        }
+        return uniq(matches);
+    }
     async function search(source, query, type) {
         const q = query.trim();
         const link = /^https?:\/\//i.test(q) ? title(source, q) : '';
@@ -198,7 +228,7 @@ const PublicDirectory = (() => {
             (source !== 'akwam' || type === row.type));
         if (link) {
             const found = matches.find(item => title(source, item.url) === link);
-            if (found) return [found];
+            if (found) return [{...found, url:link}];
             const {page} = await request(source,'title',{url:link});
             const label = source === 'egydead' ? page.title?.name : page.querySelector('h1')?.textContent;
             return [{name:clean(label || decodeURIComponent(new URL(link).pathname.split('/').filter(Boolean).pop()).replace(/-/g,' ')),
@@ -230,14 +260,17 @@ const PublicDirectory = (() => {
     async function matchingMovie(item, source, signal) {
         const {title:query, year} = titleMeta(item);
         if (item.type !== 'movie' || !/^(19|20)\d{2}$/.test(year) || source === item.source ||
-            !['akwam','sahid4u'].includes(source) || !query || query.length > 140) return;
-        const match = row => row.source === source && row.type === 'movie' &&
-            isDiscoveryPick(row) && groupKey(row) === groupKey(item) && !!title(source, row.url);
-        const known = entries.find(match);
-        if (known) return known;
+            !Object.hasOwn(sites, source) || !query || query.length > 140 || signal.aborted) return;
+        const key = groupKey(item);
+        const match = row => row.source === source && row.type === 'movie' && !row.catalogue_only &&
+            groupKey(row) === key && isDiscoveryPick(row) && !!title(source, row.url);
+        const known = state.groups.get(key)?.group.find(match) || discovery.recentMovies(source).find(match) ||
+            entries.find(match) || allPicks.find(match) ||
+            (['egydead','faselhd'].includes(source) && (await index()).find(match));
+        if (known || signal.aborted) return known || undefined;
         const params = source === 'akwam' ? {q:query,type:'movie'} : {q:query};
         const result = await request(source, 'search', params, signal);
         return cards(source, result.page, 'alternate').find(match);
     }
-    return {request, saved, fresh, search, matchingMovie, index, url, title, template, clean};
+    return {request, saved, fresh, search, exactMovies, matchingMovie, index, url, title, template, clean};
 })();

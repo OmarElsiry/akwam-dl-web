@@ -36,7 +36,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 def make_fixtures(base):
     output = base / 'film.mp4'
-    # A sparse, fast-seeking clip lets the ten-minute buttons reach real frames.
+    # A sparse, fast-seeking clip exercises the longer jumps on real frames.
     subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x26364d:s=160x90:r=4',
                     '-t', '1500', '-an', '-c:v', 'libx264', '-g', '12', '-threads', '1', '-movflags', '+faststart',
                     str(base / 'long.mp4')], check=True)
@@ -48,8 +48,12 @@ def make_fixtures(base):
     (base / 'master.m3u8').write_text('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=240000,RESOLUTION=160x90\nvod.m3u8\n')
     subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', str(output), '-vf', 'scale=96:54', '-c:v', 'libx264',
                     '-g', '24', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', str(base / 'small.m3u8')], check=True)
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', str(output), '-vf', 'scale=854:480', '-c:v', 'libx264',
+                    '-threads', '2', '-preset', 'ultrafast', '-g', '24', '-f', 'hls', '-hls_time', '2',
+                    '-hls_playlist_type', 'vod', str(base / 'medium.m3u8')], check=True)
     (base / 'levels.m3u8').write_text(
         '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=240000,RESOLUTION=160x90\nvod.m3u8\n'
+        '#EXT-X-STREAM-INF:BANDWIDTH=1600000,RESOLUTION=854x480\nmedium.m3u8\n'
         '#EXT-X-STREAM-INF:BANDWIDTH=85000,RESOLUTION=96x54\nsmall.m3u8\n')
     (base / 'protected.m3u8').write_text('#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="never"\n#EXTINF:2,\nvod0.ts\n#EXT-X-ENDLIST\n')
     (base / 'live.m3u8').write_text('#EXTM3U\n#EXTINF:2,\nvod0.ts\n')
@@ -64,19 +68,19 @@ def check_controls(page, width):
     action('play').click()
     expect(action('play')).to_have_attribute('data-state', 'play')
     assert video.evaluate('v => v.paused && !v.controls && v.duration === 1500')
-    action('back-minutes').click()
+    action('back-30').click()
     assert video.evaluate('v => v.currentTime') == 0
-    action('forward-minutes').click()
+    action('forward-30').click()
     action('forward').click()
     expect(video).to_have_js_property('seeking', False)
-    assert video.evaluate('v => v.currentTime') == 610
-    expect(page.locator('.watch-now')).to_have_text('10:10')
+    assert video.evaluate('v => v.currentTime') == 40
+    expect(page.locator('.watch-now')).to_have_text('0:40')
     action('back').click()
-    assert video.evaluate('v => v.currentTime') == 600
+    assert video.evaluate('v => v.currentTime') == 30
     action('play').focus()
     page.keyboard.press('Shift+ArrowRight')
     page.keyboard.press('ArrowLeft')
-    assert video.evaluate('v => v.currentTime') == 1190
+    assert video.evaluate('v => v.currentTime') == 50
     seek = page.locator('.watch-seek')
     box = seek.bounding_box()
     page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
@@ -100,8 +104,9 @@ def check_controls(page, width):
     page.locator('.watch-captions').select_option(label='Test captions')
     assert video.evaluate("v => v.textTracks[0].mode === 'showing'")
     action('settings').click()
-    page.locator('.watch-quality').select_option(label='480p')
     expect(video).to_have_attribute('src', re.compile(r'480\.mp4$'))
+    page.locator('.watch-quality').select_option(label='720p')
+    expect(video).to_have_attribute('src', re.compile(r'video\.mp4$'))
     expect(video).to_have_js_property('duration', 1500)
     expect(video).to_have_js_property('seeking', False)
     assert video.evaluate('''(v, position) => v.muted && v.paused && v.playbackRate === 1.5 &&
@@ -122,8 +127,8 @@ def check_controls(page, width):
     if page.evaluate('document.fullscreenEnabled'):
         action('fullscreen').click()
         expect(page.locator('.watch-stage:fullscreen')).to_have_count(1)
-        action('back-minutes').click()
-        assert abs(video.evaluate('v => v.currentTime') - (position - 600)) < 0.25
+        action('back-30').click()
+        assert abs(video.evaluate('v => v.currentTime') - (position - 30)) < 0.25
         action('fullscreen').click()
         expect(page.locator('.watch-stage:fullscreen')).to_have_count(0)
     action('play').click()
@@ -225,22 +230,22 @@ def check(browser, base, host, width, sw=True):
                     <a href="/episode/101/example/الحلقة-6">السادسة</a>
                     <a href="/episode/100/example">حلقة ٤ : مثال</a>
                     <a href="/episode/99/example">Episode 3</a>'''}})
-            return route.fulfill(json={'page':{'html':'''
+            film_id = '108' if '/movie/108/' in target else '100'
+            return route.fulfill(json={'page':{'html':f'''
                 <a href="#tab-7">720p</a><div id="tab-7">
-                  <a href="/watch/7/100/movie">Watch</a><a href="/download/7/100/movie">Download</a>
+                  <a href="/watch/7/{film_id}/movie">Watch</a><a href="/download/7/{film_id}/movie">Download</a>
                 </div><a href="#tab-4">480p</a><div id="tab-4">
-                  <a href="/watch/4/100/movie">Watch</a><a href="/download/4/100/movie">Download</a>
-                </div>'''}})
+                  <a href="/watch/4/{film_id}/movie">Watch</a><a href="/download/4/{film_id}/movie">Download</a>
+                </div><a href="/watch/9/999/another-film">1080p</a>'''}})
         if path == '/catalogue/akwam/edition':
             if mode == 'twins':
                 assert '/download/' in target
                 return route.fulfill(json={'page':{'files':[{'url':ORIGIN + '/' + target.split('/')[4] + '.mp4'}]}})
             suffix = mode if mode in ('bad', 'nocors', 'large') else 'video'
-            if mode == 'retry' and '/watch/7/' in target:
-                suffix = 'failed'
+            medium = 'failed' if mode == 'retry' and '/watch/4/' in target else '480'
             return route.fulfill(json={'page':{'files':[
                 {'url':ORIGIN + '/' + suffix + '.mp4', 'quality':'720p'},
-                {'url':ORIGIN + '/480.mp4', 'quality':'480p'},
+                {'url':ORIGIN + '/' + medium + '.mp4', 'quality':'480p'},
                 {'url':'https://evil.example/file.mp4', 'quality':'2160p'}]}})
         if path == '/catalogue/egydead/title':
             return route.fulfill(json={'page':{'title':{'id':8888,'name':'Demo','videos':[
@@ -286,7 +291,10 @@ def check(browser, base, host, width, sw=True):
 
     def download(button, expected, extension):
         try:
-            with page.expect_download(timeout=14000) as event:
+            # Playwright transfers the synthetic 33 MiB response to the browser
+            # over its own protocol before the application receives any bytes.
+            timeout = 45000 if len(expected) > 32 * 1024 * 1024 else 14000
+            with page.expect_download(timeout=timeout) as event:
                 button.click()
             value = event.value
             assert value.suggested_filename.endswith(extension), value.suggested_filename
@@ -352,12 +360,45 @@ def check(browser, base, host, width, sw=True):
         check_controls(page, width)
         if width == 390:
             page.locator('#languageBtn').click()
+        # The grouped result offers a direct choice, yet the title and save
+        # buttons are still available. A slow/broken catalogue is independent.
+        film = dict(MOVIE, name='Demo', year='2022', url='https://akwam.ss/movie/108/right')
+        second = dict(film, source='sahid4u', url='https://shahid4u.fans/فيلم-اختبار/')
+        page.evaluate('items => showChoices(items)', [film, second])
+        choices = page.locator('.choice-editions .movie-quality')
+        expect(choices).to_have_text(['480p', '720p', '720p'])
+        expect(page.locator('.choice .fav-toggle')).to_have_count(2)
+        expect(page.locator('video, iframe.publisher-frame')).to_have_count(0)
+        page.set_viewport_size({'width':320, 'height':640})
+        assert page.locator('#modalList').evaluate('el => el.scrollWidth <= el.clientWidth')
+        page.set_viewport_size({'width':width, 'height':860})
+        choices.first.click()
+        playing(.1, '/480.mp4')
+        video = page.locator('video.publisher-frame')
+        video.evaluate('v => { v.pause(); v.currentTime = 34; v.playbackRate = 1.25 }')
+        expect(video).to_have_js_property('seeking', False)
+        page.locator('.movie-sources summary').click()
+        page.locator('.movie-source[data-source=sahid4u] .movie-quality').click()
+        page.wait_for_function("""() => {
+            const video = document.querySelector('video.publisher-frame');
+            return state.activeItem.source === 'sahid4u' && video?.readyState >= 2 && video.currentTime >= 33.9;
+        }""")
+        assert video.evaluate('v => v.paused && v.playbackRate === 1.25 && v.currentTime < 34.1')
+        page.locator('#modalBackBtn').click()
+        expect(page.locator('.movie-sources[open]')).to_be_visible()
+        page.locator('#modalBackBtn').click()
+        expect(choices).to_have_count(3)
+        choices.last.click()
+        playing(.1, 'secure_stream=test')
+        assert page.evaluate('state.activeItem.source') == 'sahid4u'
+        page.locator('#closeModal').click()
+        print(width, 'Grouped editions, paused position across providers and back navigation passed', flush=True)
         mode = 'retry'
         show(MOVIE, True)
         playing(.12)
         video = page.locator('video.publisher-frame')
         assert video.evaluate('v => v.videoWidth === 160 && v.videoHeight === 90')
-        expect(page.locator('.watch-minutes').first).to_be_hidden()
+        expect(page.locator('.watch-long-skip').first).to_be_hidden()
         assert any(path == '/failed.mp4' for path, _ in requests)
         video.evaluate('v => {v.playbackRate=1.25;v.currentTime=2.5}')
         page.get_by_role('button', name='Watch 480p', exact=True).click()
@@ -386,7 +427,9 @@ def check(browser, base, host, width, sw=True):
             playing(.1)
             page.locator('[data-action=settings]').click()
             quality = page.locator('.watch-quality')
-            expect(quality.locator('option')).to_have_count(3)
+            expect(quality.locator('option')).to_have_count(4)
+            expect(quality.locator('option:checked')).to_have_text('480p')
+            expect(video).to_have_js_property('videoHeight', 480)
             quality.select_option(label='54p')
             expect(video).to_have_js_property('videoHeight', 54)
             page.locator('[data-action=settings]').click()
@@ -417,15 +460,22 @@ def check(browser, base, host, width, sw=True):
         playing(.1, '/8.mp4')
         mode = 'alternative'
         show(dict(EGYPT, year='2022'))
+        # A live metadata hit is not sufficient when its playlist is gone.
+        expect(page.locator('.publisher-play, .publisher-frame')).to_have_count(0)
+        expect(page.locator('.movie-sources[open]')).to_be_visible()
+        expect(page.locator('.publisher-note').first).to_contain_text('Playback is unavailable')
         page.locator('.publisher-downloads summary').click()
         expect(buttons).to_have_count(2)
         expect(page.locator('.publisher-downloads .publisher-note')).to_contain_text('Akwam')
-        page.locator('.publisher-play').click()
-        playing(.1, '/video.mp4')
+        assert page.evaluate('state.activeItem.source') == 'egydead' and not visits
+        choices = page.locator('.movie-source[data-source=akwam] button')
+        expect(choices).to_have_text(['480p','720p'])
+        choices.first.click()
+        playing(.1, '/480.mp4')
         assert page.evaluate('state.activeItem.url') == 'https://akwam.ss/movie/108/right'
         page.locator('#modalBackBtn').click()
-        expect(page.locator('.publisher-direct')).to_be_visible()
-        page.locator('.publisher-direct').click()
+        expect(page.locator('.movie-sources[open]')).to_be_visible()
+        choices.last.click()
         playing(.1, '/video.mp4')
         assert page.evaluate('state.activeItem.url') == 'https://akwam.ss/movie/108/right'
         mode = 'normal'

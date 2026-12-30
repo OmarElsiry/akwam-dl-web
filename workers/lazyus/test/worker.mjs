@@ -15,8 +15,24 @@ test('every browse entry resolves to a fixed HTTPS catalogue origin', () => {
     for (const item of Object.values(sections).flat()) {
       const target = destination(make(path(source, item.url)));
       assert.ok(target, item.url);
-      assert.equal(new URL(target.url).origin, new URL(item.url).origin);
+      const expected = new URL(item.url);
+      if (expected.hostname === 'mywecima1.homes') expected.hostname = 'mywecima1.boats';
+      assert.equal(new URL(target.url).href, expected.href);
       assert.equal(target.ttl, 0);
+    }
+  }
+});
+
+test('Wecima migrates only the published video ID to the current catalogue', () => {
+  const groups = JSON.parse(fs.readFileSync(new URL('../../../api/wecima_hosts.json', import.meta.url)));
+  for (const [current, ...aliases] of groups) for (const old of [current, ...aliases]) {
+    const url = 'https://' + old + '/watch.php?vid=0f54d6fe1';
+    for (const [action, page] of [['title','watch'], ['watch','play'], ['downloads','downloads']]) {
+      const target = destination(make('/catalogue/wecima/' + action + '?' + new URLSearchParams({url})));
+      assert.equal(target.url, 'https://' + current + '/' + page + '.php?vid=0f54d6fe1');
+    }
+    for (const bad of [url + '&vid=1', url + '#redirect', url.replace(old, old + '.example'), url.replace('watch.php','play.php')]) {
+      assert.equal(destination(make(path('wecima', bad))), undefined);
     }
   }
 });
@@ -223,6 +239,6 @@ test('public playback metadata is restricted to the exact player and title route
     assert.ok(data.html.includes('https://mirror.example/public'));
     assert.ok(!data.html.includes('private()'));
   }
-  assert.deepEqual(calls,[player, 'https://mywecima1.homes/downloads.php?vid=abc',
+  assert.deepEqual(calls,[player, 'https://mywecima1.boats/downloads.php?vid=abc',
     'https://w13.royal-drama.com/downloads.php?vid=abc']);
 });

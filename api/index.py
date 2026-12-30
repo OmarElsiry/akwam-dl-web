@@ -81,6 +81,7 @@ def read_root(request: Request):
 @app.get("/app.js")
 @app.get("/downloads.js")
 @app.get("/catalog.js")
+@app.get("/ratings.json")
 @app.get("/discovery.js")
 @app.get("/locale.js")
 @app.get("/browse.js")

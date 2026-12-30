@@ -147,20 +147,30 @@ def live_pages(browser):
     slides.first.click()
     page.locator('.hero-save').click()
     expect(page.locator('.hero-save')).to_have_attribute('aria-pressed', 'true')
-    page.locator('[data-section=movies] a').click()
+    page.locator('[data-section=movies] a[data-view=movies]').click()
     # Duplicate listings collapse, while the dub and remake remain.
-    expect(page.locator('.pick')).to_have_count(6 * 8 - 6 + 3 * 8)
-    expect(page.locator('.pick strong').get_by_text('Shared Title', exact=True)).to_have_count(3)
-    expect(page.locator('.pick .metadata').get_by_text('Dubbed')).to_have_count(1)
-    expect(page.locator('.pick strong img')).to_have_count(0)
-    expect(page.locator('.pick strong').get_by_text('<img onerror=alert(1)>')).to_have_count(1)
+    expect(page.locator('.collection-count')).to_have_text('66 titles')
+    names, dubs = [], []
+    for size in (24, 24, 18):
+        expect(page.locator('.pick')).to_have_count(size)
+        names.extend(page.locator('.pick strong').all_text_contents())
+        dubs.extend(page.locator('.pick .metadata').get_by_text('Dubbed').all_text_contents())
+        expect(page.locator('.pick strong img')).to_have_count(0)
+        if size == 24:
+            page.locator('.page-next').click()
+            expect(page.locator('.pick').first).to_be_focused()
+    assert len(names) == 6 * 8 - 6 + 3 * 8 and names.count('Shared Title') == 3
+    assert names.count('<img onerror=alert(1)>') == 1 and len(dubs) == 1
+    expect(page.locator('.page-next')).to_be_disabled()
     same = page.evaluate("discovery.selection().movies.find(i => i.name === 'Same Release')")
     assert same['source'] == 'wecima' and same['url'].startswith('https://wecima.test/')
     assert same['poster'].endswith('/faselhd.jpg') and same['backdrop'].endswith('/wecima.jpg')
     page.locator('#navigation [data-view=series]').click()
-    expect(page.locator('.pick')).to_have_count(48)
+    expect(page.locator('.collection-count')).to_have_text('48 titles')
+    expect(page.locator('.pick')).to_have_count(24)
     page.go_back()
-    expect(page.locator('.pick')).to_have_count(66)
+    expect(page.locator('.collection-count')).to_have_text('66 titles')
+    expect(page.locator('.pick')).to_have_count(24)
     page.goto(SITE + '?view=egypt')
     expect(page.locator('.collections h1')).to_have_text('Arabic cinema')
     expect(page.locator('.pick')).to_have_count(24)
@@ -313,12 +323,13 @@ def artwork_recovery(browser):
 
     page.add_init_script("""Object.defineProperty(window, 'sessionStorage',
         {get() {throw new DOMException('Storage unavailable', 'SecurityError')}})""")
-    page.route('https://mywecima1.homes/**', held.append)
+    page.route('https://mywecima1.boats/**', held.append)
     page.route('https://images.weserv.nl/**', unavailable)
     page.goto(SITE + '?source=faselhd&q=match')
     expect(page.locator('.result-item')).to_have_count(1)
     original = 'https://mywecima1.homes/uploads/thumbs/still.jpg'
-    with page.expect_request(original):
+    migrated = original.replace('mywecima1.homes', 'mywecima1.boats')
+    with page.expect_request(migrated):
         page.evaluate("""url => document.querySelector('#resultsGrid').replaceChildren(
             poster({name:'Wide still',type:'movie',poster:url}))""", original)
     frame = page.locator('#resultsGrid .poster')
@@ -329,7 +340,7 @@ def artwork_recovery(browser):
     # A slow original must still win if the alternative fails first.
     held.pop().fulfill(path=ROOT / 'artwork/tt1877830-background.jpg')
     expect(frame.locator('img')).to_be_visible()
-    expect(frame.locator('img')).to_have_attribute('src', original)
+    expect(frame.locator('img')).to_have_attribute('src', migrated)
     expect(frame.locator('img')).to_have_css('object-fit', 'contain')
     expect(frame.locator('canvas')).to_have_count(1)
     assert not held and not site.details

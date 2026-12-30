@@ -7,3 +7,5 @@
   Cache-Control: no-cache
 /releases.json
   Cache-Control: public, max-age=900
+/ratings.json
+  Cache-Control: public, max-age=86400

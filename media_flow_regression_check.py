@@ -466,20 +466,21 @@ def verify_direct_editions(page):
         video = page.locator('video.player-direct-video')
         video.evaluate("v => { v.pause(); v.currentTime = 2; v.dataset.start = 'same'; }")
         page.wait_for_function("() => !document.querySelector('video').seeking")
-        quality.select_option('720p')
-        expect(video).to_have_attribute('data-start', 'same')
+        expect(quality).to_have_value('480p')
         quality.select_option('480p')
+        expect(video).to_have_attribute('data-start', 'same')
+        quality.select_option('720p')
         page.wait_for_function("""() => {
             const v = document.querySelector('video');
             return v && !v.dataset.start && !v.paused && !v.seeking && v.currentTime > 0.05;
         }""")
         assert video.evaluate('v => v.currentTime') >= 2
-        assert 'quality=480p' in page.locator('.embed-frame-wrap').evaluate('e=>e._titleDownload')
+        assert 'quality=720p' in page.locator('.embed-frame-wrap').evaluate('e=>e._titleDownload')
         assert page.locator('#mainModal').evaluate('(m) => m.scrollWidth <= m.clientWidth + 1')
         page.locator('#videoServer').select_option(label='Mirror')
         expect(quality).to_be_hidden()
         page.locator('#videoServer').select_option(label='Direct')
-        expect(quality).to_have_value('480p')
+        expect(quality).to_have_value('720p')
         page.locator('.downloads-section summary').click()
         expect(page.locator('.downloads-section .quality-option')).to_have_count(2)
         assert len(calls) == 1

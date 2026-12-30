@@ -9,8 +9,8 @@
     <title id="pageTitle">Vortex · Movies &amp; series</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23ffb140' d='M4 5.3c0-3 3.1-4.9 5.7-3.4l22 12.7a3.9 3.9 0 0 1 0 6.8l-22 12.7A3.8 3.8 0 0 1 4 30.7V23l9-5.2V25l12-7-21-12Z'/%3E%3Cpath fill='%23ffb140' d='M4 10.8 12.8 16 4 21.1Z'/%3E%3C/svg%3E">
     <link rel="preload" href="/vendor/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="/style.css?v=20261230-1">
-    <link rel="stylesheet" href="/player-controls.css?v=20261230-2">
+    <link rel="stylesheet" href="/style.css?v=20261230-4">
+    <link rel="stylesheet" href="/player-controls.css?v=20261230-4">
 </head>
 <body>
     <a href="#main" class="skip" data-ar="تخطَّ إلى المحتوى">Skip to content</a>
@@ -58,7 +58,7 @@
                     <button type="button" class="provider-opt active" data-value="all" id="providerAll" aria-pressed="true" data-ar="كل المصادر">All sources</button>
                     <button type="button" class="provider-opt" data-value="akwam" id="providerAkwam" aria-pressed="false">Akwam</button>
                     <button type="button" class="provider-opt" data-value="egydead" id="providerEgydead" aria-pressed="false">EgyDead</button>
-                    <button type="button" class="provider-opt" data-value="sahid4u" id="providerSahid4u" aria-pressed="false">Sahid4u</button>
+                    <button type="button" class="provider-opt" data-value="sahid4u" id="providerSahid4u" aria-pressed="false">Shahid4u</button>
                     <button type="button" class="provider-opt" data-value="wecima" id="providerWecima" aria-pressed="false">Wecima</button>
                     <button type="button" class="provider-opt" data-value="faselhd" id="providerFaselhd" aria-pressed="false">FaselHD</button>
                     <button type="button" class="provider-opt" data-value="royaldrama" id="providerRoyaldrama" aria-pressed="false">Royal Drama</button>
@@ -98,6 +98,7 @@
             </div>
             <div id="skeletonGrid" class="grid" aria-hidden="true" hidden></div>
             <div id="resultsGrid" class="grid" aria-label="Search results"></div>
+            <nav id="resultsPages" hidden></nav>
             <div id="noMatches" class="empty-state" hidden></div>
         </section>
     </main>
@@ -243,12 +244,12 @@
     <script src="faselhd-worker.js?v=20261220-6"></script>
     <script src="sahid4u-worker.js?v=20261220-6"></script>
     <script src="/locale.js?v=20261230-1"></script>
-    <script src="/catalog.js?v=20261230-1"></script>
-    <script src="/discovery.js?v=20261230-1"></script>
-    <script src="/browse.js?v=20261230-1"></script>
+    <script src="/catalog.js?v=20261230-4"></script>
+    <script src="/discovery.js?v=20261230-4"></script>
+    <script src="/browse.js?v=20261230-4"></script>
     <script src="/downloads.js?v=20261230-1"></script>
-    <script src="/player-controls.js?v=20261230-2"></script>
-    <script src="/app.js?v=20261230-2"></script>
+    <script src="/player-controls.js?v=20261230-4"></script>
+    <script src="/app.js?v=20261230-4"></script>
 </body>
 
 </html>

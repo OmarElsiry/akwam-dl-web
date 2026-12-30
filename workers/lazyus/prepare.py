@@ -37,7 +37,7 @@ def prepare(root):
         raise ValueError('Check the public catalogue projection')
     (HERE / 'src/egydead.mjs').write_text(
         projection + 'export { requestPage, catalogueData };\n', encoding='utf8')
-    names = ['style.css', 'catalog.js', 'locale.js', 'browse.js', 'favicon.svg', 'akwam-worker.js',
+    names = ['style.css', 'catalog.js', 'ratings.json', 'locale.js', 'browse.js', 'favicon.svg', 'akwam-worker.js',
              'sahid4u-worker.js', 'faselhd-worker.js', 'downloads.js', 'player-controls.js', 'player-controls.css']
     for path in names:
         write(path, (root / path).read_bytes())
@@ -96,7 +96,15 @@ def prepare(root):
     portraits = [[item['name'], item['type'], str(item['year']), item['poster']]
                  for item in releases if item.get('year') and
                  re.match(r'https://image\.tmdb\.org/t/p/w342/[\w.-]+$', item.get('poster') or '')]
+    # Include the known titles' scores with their metadata. Low-end clients
+    # don't need the longer search index for initial browsing.
+    titles = source('catalog.js').lower() + pack(snapshot).lower() + pack(releases).lower()
+    scores = [row for row in json.loads(source('ratings.json'))
+              if row[0] in titles or any(name.lower() in titles for name in row[6:])]
+    wecima_hosts = json.loads(source('api/wecima_hosts.json'))
     write('listings.js', 'const publishedListings = ' + pack(snapshot) + ';\n' +
+          'const publishedWecimaHosts = ' + pack(wecima_hosts) + ';\n' +
+          'const packagedRatings = ' + pack(scores) + ';\n' +
           'const packagedArtwork = ' + pack(pictures) + ';\n' +
           'const releasePortraits = ' + pack(portraits) + ';\n')
 

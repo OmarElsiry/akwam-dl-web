@@ -1,3 +1,115 @@
+function movieKey(name) {
+    return name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+// Public, dated review scores are a single optional first-party asset.
+// No per-card network lookups and no substitution of a publisher's own votes.
+const filmRatings = (() => {
+    const key = (type, year, name) => [type, year, movieKey(name)].join('|');
+    const ids = new Map([[key('movie', 2026, 'Ghost Soldier'), 'tt38686316']]);
+    for (const item of Object.values(catalog).flat()) {
+        const id = item.imdb || item.poster?.match(/\/poster\/medium\/(tt\d{7,10})\//)?.[1];
+        if (/^tt\d{7,10}$/.test(id)) ids.set(key(item.type, item.year, item.name), id);
+    }
+    const ratings = new Map();
+    let loading, ready = false, seeded = false, retryAt = 0;
+    function index(rows) {
+        for (const [id, type, year, score, date, qid, ...names] of rows) {
+            if (!/^tt\d{7,10}$/.test(id) || !/^Q\d+$/.test(qid) || !Number.isFinite(score) ||
+                score < 1 || score > 10 || !/^\d{4}-\d\d-\d\d$/.test(date)) continue;
+            const result = {id, score:score.toFixed(1), date, qid};
+            for (const name of names) {
+                const k = key(type, year, name);
+                if (ids.has(k) && ids.get(k) !== id) continue;
+                // Two different IMDb IDs for the same title and year
+                // need a curated ID. Keep a search link otherwise.
+                if (ratings.has(k) && ratings.get(k)?.id !== id) ratings.set(k, null);
+                else ratings.set(k, result);
+            }
+        }
+    }
+    async function load() {
+        try {
+            const response = await fetch('/ratings.json', {priority:'low', credentials:'omit', signal:AbortSignal.timeout(8000)});
+            if (!response.ok) return;
+            index(await response.json());
+            ready = true;
+        } catch { /* Keep the title and search links when offline. */ }
+        finally { loading = null; retryAt = Date.now() + 60000; }
+    }
+    function add(root, item, mode) {
+        if (!['movie','series'].includes(item.type)) return;
+        if (!seeded && typeof packagedRatings !== 'undefined') {
+            index(packagedRatings);
+            seeded = true;
+        }
+        const {title, year} = titleMeta(item);
+        const k = key(item.type, year, title);
+        const direct = ids.get(k);
+        const compact = mode !== 'detail';
+        const dated = /^(?:19|20)\d\d$/.test(year);
+        const movieCard = mode === 'card' && item.type === 'movie';
+        if (compact && !dated && !movieCard) return;
+        const query = [title, year].filter(Boolean).join(' ');
+        let link, box;
+        function showScore() {
+            const result = ratings.get(k);
+            if (!result) return;
+            const {id, score, date, qid} = result;
+            const label = 'IMDb · ' + score + '/10 · ' + date + ' · Wikidata · ' + query;
+            if (!link) {
+                const badge = document.createElement('span');
+                badge.className = 'imdb-' + mode;
+                badge.title = label;
+                const mark = document.createElement('bdi');
+                mark.dir = 'ltr';
+                mark.className = 'imdb-link scored';
+                mark.textContent = '★ ' + score + ' IMDb';
+                badge.append(mark);
+                root.append(badge);
+                return;
+            }
+            link.href = 'https://www.imdb.com/title/' + id + '/ratings/';
+            link.textContent = '★ ' + score + ' IMDb ↗';
+            link.dir = 'ltr';
+            link.classList.add('scored');
+            link.title = label;
+            link.setAttribute('aria-label', link.textContent + ' · ' + query + ' · Wikidata · ' + date);
+            if (compact) return;
+            const source = document.createElement('a');
+            source.href = 'https://www.wikidata.org/wiki/' + qid + '#P444';
+            source.target = '_blank';
+            source.rel = 'noopener noreferrer';
+            const stamp = document.createElement('bdi');
+            stamp.textContent = date;
+            source.append(tr('Archived by Wikidata · ','تقييم محفوظ في ويكي بيانات · '), stamp);
+            box.append(source);
+        }
+        if (!compact || movieCard) {
+            box = document.createElement('span');
+            box.className = 'imdb-' + mode;
+            link = document.createElement('a');
+            link.className = 'imdb-link';
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.dir = compact ? 'ltr' : 'auto';
+            const description = direct ? tr('View on IMDb','عرض على IMDb') : tr('Search IMDb','بحث في IMDb');
+            link.href = direct ? 'https://www.imdb.com/title/' + direct + '/' :
+                'https://www.imdb.com/find/?s=tt&q=' + encodeURIComponent(query);
+            link.title = description + ' · ' + query;
+            link.setAttribute('aria-label', link.title);
+            link.textContent = (compact ? 'IMDb' : description) + ' ↗';
+            box.append(link);
+            root.append(box);
+        }
+        if (ratings.has(k)) showScore();
+        else if (dated && !ready && Date.now() >= retryAt && (!compact || !lightMode)) {
+            (loading ||= load()).then(() => { if (root.isConnected) showScore(); });
+        }
+    }
+    return {add};
+})();
+
 // A local, art-directed lead is ready on first paint. On alternate days a
 // publisher film with a wide still and a synopsis takes the first slot. The
 // remaining films always come from today's catalogue, when available.
@@ -28,7 +140,7 @@ function featureArt(hero, item) {
         if (img.naturalWidth < img.naturalHeight * 1.25) {
             container.classList.add('portrait');
             img.className = 'feature-cover';
-            container.append(artworkBackground(img));
+            if (!lightMode) container.append(artworkBackground(img));
         }
         container.append(img);
     }, () => container.classList.add('no-picture'), true);
@@ -91,6 +203,7 @@ function featureBanner(featured, day) {
         const logo = original?.logo;
         hero.dataset.feature = logo ? catalog.movies.indexOf(original) : 'live';
         featureArt(hero, item);
+        clearArtwork(content);
         content.innerHTML = `<h1 dir="auto">${escapeHtml(title)}</h1>
             <div class="film-meta">${filmMeta(item)}<span class="provider-badge">${escapeHtml(sourceLabels[item.source])}</span></div>
             ${summary ? '<p dir="auto">' + escapeHtml(summary) + '</p>' : ''}
@@ -98,6 +211,7 @@ function featureBanner(featured, day) {
                 <button class="btn-primary">${icon('play')}${tr('Watch now','شاهد الآن')}</button>
                 <button class="btn-secondary details-btn">${icon('info')}${tr('Details','التفاصيل')}</button>
             </div>`;
+        filmRatings.add(content.querySelector('.film-meta'), item, 'hero');
         if (logo) {
             const heading = content.querySelector('h1');
             loadArtwork(heading, [logo], img => {
@@ -148,6 +262,7 @@ function showFilmDetails(item) {
         </div>
     </div>`;
     panel.prepend(poster(item));
+    filmRatings.add(panel.querySelector('.film-meta'), item, 'detail');
     const [watch, options] = panel.querySelectorAll('button');
     watch.onclick = () => handleItemClick(item, item.type, offlineFeatures.includes(item) ? 'auto' : true, true);
     options.onclick = () => handleItemClick(item, item.type, false, true);
@@ -207,6 +322,60 @@ function todayTitles(feed) {
     });
 }
 
+// Filter and sort the full data first. Only the displayed page owns DOM
+// nodes, image observers and event handlers.
+const titlesPerPage = lightMode ? 12 : 24;
+function pageItems(items, nav, requested, change) {
+    const size = titlesPerPage;
+    const total = Math.ceil(items.length / size);
+    const page = Math.max(1, Math.min(requested || 1, total));
+    const start = (page - 1) * size;
+    const rows = items.slice(start, start + size);
+    const focused = nav.contains(document.activeElement) && document.activeElement;
+    nav.replaceChildren();
+    nav.hidden = total <= 1;
+    if (nav.hidden) return {rows, page};
+    nav.className = 'pagination';
+    nav.setAttribute('aria-label', tr('Pages','الصفحات'));
+    function add(number, name, arrow) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.page = number;
+        button.setAttribute('aria-label', name);
+        button.disabled = number < 1 || number > total;
+        if (arrow) {
+            button.className = 'page-' + arrow;
+            button.innerHTML = icon(arrow);
+        } else button.textContent = number;
+        if (number === page) button.setAttribute('aria-current','page');
+        else button.onclick = () => change(number);
+        nav.append(button);
+    }
+    add(page - 1, tr('Previous page','الصفحة السابقة'), 'back');
+    const first = Math.max(1, Math.min(page - 1, total - 2));
+    for (let n = first; n <= Math.min(total, first + 2); n++) {
+        add(n, tr('Page ','صفحة ') + n + tr(' of ',' من ') + total);
+    }
+    add(page + 1, tr('Next page','الصفحة التالية'), 'next');
+    const range = document.createElement('span');
+    range.dir = 'ltr';
+    range.textContent = (start + 1) + '–' + (start + rows.length) + ' / ' + items.length;
+    nav.append(range);
+    if (focused) {
+        const same = [...nav.querySelectorAll('button:enabled')].find(button => button.className === focused.className &&
+            (button.className || button.dataset.page === focused.dataset.page));
+        (same || nav.querySelector('[aria-current]'))?.focus({preventScroll:true});
+    }
+    return {rows, page};
+}
+
+function focusPage(grid) {
+    const first = grid.querySelector('.pick, .result-item, .drawer-item');
+    first?.focus({preventScroll:true});
+    if (grid === dom.favoritesList) grid.scrollTop = 0;
+    else grid.scrollIntoView({block:'start', behavior:'instant'});
+}
+
 function cataloguePage(section, view, items) {
     const header = document.createElement('div');
     header.className = 'collection-header';
@@ -226,10 +395,12 @@ function cataloguePage(section, view, items) {
     tools.className = 'collection-tools';
     const grid = document.createElement('div');
     grid.className = 'grid';
+    const pager = document.createElement('nav');
+    pager.hidden = true;
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     empty.hidden = true;
-    const cards = items.map((item, i) => ({item, ...titleMeta(item), i}));
+    const cards = items.map(item => ({item, ...titleMeta(item)}));
     const filters = state.browseFilters;
     function control(name, label, options) {
         const select = document.createElement('select');
@@ -237,7 +408,7 @@ function cataloguePage(section, view, items) {
         select.setAttribute('aria-label', label);
         for (const [value, text] of options) select.add(new Option(text, value));
         if (options.some(([value]) => value === filters[name])) select.value = filters[name];
-        select.onchange = () => { filters[name] = select.value; update(); };
+        select.onchange = () => { filters[name] = select.value; update(1); };
         tools.append(select);
         return select;
     }
@@ -257,7 +428,7 @@ function cataloguePage(section, view, items) {
         ['year',tr('Newest first','الأحدث أولًا')], ['az',tr('Title A–Z','حسب الاسم')]
     ]);
     header.append(tools);
-    section.append(header, grid, empty);
+    section.append(header, grid, pager, empty);
     if (view === 'library') {
         const share = document.createElement('button');
         share.className = 'btn-secondary';
@@ -277,11 +448,11 @@ function cataloguePage(section, view, items) {
         <button class="btn-secondary">${tr('Reset filters','إلغاء الفلاتر')}</button>`;
     empty.querySelector('button').onclick = () => {
         tools.querySelectorAll('select').forEach(select => { select.value = filters[select.name] = ''; });
-        update();
+        update(1);
         tools.querySelector('select').focus();
     };
 
-    function update() {
+    function update(requested) {
         const showing = cards.filter(entry =>
             (!kind || !kind.value || (kind.value === 'movie') === (entry.item.type === 'movie')) &&
             (!source || !source.value || source.value === entry.item.source) &&
@@ -291,25 +462,53 @@ function cataloguePage(section, view, items) {
         const count = showing.length;
         title.querySelector('.collection-count').textContent = tr(count + (count === 1 ? ' title' : ' titles'), count + ' عمل');
         empty.hidden = count > 0;
-        // Keep filtered posters mounted. Disconnecting an unloaded poster
-        // permanently cancels its observer, even if it is shown again later.
-        const visible = new Set(showing);
-        for (const entry of cards) {
-            if (!entry.card) entry.card = titleCard(entry.item, 'pick', entry.i);
-            entry.card.hidden = !visible.has(entry);
-        }
-        grid.replaceChildren(...showing.map(entry => entry.card), ...cards.filter(entry => !visible.has(entry)).map(entry => entry.card));
+        const {rows, page} = pageItems(showing, pager, requested, number => {
+            update(number);
+            focusPage(grid);
+        });
+        filters.page = page;
+        clearArtwork(grid);
+        grid.replaceChildren(...rows.map(({item}) => titleCard(item, 'pick')));
     }
-    update();
+    update(filters.page);
 }
 
 // Keep native editing and video controls intact. The same navigation bar
 // moves from the header to the bottom of the viewport on small screens.
+function panelKeys(event) {
+    const start = event.target;
+    const panel = start.closest('#drawer, #mainModal');
+    if (!panel || start.closest('.watch-ui, video, select, textarea, [contenteditable]') ||
+        panel === dom.mainModal && !panel.querySelector('.movie-sources, .choice-editions')) return;
+    const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+    if (horizontal && start.matches('input')) return;
+    const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
+    const origin = start.getBoundingClientRect();
+    let target, best = Infinity;
+    for (const control of panel.querySelectorAll('button:enabled, a[href], input, summary, select')) {
+        if (control === start || control.closest('.watch-ui')) continue;
+        const rect = control.getBoundingClientRect();
+        if (!rect.width || !rect.height) continue;
+        const dx = (rect.left + rect.right - origin.left - origin.right) / 2;
+        const dy = (rect.top + rect.bottom - origin.top - origin.bottom) / 2;
+        const distance = (horizontal ? dx : dy) * step;
+        const across = Math.abs(horizontal ? dy : dx);
+        if (distance < 8 || horizontal && across > 20) continue;
+        const score = distance + across * (horizontal ? 2 : .28);
+        if (score < best) { best = score; target = control; }
+    }
+    if (target) {
+        event.preventDefault();
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant'});
+    }
+}
+
 function browseKeys(event) {
     if (event.defaultPrevented || !/^Arrow(Up|Down|Left|Right)$/.test(event.key) ||
-        event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
-        document.body.classList.contains('is-locked') ||
-        event.target.closest('input, textarea, select, video, [contenteditable], .popover')) return;
+        event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (document.body.classList.contains('is-locked')) return panelKeys(event);
+    if (event.target.closest('input, textarea, select, video, [contenteditable], .popover')) return;
     const start = event.target;
     const nav = document.getElementById('navigation');
     const dock = getComputedStyle(nav).position === 'fixed';
@@ -326,7 +525,7 @@ function browseKeys(event) {
     }
     const links = [...nav.querySelectorAll('a')];
     add([...(dock ? [] : links), dom.searchBtn, dom.sourceToggle, dom.favoritesBtn, document.getElementById('languageBtn')]);
-    for (const group of document.querySelectorAll('.feature-actions, .feature-controls, .rail-controls, .rail, .grid, .empty-state')) {
+    for (const group of document.querySelectorAll('.feature-actions, .feature-controls, .rail-controls, .rail, .grid, .pagination, .empty-state')) {
         if (group.classList.contains('grid')) {
             let row = [];
             for (const button of group.querySelectorAll('.pick, .result-item')) {
@@ -338,7 +537,7 @@ function browseKeys(event) {
                 row.push(button);
             }
             if (row.length) rows.push(row);
-        } else add(group.querySelectorAll('a, button:not(.fav-toggle), .hero-save'));
+        } else add(group.querySelectorAll('a:not(.imdb-link), button:not(.fav-toggle), .hero-save'));
     }
     if (dock) add(links);
     const index = rows.findIndex(row => row.includes(start));

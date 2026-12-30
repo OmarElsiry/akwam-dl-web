@@ -12,6 +12,7 @@ from requests.exceptions import ReadTimeout
 from bs4 import BeautifulSoup
 
 from api import discovery as feed, egydead_ca, faselhd_api, index, mywecima, royaldrama_api, shahid4u_fans
+from scripts.refresh_ratings import collect
 
 
 def get_listing(path, *, headers=None):
@@ -64,6 +65,27 @@ def test_browser_reuses_versioned_files_but_revalidates_unversioned_scripts():
     assert get_listing('/app.js').headers['cache-control'] == 'no-cache'
     assert get_listing('/download-worker.js').headers['cache-control'] == 'no-cache'
     assert get_listing('/catalog.js?v=old').headers['cache-control'] == 'no-cache'
+
+
+def test_review_scores_keep_dated_unambiguous_titles_only():
+    def binding(**changes):
+        values = dict(id='tt1234567', title='Example', type='http://www.wikidata.org/entity/Q11424',
+                      item='http://www.wikidata.org/entity/Q1234', year='2010',
+                      score='7.9/10', date='2020-01-11T00:00:00Z')
+        values.update(changes)
+        return {key: {'value': value} for key, value in values.items()}
+
+    assert list(collect([binding(date='2017-04-21', score='5/10'), binding(title='مثال'), binding()])) == [
+        ['tt1234567', 'movie', 2010, 7.9, '2020-01-11', 'Q1234', 'Example', 'مثال']]
+    assert not list(collect([binding(), binding(score='8.1/10')]))
+    assert not list(collect([binding(), binding(year='2009')]))
+    assert not list(collect([binding(date='2020-02-31'), binding(date='2999-12-12'),
+                             binding(id='nm1234567'), binding(score='91%'), binding(score='11/10')]))
+    response = get_listing('/ratings.json')
+    assert response.is_success and response.headers['content-type'].startswith('application/json')
+    records = response.json()
+    assert len({r[0] for r in records}) == len(records) > 0
+    assert all(r[1] in {'movie', 'series'} and 1 <= r[3] <= 10 and len(r) >= 7 for r in records)
 
 
 @pytest.fixture

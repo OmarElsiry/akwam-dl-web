@@ -86,6 +86,95 @@ def check_quality(page):
         page.unroute('**/catalogue/**', listing)
 
 
+def check_alternate_sources(page):
+    held, playlists, selected, searches = [], [], [], []
+    playlist = 'https://s1.egybestvid.com/fixture.m3u8'
+
+    def unavailable(route):
+        playlists.append(route.request.url)
+        route.fulfill(status=403, content_type='text/html', body='Unavailable',
+                      headers={'Access-Control-Allow-Origin':'*'})
+
+    def lookup(route):
+        target = urlparse(route.request.url)
+        if target.path == '/catalogue/akwam/search':
+            searches.append(target.query)
+            return route.fulfill(json={'page':{'html':'''
+                <div class="entry-box"><a href="/movie/45/film">Other Fixture 2022</a></div>
+                <div class="entry-box"><a href="/movie/46/film">Other Fixture 2026 مدبلج</a></div>
+                <div class="entry-box"><a href="/movie/47/film">Other Fixture 2026</a><span class="quality">CAM</span></div>
+                <div class="entry-box"><a href="/movie/48/film">Other Fixture</a><span class="year">2026</span></div>'''}})
+        if target.path == '/catalogue/akwam/title':
+            selected.append(unquote(target.query))
+            held.append(route)
+            return
+        if target.path == '/catalogue/sahid4u/title':
+            return route.fulfill(json={'page':{'html':'''
+                <div class="List--Download--Wecima--Single">
+                    <a href="https://mycima-my.com/?secure_stream=fixture">720p</a>
+                </div>'''}})
+        if target.path == '/catalogue/egydead/edition':
+            return route.fulfill(json={'page':{'files':[{'url':playlist}]}})
+        route.fulfill(status=503, body='')
+
+    page.route('**/catalogue/**', lookup)
+    page.route(playlist, unavailable)
+    try:
+        # Simulate opening a saved link from the previous Wecima site.
+        page.evaluate("""() => PublicPlayer.open({name:'فيلم Ghost Soldier 2026 مترجم', type:'movie',
+            source:'wecima', url:'https://mywecima1.homes/watch.php?vid=0f54d6fe1'})""")
+        expect(page.locator('a.publisher-source')).to_have_attribute('href', 'https://mywecima1.boats/watch.php?vid=0f54d6fe1')
+        expect(page.locator('.imdb-detail .imdb-link')).to_have_attribute('href', 'https://www.imdb.com/title/tt38686316/')
+        expect(page.locator('.movie-sources[open]')).to_be_visible()
+        # A slow catalogue must not prevent a different choice appearing.
+        expect(page.locator('.movie-source[data-source=sahid4u] button')).to_have_text('720p')
+        rejected = page.locator('.movie-source[data-source=egydead]')
+        expect(rejected.locator('a')).to_contain_text('Source page only')
+        expect(rejected.locator('button')).to_have_count(0)
+        assert playlists == [playlist]
+        assert len(held) == 1 and not searches
+        held.pop().fulfill(json={'page':{'html':'''
+            <a href="/watch/10/999/unrelated">1080p</a>
+            <a href="/watch/11/11852/ghost-soldier">720p</a>
+            <a href="/watch/12/11852/ghost-soldier">480p</a>'''}})
+        options = page.locator('.movie-source[data-source=akwam] button')
+        expect(options).to_have_text(['480p', '720p'])
+        assert selected == ['url=https://akwam.ss/movie/11852/ghost-soldier']
+        assert page.evaluate("state.activeItem.source === 'wecima'")
+        expect(page.locator('#modalList video, #modalList iframe')).to_have_count(0)
+        options.first.focus()
+        page.keyboard.press('ArrowRight')
+        expect(options.last).to_be_focused()
+        assert page.locator('#modalList').evaluate('el => el.scrollWidth <= el.clientWidth')
+        page.locator('#closeModal').click()
+        other = page.evaluate("""() => PublicDirectory.matchingMovie(
+            {type:'movie', name:'Other Fixture 2026', source:'wecima'}, 'akwam', new AbortController().signal)""")
+        assert other['url'] == 'https://akwam.ss/movie/48/film' and len(searches) == 1
+        # A dated rating must never carry over to a different release.
+        page.evaluate("showFilmDetails(catalog.movies.find(x => x.name === 'Dune: Part Two'))")
+        imdb = page.locator('.imdb-detail .imdb-link')
+        expect(imdb).to_have_attribute('href', 'https://www.imdb.com/title/tt15239678/ratings/')
+        expect(imdb).to_contain_text(re.compile(r'★ \d+\.\d IMDb'))
+        expect(page.locator('.imdb-detail a[href*=wikidata]')).to_contain_text(re.compile(r'\d{4}-\d\d-\d\d'))
+        page.evaluate("showFilmDetails({...catalog.movies.find(x => x.name === 'Dune: Part Two'), year:'1991'})")
+        expect(imdb).to_have_attribute('href', re.compile(r'^https://www\.imdb\.com/find/.*1991$'))
+        expect(page.locator('.imdb-detail .scored')).to_have_count(0)
+        page.locator('#closeModal').click()
+        # IMDb actions sit beside the film's main button so following the
+        # rating doesn't also launch the player or change the saved list.
+        assert page.evaluate("""() => Object.values(catalog).flat().filter(it => it.type === 'movie').every(item => {
+            const card = titleCard(item, 'pick');
+            const link = card.querySelector('.imdb-card a');
+            return link && !link.closest('button') && link.hostname === 'www.imdb.com' &&
+                link.pathname.startsWith('/title/tt') && link.target === '_blank';
+        })""")
+    finally:
+        for route in held:
+            route.abort()
+        page.unroute(playlist, unavailable)
+        page.unroute('**/catalogue/**', lookup)
+
+
 def check(browser, width, film):
     context = browser.new_context(viewport={'width':width,'height':860}, service_workers='block')
     page = context.new_page()
@@ -106,7 +195,7 @@ def check(browser, width, film):
             failed_files.append(path)
             return route.fulfill(status=403, body='')
         if target.hostname == 's1.downet.net' and path == '/fixture.mp4':
-            if mode in ('stall', 'slow-start') and not (mode == 'slow-start' and '480' in target.query):
+            if mode in ('stall', 'slow-start') and not (mode == 'slow-start' and '360' in target.query):
                 held.append(route)
                 return
             loads.append(target.hostname)
@@ -142,7 +231,7 @@ def check(browser, width, film):
                 if '/10/' in unquote(target.query):
                     held.append(route)
                     return
-                size = '480' if '/13/' in unquote(target.query) else '720'
+                size = {'13':'480', '14':'360'}.get(unquote(target.query).split('/watch/')[1].split('/')[0], '720')
                 return route.fulfill(json={'page':{'files':[{'quality':size+'p',
                     'url':'https://s1.downet.net/fixture.mp4?q='+size}]}})
             if mode == 'switch' and path == '/catalogue/akwam/title':
@@ -187,6 +276,7 @@ def check(browser, width, film):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
         assert page.evaluate('Object.keys(publishedListings).length') == 6
         check_quality(page)
+        check_alternate_sources(page)
         assert page.evaluate('Object.values(publishedListings).flatMap(Object.values).flat().filter(x=>!PublicDirectory.title(x.source,x.url)).map(x=>x.source)') == []
         # Search, open a season and episode using the stored release index.
         page.locator('#searchInput').fill('House of the Dragon')
@@ -256,8 +346,8 @@ def check(browser, width, film):
         page.wait_for_url(episode)
         assert visits == [episode]
 
-        # The player should navigate once to the *catalogue* URL, even if the
-        # server URL or file is on another domain. All pages are local fixtures.
+        # Failure keeps the viewer in the dialog, with a deliberate exit only
+        # to the validated title. Legacy Wecima links keep the same video ID.
         mode = 'failure'
         for source, url in TITLES.items():
             page.goto('https://' + HOST + '/', wait_until='domcontentloaded')
@@ -267,8 +357,12 @@ def check(browser, width, film):
             expect(page.locator('button.publisher-play')).to_be_visible()
             assert visits == []
             page.locator('button.publisher-play').click()
-            page.wait_for_url(url)
-            assert visits == [url], (source, visits)
+            expect(page.locator('.publisher-failed')).to_be_visible()
+            assert not visits
+            destination = url.replace('mywecima1.homes', 'mywecima1.boats')
+            page.locator('.publisher-source').click()
+            page.wait_for_url(destination)
+            assert visits == [destination], (source, visits)
             assert bool(failed_files) == (source != 'akwam'), (source, failed_files)
             assert len(context.pages) == 1
 
@@ -279,9 +373,9 @@ def check(browser, width, film):
         page.evaluate("item => PublicPlayer.open(item)", item)
         expect(page.locator('a.publisher-source')).to_have_attribute('href', item['url'])
         assert visits == []
-        page.evaluate("item => { void PublicPlayer.open(item, true); }", item)
-        page.wait_for_url(item['url'])
-        assert visits == [item['url']]
+        page.evaluate("item => PublicPlayer.open(item, true)", item)
+        expect(page.locator('.publisher-source')).to_have_attribute('href', item['url'])
+        assert not visits
 
         mode = 'switch'
         page.goto('https://' + HOST + '/', wait_until='domcontentloaded')
@@ -291,7 +385,7 @@ def check(browser, width, film):
         page.evaluate("item => PublicPlayer.open(item, true)", item)
         expect(video).to_be_visible()
         old = video.element_handle()
-        page.get_by_role('button', name='Watch 480p', exact=True).click()
+        page.get_by_role('button', name='Watch 720p', exact=True).click()
         expect(video).to_be_visible()
         old.evaluate("v => v.dispatchEvent(new Event('error'))")
         new = video.element_handle()
@@ -317,8 +411,8 @@ def check(browser, width, film):
         # Stay on this site while a slow file opens. Offer another edition.
         page.clock.install()
         page.evaluate("item => PublicPlayer.open(item, true)", item)
-        expect(video).to_have_attribute('src', re.compile(r'q=720$'))
-        expect(picker.locator('option:checked')).to_have_text('Watch 720p')
+        expect(video).to_have_attribute('src', re.compile(r'q=480$'))
+        expect(picker.locator('option:checked')).to_have_text('Watch 480p')
         page.wait_for_function("!document.querySelector('video').paused")
         page.clock.fast_forward(600)
         fallback = page.locator('.watch-opening button')
@@ -332,7 +426,7 @@ def check(browser, width, film):
         }""")
         page.clock.fast_forward(5000)
         expect(fallback).to_be_visible()
-        expect(fallback).to_have_text('Try 480p')
+        expect(fallback).to_have_text('Try 360p')
         play = page.locator('.watch-ui [data-action=play]')
         play.focus()
         page.keyboard.press('ArrowUp')
@@ -344,8 +438,8 @@ def check(browser, width, film):
             page.keyboard.press('Enter')
         else:
             fallback.click()
-        expect(video).to_have_attribute('src', re.compile(r'q=480$'))
-        expect(picker.locator('option:checked')).to_have_text('Watch 480p')
+        expect(video).to_have_attribute('src', re.compile(r'q=360$'))
+        expect(picker.locator('option:checked')).to_have_text('Watch 360p')
         expect(video).to_have_js_property('videoWidth', 160)
         expect(page.locator('.watch-opening')).to_be_hidden()
 
@@ -359,21 +453,21 @@ def check(browser, width, film):
                 expect(page.locator('.publisher-prompt')).to_be_visible()
             else:
                 expect(video).to_have_attribute('src', re.compile(r'q=720$'))
-            picker.select_option(label='Watch 480p')
-            expect(video).to_have_attribute('src', re.compile(r'q=480$'))
+            picker.select_option(label='Watch 360p')
+            expect(video).to_have_attribute('src', re.compile(r'q=360$'))
             expect(video).to_have_js_property('videoWidth', 160)
             expect(video).to_have_js_property('seeking', False)
             assert video.evaluate("""v => v.paused && v.muted && v.playbackRate === 1.25 &&
                 Math.abs(v.volume - .35) < .01 && Math.abs(v.currentTime - 2.5) < .1"""), label
         page.locator('#closeModal').click()
 
-        # Without intervention, try 480p before 1080p after a slow 720p.
+        # Without intervention, try the next smaller edition after a slow 480p.
         page.evaluate("item => PublicPlayer.open(item, true)", item)
-        expect(video).to_have_attribute('src', re.compile(r'q=720$'))
+        expect(video).to_have_attribute('src', re.compile(r'q=480$'))
         page.wait_for_function("!document.querySelector('video').paused")
         expect(page.locator('.watch-opening')).to_be_visible()
         page.clock.fast_forward(31000)
-        expect(video).to_have_attribute('src', re.compile(r'q=480$'))
+        expect(video).to_have_attribute('src', re.compile(r'q=360$'))
         expect(video).to_have_js_property('videoWidth', 160)
         assert not visits
         page.locator('#closeModal').click()
@@ -407,8 +501,8 @@ def check(browser, width, film):
         assert not visits
         expect(page.locator('.watch-opening')).to_be_visible()
         page.clock.fast_forward(15000)
-        page.wait_for_url(item['url'])
-        assert visits == [item['url']]
+        expect(page.locator('.publisher-failed')).to_be_visible()
+        assert not visits
         for route in held:
             route.abort()
         assert not forbidden, forbidden

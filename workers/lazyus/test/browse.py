@@ -43,6 +43,145 @@ def legacy_page():
     return old
 
 
+def check_cached_search(ctx):
+    page = ctx.new_page()
+    pending = []
+    page.route('**/catalogue/**/search?**', pending.append)
+    try:
+        page.goto(SITE + '?q=Ghost+Soldier', wait_until='domcontentloaded')
+        card = page.locator('#resultsGrid .result-item').filter(has_text='Ghost Soldier')
+        expect(card).to_have_count(1)
+        expect(page.locator('#skeletonGrid')).to_be_hidden()
+        expect(page.locator('#searchStatus')).to_contain_text('1 ')
+        card.click()
+        # Choose a provider even if all of the live searches are still pending.
+        for name in ['Wecima', 'Akwam', 'Shahid4u']:
+            expect(page.locator('.choice .list-item').filter(has_text=name)).to_be_visible()
+        page.locator('#closeModal').click()
+        assert pending
+        for request in pending:
+            request.fulfill(status=503)
+        pending.clear()
+        expect(card).to_have_count(1)
+        expect(card).to_be_focused()
+        assert page.evaluate("""() => PublicDirectory.exactMovies('Ghost Soldier 2026', ['wecima'])
+            .every(x => x.source === 'wecima') && !PublicDirectory.exactMovies('Ghost Soldier 2024', ['akwam']).length""")
+        # The live feed uses encoded slugs but the bundled catalogue can
+        # contain the same URL written in Arabic. Offer that source once.
+        assert page.evaluate("""() => {
+            const item = {source:'akwam', type:'movie', name:'عنوان تجريبي', year:'2025',
+                url:'https://akwam.ss/movie/123/عنوان-تجريبي'};
+            const encoded = new URL(item.url).href;
+            discovery.recentMovies = () => [item, {...item, url:encoded}];
+            const rows = PublicDirectory.exactMovies(item.name, ['akwam']);
+            return rows.length === 1 && rows[0].url === encoded;
+        }""")
+    finally:
+        page.close()
+    print('Known releases remain selectable before live searches finish.')
+
+
+def check_pagination(ctx):
+    page = ctx.new_page()
+    page.add_init_script("Object.defineProperty(navigator, 'hardwareConcurrency', {value:2})")
+    page.goto(SITE + '?view=library', wait_until='domcontentloaded')
+    page.evaluate("""() => {
+        const rows = Array.from({length:24}, (_, i) => ({type:'movie', source:'akwam',
+            name:'Film ' + String(i).padStart(2, '0'), year:String(1990 + i),
+            url:'https://akwam.ss/movie/' + (1000+i) + '/example'}));
+        for (const host of ['mywecima1.homes','mywecima1.lol','mywecima1.lat','mywecima1.boats']) {
+            rows.unshift({source:'wecima', type:'movie', name:'Old bookmark 2025',
+                url:'https://' + host + '/watch.php?vid=old-1'});
+        }
+        localStorage.setItem(state.storageKey, JSON.stringify(rows));
+        readFavorites();
+        updateFavBadge();
+        renderDiscovery();
+    }""")
+    expect(page.locator('#favCountBadge')).to_have_text('25')
+    assert page.evaluate('state.favorites[0].url') == 'https://mywecima1.boats/watch.php?vid=old-1'
+    cards = page.locator('#discover .pick')
+    expect(cards).to_have_count(12)
+    for number in (2, 3):
+        page.locator('#discover .page-next').click()
+        expect(cards.first).to_be_focused()
+        expect(page.locator('#discover .pagination [aria-current=page]')).to_have_text(str(number))
+    expect(cards).to_have_count(1)
+    expect(page.locator('#discover .page-next')).to_be_disabled()
+    page.locator('#discover .fav-toggle').click()
+    expect(page.locator('#discover .pagination [aria-current=page]')).to_have_text('2')
+    expect(cards).to_have_count(12)
+    page.locator('select[name=kind]').select_option('movie')
+    expect(page.locator('#discover .pagination [aria-current=page]')).to_have_text('1')
+    assert page.evaluate("""() => {
+        document.getElementById('favoritesBtn').click();
+        return document.activeElement.id === 'closeDrawer';
+    }""")
+    drawer = page.locator('#favoritesList .drawer-item')
+    expect(drawer).to_have_count(12)
+    drawer.last.focus()
+    page.keyboard.press('ArrowDown')
+    assert page.evaluate("document.activeElement.matches('#favoritesList .pagination button')")
+    page.locator('#favoritesList .page-next').click()
+    expect(drawer.first).to_be_focused()
+    page.locator('#libraryFilter').fill('Film 02')
+    expect(drawer).to_have_count(1)
+    expect(drawer).to_contain_text('Film 02')
+    expect(page.locator('#favoritesList nav')).to_be_hidden()
+    page.keyboard.press('Escape')
+    page.evaluate("""() => {
+        setView('search');
+        state.query = 'Film';
+        state.results = [...state.favorites, {type:'series', source:'akwam',
+            name:'Film series', year:'2025', url:'https://akwam.ss/series/911/example'}];
+        renderResults(state.results);
+    }""")
+    results = page.locator('#resultsGrid .result-item')
+    current = page.locator('#resultsPages [aria-current=page]')
+    expect(results).to_have_count(12)
+    page.locator('#resultsPages .page-next').click()
+    expect(results.first).to_be_focused()
+    expect(current).to_have_text('2')
+    page.locator('#languageBtn').click()
+    expect(current).to_have_text('2')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.locator('#filterSort').select_option('year')
+    expect(current).to_have_text('1')
+    expect(results.first).to_contain_text('Film series')
+    page.locator('#filterType').select_option('movie')
+    expect(results.first).to_contain_text('Film 23')
+    # A different source arrives late while the viewer uses a remote.
+    page.locator('#resultsPages .page-next').focus()
+    page.evaluate("""() => {
+        const row = {type:'movie', name:'Film old', year:'1982', source:'akwam', url:'https://akwam.ss/movie/87/old'};
+        state.results.push(row);
+        renderResults([row]);
+    }""")
+    expect(page.locator('#resultsPages .page-next')).to_be_focused()
+    page.locator('#resultsGrid .fav-toggle').first.focus()
+    page.evaluate("""() => {
+        const row = {...state.favorites[23], source:'sahid4u', url:'https://shahid4u.fans/فيلم-23/'};
+        state.results.push(row);
+        renderResults([row]);
+    }""")
+    expect(results.first).to_be_focused()
+    expect(results.first.locator('.provider-badge')).to_contain_text('+1')
+    results.last.focus()
+    page.evaluate("""() => {
+        const row = {type:'movie', name:'Film new', year:'2026', source:'akwam', url:'https://akwam.ss/movie/98/new'};
+        state.results.push(row);
+        renderResults([row]);
+    }""")
+    expect(current).to_have_text('2')
+    expect(results.first).to_be_focused()
+    expect(results.first).to_contain_text('Film 12')
+    page.locator('#filterType').select_option('series')
+    expect(results).to_have_count(1)
+    expect(page.locator('#resultsPages')).to_be_hidden()
+    page.close()
+    print('Mobile pagination, URL migration, filtering, focus and late arrivals passed.')
+
+
 def check(browser):
     errors, searches, documents = [], [], []
     old = legacy_page()
@@ -198,6 +337,9 @@ def check(browser):
     expect(page.locator('#favCountBadge')).to_have_text('2')
     page.goto(OLD + '?transfer=1')
     assert page.evaluate("JSON.parse(localStorage.getItem('lazyusFavorites'))") == LIST
+    other.close()
+    check_pagination(ctx)
+    check_cached_search(ctx)
     assert not errors, errors
     ctx.close()
     print('Pages browsing, Cairo midnight, RTL, keyboard, filters, downloads, migration and multi-tab library passed.')

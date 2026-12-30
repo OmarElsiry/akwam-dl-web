@@ -1,4 +1,6 @@
 """Wecima-branded catalogues with public PHP search, season tabs and player lists."""
+import json
+from pathlib import Path
 import re
 from urllib.parse import quote_plus, urlsplit
 
@@ -8,14 +10,11 @@ from .provider_links import card_poster, web_link
 from .public_catalogue import CatalogueUnavailable, on_site, page, player_url
 from .release_quality import camera_badge
 
-ORIGINS = ("https://mywecima1.homes", "https://wemycima1.living")
-# Saved titles use the same video IDs at the new catalogue addresses.
-PREVIOUS = {
-    "https://myweciima.cam": ORIGINS[0], "https://mywecima1.cam": ORIGINS[0],
-    "https://wemycima1.cam": ORIGINS[1],
-    "https://myweecima.boats": ORIGINS[0], "https://myweecima.site": ORIGINS[0],
-    "https://wemycimaa.lifestyle": ORIGINS[1], "https://wemycimaa.pics": ORIGINS[1],
-}
+# Each catalogue has its own video IDs. Only the first host of each row
+# receives requests. All subsequent names are aliases for existing bookmarks.
+HOSTS = json.loads(Path(__file__).with_name('wecima_hosts.json').read_text())
+ORIGINS = tuple('https://' + hosts[0] for hosts in HOSTS)
+PREVIOUS = {'https://' + old: 'https://' + current for current, *aliases in HOSTS for old in aliases}
 TABS = {"new": "newvideos", "movies": "movies", "series": "all-series",
         "episodes": "episodes", "trends": "topvideos"}
 CATEGORIES = {

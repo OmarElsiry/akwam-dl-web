@@ -124,11 +124,14 @@ const PublicPlayer = (() => {
             if (/^(?:https:)?\/\//.test(src)) push(data.servers, src, item.url);
         }
         if (source === 'akwam') {
+            const film = new URL(item.url).pathname.match(/^\/movie\/(\d+)\b/);
             for (const a of root.querySelectorAll('a[href]:not(.link-torrent)')) {
                 const href = url(a.getAttribute('href'), item.url);
                 if (!href) continue;
                 const u = new URL(href);
                 if (!/^(?:ak\.sv|akwam\.(?:ss|it|to))$/.test(u.hostname)) continue;
+                if (film && /^\/(?:watch|download)\//.test(u.pathname) &&
+                    u.pathname.split('/')[3] !== film[1]) continue;
                 const panel = a.closest('[id^="tab-"]');
                 const tab = panel && [...root.querySelectorAll('a[href^="#tab-"]')].find(t => t.getAttribute('href') === '#' + panel.id);
                 const quality = clean(tab?.textContent || a.dataset.quality || a.textContent).match(/(?:\d{3,4}\s*p|4k)\b/i)?.[0] || '';
@@ -140,9 +143,12 @@ const PublicPlayer = (() => {
             }
         }
         for (const node of root.querySelectorAll('.List--Download--Wecima--Single a[href], .downloadlist a[href], a[href*="downloads.php?vid="], .download-links a[href], .cinema-download a[href]')) {
-            const href = url(node.getAttribute('href'), item.url);
+            let href = url(node.getAttribute('href'), item.url);
             if (!href || node.getAttribute('href').startsWith('#')) continue;
-            if (new URL(href).pathname === '/downloads.php' && href !== item.url.replace('/watch.php?', '/downloads.php?')) continue;
+            if (new URL(href).pathname === '/downloads.php') {
+                if (title(source, href.replace('/downloads.php?', '/watch.php?')) !== item.url) continue;
+                href = item.url.replace('/watch.php?', '/downloads.php?');
+            }
             const name = clean(node.textContent);
             push(data.downloads, href, item.url, name || tr('Download page','صفحة التحميل'));
             if (PublicMedia.direct(href)) push(data.servers, href, item.url,
@@ -153,17 +159,33 @@ const PublicPlayer = (() => {
                 push(data.servers, link.url, item.url, link.name.replace('Download', 'Watch'));
         }
     }
+    // The live catalogue can return the same expired player as the release
+    // index. A successful title request alone does not make an HLS choice usable.
+    async function checkMoviePlaylists(item, data, signal) {
+        if (item.type !== 'movie' || item.source !== 'egydead' || !signal) return data;
+        const available = [];
+        for (const server of data.servers) {
+            const check = PublicMedia.edition(server.url) === 'egydead' ||
+                (PublicMedia.cdn(server.url) && PublicMedia.playlist(server.url));
+            if (!check || await PublicMedia.canOpenPlaylist(server, signal)) available.push(server);
+            else data.unavailable = true;
+        }
+        data.servers = available;
+        return data;
+    }
     async function detail(item, signal) {
         const value = title(item.source, item.url);
         if (!value) throw new Error('Unknown catalogue address');
-        const existing = (await index()).find(row => row.source === item.source &&
+        const existing = ['egydead', 'faselhd'].includes(item.source) && (await index()).find(row => row.source === item.source &&
             (value === row.url || value.startsWith(row.url.replace(/\/$/, '') + '/season/') ||
              value.startsWith(row.url.replace(/\/$/, '') + '/season-')));
         if (existing && new URL(value).hostname === 'www.faselhd.si') return fromIndex(item, existing);
+        if (signal?.aborted) throw signal.reason;
+        item = {...item, url:value};
         const call = action => request(item.source, action, {url:value}, signal);
         try {
             const {page} = await call('title');
-            if (item.source === 'egydead') return egydead(item, page);
+            if (item.source === 'egydead') return checkMoviePlaylists(item, egydead(item, page), signal);
             const data = empty();
             readLinks(item, page, data);
             if (!data.servers.length && (item.type !== 'series' || (!data.seasons.length && !data.episodes.length)) &&
@@ -173,12 +195,14 @@ const PublicPlayer = (() => {
             }
             // Put an embeddable mirror first when the site also publishes
             // servers that require a separate window.
-            const rank = entry => PublicMedia.direct(entry.url) ? (Downloads.resolution(entry.name) === '720p' ? -2 : -1) :
+            const rank = entry => PublicMedia.direct(entry.url) ? -1 :
                 needsHostPage(entry.url) ? 2 : new URL(entry.url).hostname === 'hgcloud.to' ? 0 : 1;
             data.servers.sort((a,b) => rank(a) - rank(b));
             return data;
         } catch (error) {
-            if (existing && error.status !== 410 && !signal?.aborted) return fromIndex(item, existing);
+            if (existing && error.status !== 410 && !signal?.aborted) {
+                return checkMoviePlaylists(item, fromIndex(item, existing), signal);
+            }
             throw error;
         }
     }
@@ -208,28 +232,193 @@ const PublicPlayer = (() => {
         panel = null;
     }
 
-    function alternativeMovie(item, signal) {
-        if (item.type !== 'movie' || item.source === 'akwam' || !/^(19|20)\d{2}$/.test(titleMeta(item).year)) return null;
-        let pendingMatch;
-        return () => pendingMatch ||= (async () => {
-            const controller = new AbortController();
-            const stop = () => controller.abort();
-            signal.addEventListener('abort', stop, {once:true});
-            const timer = setTimeout(stop, 11500);
-            try {
-                for (const provider of ['akwam', 'sahid4u']) {
-                    if (signal.aborted || controller.signal.aborted) break;
-                    const match = await PublicDirectory.matchingMovie(item, provider, controller.signal).catch(() => null);
-                    if (!match || controller.signal.aborted) continue;
-                    const data = await detail(match, controller.signal).catch(() => null);
-                    if (data?.servers.length && !data.locked && PublicMedia.available(data)) return {item:match, data};
+    const directServer = entry => PublicMedia.direct(entry.url) || !!PublicMedia.edition(entry.url);
+    function editionsFor(data) {
+        const rows = data.servers.flatMap((entry, value) => {
+            const label = directServer(entry) && Downloads.resolution(entry.name);
+            return label ? [{label, value, height:parseInt(label, 10)}] : [];
+        });
+        for (const row of rows) {
+            const same = rows.filter(other => other.height === row.height);
+            if (same.length < 2) continue;
+            const address = data.servers[row.value].url.replace('/watch/', '/download/');
+            const size = data.downloads.find(file => file.url === address)?.size;
+            row.label += ' · ' + (size || same.indexOf(row) + 1);
+        }
+        return rows;
+    }
+    const preferMedium = (a, b) => a.height <= 480 && b.height <= 480 ? b.height - a.height : a.height - b.height;
+
+    function addEditions(row, name, options, choose) {
+        for (const {value,label,height} of options) {
+            const button = element('button', 'movie-quality');
+            if (height === 480) button.classList.add('medium-edition');
+            button.innerHTML = icon('play');
+            button.append(element('bdi','',label));
+            button.setAttribute('aria-label', name + ' · ' + label);
+            button.onclick = () => choose(value);
+            row.append(button);
+        }
+    }
+
+    // In grouped search results the matching title URLs are already known.
+    // Only request metadata from the two catalogues with labelled editions.
+    function groupEditions(items, rows, back) {
+        const controls = panel = new AbortController();
+        const known = new Map();
+        for (const provider of ['akwam','sahid4u']) {
+            const i = items.findIndex(item => item.source === provider && item.type === 'movie' &&
+                !item.catalogue_only && isDiscoveryPick(item) && title(provider, item.url));
+            if (i < 0) continue;
+            const item = items[i], row = rows[i];
+            const signal = controls.signal;
+            const timeout = setTimeout(() => controls.abort(), 9500);
+            detail(item, signal).then(data => {
+                if (signal.aborted || !row.isConnected || data.seasons.length || data.episodes.length || data.locked) return;
+                const options = editionsFor(data).sort(preferMedium);
+                if (!options.length) return;
+                known.set(provider, {item, data});
+                const buttons = element('div', 'choice-editions');
+                const open = row.querySelector('.list-item');
+                const name = sourceLabels[provider];
+                row.classList.add('has-editions');
+                open.querySelector('span').textContent = name;
+                open.onclick = () => {
+                    state.modalHistory = [back];
+                    render(item, data, false, {known});
+                };
+                addEditions(buttons, name, options, value => {
+                    state.modalHistory = [back];
+                    render(item, data, true, {selected:value, known});
+                });
+                open.after(buttons);
+            }).catch(() => { /* The normal title button remains available. */ })
+                .finally(() => clearTimeout(timeout));
+        }
+    }
+
+    // Inspect catalogue metadata only. Never load an iframe or a video until
+    // the viewer picks it. One slow publisher cannot block the other rows.
+    function movieSources(item, signal, choose, known) {
+        if (item.type !== 'movie' || !/^(19|20)\d{2}$/.test(titleMeta(item).year)) return null;
+        const providers = ['akwam','sahid4u','egydead','faselhd','wecima','royaldrama'].filter(s => s !== item.source);
+        const panel = element('details', 'downloads-section movie-sources');
+        const summary = element('summary', '');
+        summary.innerHTML = icon('play') + tr('Other sources & quality','مصادر وجودات تانية') + icon('next');
+        const list = element('div', 'movie-source-list');
+        const status = element('p', 'publisher-note');
+        status.setAttribute('role', 'status');
+        const retry = element('button','btn-secondary btn-sm',tr('Check again','إعادة الفحص'));
+        retry.hidden = true;
+        panel.append(summary, list, status, retry);
+        let lookup, complete;
+        const waiting = new Set();
+        const notify = () => { for (const wake of waiting) wake(); };
+        function display(match) {
+            const {item:other, data} = match;
+            const name = sourceLabels[other.source];
+            const row = element('div', 'movie-source');
+            row.dataset.source = other.source;
+            const order = providers.indexOf(other.source);
+            row.append(element('strong', '', name));
+            const options = editionsFor(data).sort(preferMedium);
+            if (!options.length) {
+                const direct = data.servers.findIndex(directServer);
+                const value = direct >= 0 ? direct : data.servers.findIndex(s => !needsHostPage(s.url));
+                if (value < 0) {
+                    const href = title(other.source, other.url);
+                    if (!href) return;
+                    const label = data.locked ? tr('Verification required','يتطلب تأكيد') :
+                        data.unavailable ? tr('Source page only','صفحة المصدر فقط') : tr('Open source','فتح المصدر');
+                    row.append(external(label, href));
+                } else {
+                    const href = data.servers[value].url;
+                    const label = direct < 0 ? tr('Embedded player','مشغّل خارجي') :
+                        PublicMedia.playlist(href) || PublicMedia.edition(href) === 'egydead' ? 'HLS' : tr('Play','تشغيل');
+                    options.push({value, label});
                 }
-                return null;
-            } finally {
-                clearTimeout(timer);
-                signal.removeEventListener('abort', stop);
             }
-        })();
+            addEditions(row, name, options, value => choose(match, value));
+            list.insertBefore(row, [...list.children].find(child => providers.indexOf(child.dataset.source) > order) || null);
+        }
+        function check() {
+            if (lookup || signal.aborted) return lookup;
+            status.textContent = tr('Checking the same film and year…','بنراجع نفس الفيلم وسنة الإصدار…');
+            retry.hidden = true;
+            const queue = providers.slice();
+            complete = false;
+            let missed = false;
+            async function probe() {
+                while (queue.length && !signal.aborted) {
+                    const provider = queue.shift();
+                    const controller = new AbortController();
+                    const stop = () => controller.abort();
+                    signal.addEventListener('abort', stop, {once:true});
+                    const timer = setTimeout(stop, 9500);
+                    try {
+                        let match = known.get(provider);
+                        if (!match) {
+                            const other = await PublicDirectory.matchingMovie(item, provider, controller.signal);
+                            if (!other || controller.signal.aborted) continue;
+                            const data = await detail(other, controller.signal).catch(() => {
+                                missed = true;
+                                return empty();
+                            });
+                            if (signal.aborted || data.episodes.length || data.seasons.length) continue;
+                            match = {item:other, data};
+                            if (data.servers.length && !data.locked) known.set(provider, match);
+                        }
+                        display(match);
+                        notify();
+                    } catch { missed = true; }
+                    finally {
+                        clearTimeout(timer);
+                        signal.removeEventListener('abort', stop);
+                    }
+                }
+            }
+            lookup = Promise.all([probe(), probe()]).then(() => {
+                complete = true;
+                notify();
+                if (signal.aborted) return;
+                status.textContent = list.childElementCount ? '' : missed
+                    ? tr('Some sources did not respond. Try again or search by title.','بعض المصادر مردّتش. جرّب تاني أو ابحث بالاسم.')
+                    : tr('No other matching release found.','ملقيناش نسخة تانية مطابقة.');
+                retry.hidden = !!list.querySelector('button') && !missed;
+            });
+            return lookup;
+        }
+        // A published player may have no downloadable files. Keep checking
+        // newly available sources, but never outlive the download request.
+        async function downloads(timeout) {
+            check();
+            const tried = new Set();
+            while (!timeout.aborted) {
+                const provider = providers.find(p => !tried.has(p) && known.has(p) && PublicMedia.available(known.get(p).data));
+                if (provider) {
+                    tried.add(provider);
+                    const files = await PublicSave.choices(known.get(provider).data, timeout).catch(() => []);
+                    if (files.length) return {provider, files};
+                } else if (complete) return;
+                else await new Promise(resolve => {
+                    const wake = () => {
+                        waiting.delete(wake);
+                        timeout.removeEventListener('abort', wake);
+                        resolve();
+                    };
+                    waiting.add(wake);
+                    timeout.addEventListener('abort', wake, {once:true});
+                });
+            }
+        }
+        retry.onclick = () => {
+            lookup = null;
+            list.replaceChildren();
+            summary.focus();
+            check();
+        };
+        panel.ontoggle = () => { if (panel.open) check(); };
+        return {panel, downloads, reveal() { panel.open = true; check(); }};
     }
 
     function downloadPanel(container, item, data, signal, alternate) {
@@ -282,10 +471,10 @@ const PublicPlayer = (() => {
                 let via = '';
                 if (!files.length && alternate && !timeout.signal.aborted) {
                     status.textContent = tr('Checking other sources for the same film and year…','نبحث في باقي المصادر عن نفس الفيلم وسنة الإصدار…');
-                    const other = await alternate();
+                    const other = await alternate(timeout.signal);
                     if (other && !timeout.signal.aborted) {
-                        files = await PublicSave.choices(other.data, timeout.signal);
-                        via = sourceLabels[other.item.source] + ' · ';
+                        files = other.files;
+                        via = sourceLabels[other.provider] + ' · ';
                     }
                 }
                 if (signal.aborted) return;
@@ -335,20 +524,23 @@ const PublicPlayer = (() => {
             }
         };
     }
-    function render(item, data, playNow = false, originalMovie = null) {
+    function render(item, data, playNow = false, {selected, known = new Map(), position = null, expanded = false} = {}) {
         state.activeItem = item;
-        openModal(item.name, !!state.modalHistory.length, !!data.servers.length);
+        const embeddedMovie = item.type === 'movie' && data.servers.length && !data.servers.some(directServer);
+        openModal(item.name, !!state.modalHistory.length, !!data.servers.length && !embeddedMovie);
         const container = dom.modalList;
         const controls = panel = new AbortController();
         const actions = element('div', 'publisher-actions');
         const publisher = sourceLabels[item.source];
         const rows = data.seasons.length ? data.seasons : data.episodes;
-        const alternate = !rows.length && !data.locked && !originalMovie && alternativeMovie(item, controls.signal);
-        if (originalMovie) container.append(element('p', 'publisher-note', tr('Direct playback via ','تشغيل مباشر من ') + publisher));
+        filmRatings.add(container, item, 'detail');
+        const alternatives = !rows.length && movieSources(item, controls.signal, useMatch, known);
+        if (alternatives && data.servers.length && !data.locked) known.set(item.source, {item, data});
+        if (selected !== undefined && playNow) container.append(element('p', 'publisher-note', tr('Playing via ','التشغيل من ') + publisher));
         // Navigation is always to the selected catalogue title, never to an
         // arbitrary embed, a file URL or the original application's relay.
         const href = title(item.source, item.url);
-        const source = element('a', (data.servers.length ? 'btn-secondary' : 'btn-primary') + ' btn-sm publisher-source', tr('Open ','فتح ') + publisher);
+        const source = element('a', 'btn-secondary btn-sm publisher-source', tr('Open ','فتح ') + publisher);
         let playFirst;
         if (href) {
             source.href = href;
@@ -356,27 +548,23 @@ const PublicPlayer = (() => {
             source.onclick = cancel;
             actions.append(source);
         }
-        function useMatch(match) {
+        let resume = position, activeIndex = selected;
+        function useMatch(match, value) {
             if (controls.signal.aborted || !match) return;
-            state.modalHistory.push(() => render(item, data));
-            render(match.item, match.data, true, item);
-        }
-        if (alternate && !data.servers.some(server => PublicMedia.direct(server.url))) {
-            const button = element('button', 'btn-primary btn-sm publisher-direct', tr('Play direct','تشغيل مباشر'));
-            button.onclick = async () => {
-                button.disabled = true;
-                button.textContent = tr('Checking direct files…','جارٍ فحص ملفات التشغيل المباشر…');
-                const current = pending;
-                const match = await alternate();
-                if (controls.signal.aborted) return;
-                button.disabled = !match;
-                button.textContent = match ? tr('Play via ','تشغيل من ') + sourceLabels[match.item.source] : tr('No matching direct file','لا يوجد ملف مباشر مطابق');
-                if (current === pending) useMatch(match);
-            };
-            actions.prepend(button);
+            const video = container.querySelector('video');
+            if (video?.readyState && !video.ended) resume = {time:video.currentTime, rate:video.playbackRate,
+                muted:video.muted, volume:video.volume, fit:video.style.objectFit, paused:video.paused, duration:video.duration};
+            state.modalHistory.push((time, duration) => {
+                const previous = time > 0 && Math.abs(duration - resume?.duration) <= 2 ? {...resume, time} : resume;
+                render(item, data, false, {selected:activeIndex, known, position:previous, expanded:true});
+            });
+            render(match.item, match.data, true, {selected:value, known, position:resume && {...resume, crossSource:true}});
         }
         if (data.servers.length) {
             const stage = element('div', 'publisher-video');
+            // An idle third-party player has no preview. Leave room for
+            // the direct editions and expand the stage only on demand.
+            if (embeddedMovie) stage.classList.add('publisher-compact');
             const picker = element('div', 'publisher-actions');
             const selector = data.servers.length > 4 ? element('select', 'publisher-quality') : null;
             if (selector) {
@@ -388,40 +576,21 @@ const PublicPlayer = (() => {
             const version = modalVersion;
             // Only video editions can be selected from inside our player. A
             // publisher embed stays in the separate list of servers.
-            const editions = data.servers.flatMap((entry, value) => {
-                if (!PublicMedia.direct(entry.url) && !PublicMedia.edition(entry.url)) return [];
-                const label = Downloads.resolution(entry.name);
-                if (!label) return [];
-                return [{label, value, height:parseInt(label, 10)}];
-            });
-            // Akwam often lists the largest download first. Start with the
-            // moderate edition without reordering any explicit server choices.
-            const preferred = navigator.connection?.saveData ? 480 : 720;
-            const ranked = [...editions].sort((a, b) => {
-                if (a.height <= preferred && b.height <= preferred) return b.height - a.height;
-                return a.height - b.height;
-            });
-            const initial = item.source === 'akwam' ? ranked[0]?.value ?? 0 : 0;
+            const editions = editionsFor(data);
+            const ranked = [...editions].sort(preferMedium);
+            const initial = selected ?? ranked[0]?.value ?? 0;
             const first = data.servers[initial];
             const original = external(tr('Open player','فتح المشغّل'), first.url);
             const backdrop = featuredMatch(item)?.backdrop;
             const poster = backdrop && packagedArtwork[backdrop];
-            for (const row of editions) {
-                const repeated = editions.filter(other => other.label === row.label);
-                if (repeated.length > 1) repeated.forEach((edition, i) => {
-                    const address = data.servers[edition.value].url.replace('/watch/', '/download/');
-                    const size = data.downloads.find(file => file.url === address)?.size;
-                    edition.label += ' · ' + (size || i + 1);
-                });
-            }
             // A second change can arrive during a catalogue request or before
             // the replacement file has metadata. Keep the last usable time.
-            let resume = null;
             function capture(video, manual) {
                 if (!video) return;
                 const time = video.readyState || video.currentTime ? video.currentTime : resume?.time || 0;
                 const paused = manual ? video.paused : !video.readyState && resume?.paused;
                 resume = {time:video.ended ? 0 : time, rate:video.playbackRate, volume:video.volume,
+                    duration:video.readyState ? video.duration : resume?.duration, crossSource:!video.readyState && resume?.crossSource,
                     muted:video.muted, paused:paused && !video.ended, fit:video.style.objectFit};
             }
             function resetStage() {
@@ -431,6 +600,12 @@ const PublicPlayer = (() => {
             }
             source.onclick = resetStage;
             function start(i, tried = new Set()) {
+                stage.classList.remove('publisher-compact');
+                if (embeddedMovie) {
+                    dom.mainModal.classList.add('modal-wide');
+                    dom.modalExpandBtn.style.display = 'inline-flex';
+                }
+                activeIndex = i;
                 capture(stage.querySelector('video'), !tried.size);
                 stopPlayer();
                 tried.add(i);
@@ -438,20 +613,24 @@ const PublicPlayer = (() => {
                 const alternative = ranked.find(row => !tried.has(row.value));
                 const controller = pending = new AbortController();
                 const current = () => version === modalVersion && pending === controller && !controller.signal.aborted && stage.isConnected;
-                const failed = async () => {
+                const failed = () => {
                     if (!current()) return;
                     const next = alternative?.value ??
                         data.servers.findIndex((server, n) => !tried.has(n) &&
                             (!needsHostPage(server.url) || PublicMedia.edition(server.url)));
                     if (next !== -1 && tried.size < 4) return start(next, tried);
-                    if (alternate) {
-                        stage.replaceChildren(element('p','publisher-note',tr('Checking another source for this film…','جارٍ البحث عن الفيلم في مصدر آخر…')));
-                        const match = await alternate();
-                        if (!current()) return;
-                        if (match) return useMatch(match);
-                    }
-                    if (originalMovie) source.href = title(originalMovie.source, originalMovie.url) || href;
-                    if (href) source.click();
+                    stopPlayer();
+                    known.delete(item.source);
+                    const error = element('div','publisher-prompt publisher-failed');
+                    const message = element('p', 'publisher-note', tr('This source could not play the video.','تعذّر تشغيل الفيديو من المصدر ده.'));
+                    message.setAttribute('role', 'status');
+                    const retry = element('button','btn-secondary btn-sm',tr('Try again','حاول تاني'));
+                    retry.onclick = () => start(i);
+                    error.append(message, retry);
+                    stage.classList.add('publisher-compact');
+                    stage.replaceChildren(error);
+                    original.hidden = true;
+                    if (alternatives) alternatives.reveal();
                 };
                 source.textContent = tr('Open ','فتح ') + publisher;
                 original.href = entry.url;
@@ -516,18 +695,27 @@ const PublicPlayer = (() => {
             });
             if (selector) selector.selectedIndex = initial;
             if (data.servers.length > 1) container.append(picker);
-            const play = element('button', 'btn-primary publisher-play',
+            const play = element('button', (embeddedMovie ? 'btn-secondary' : 'btn-primary') + ' publisher-play',
                 item.source === 'akwam' ? first.name.replace(/^Watch /, tr('Watch ','شاهد ')) : PublicMedia.direct(first.url) ?
-                    tr('Play ','تشغيل ') + (Downloads.resolution(first.name) || tr('video','الفيديو')) : tr('Play on ','تشغيل على ') + first.name);
-            playFirst = () => start(initial);
+                    tr('Play ','تشغيل ') + (Downloads.resolution(first.name) || tr('video','الفيديو')) :
+                    embeddedMovie ? tr('Play via ','تشغيل من ') + publisher : tr('Play on ','تشغيل على ') + first.name);
+            playFirst = () => {
+                if (resume && !playNow) resume.paused = false;
+                start(initial);
+            };
             play.onclick = playFirst;
             stage.append(play);
             container.append(stage);
             actions.append(original);
             if (needsHostPage(first.url)) play.textContent = tr('Watch on ','شاهد على ') + publisher;
+            if (embeddedMovie) play.insertAdjacentHTML('afterbegin', icon('play'));
         }
         if (data.servers.length && rows.length) container.append(actions);
-        if (!rows.length || data.servers.length) downloadPanel(container, item, data, controls.signal, alternate);
+        if (alternatives) {
+            container.append(alternatives.panel);
+            if (expanded || !data.servers.some(directServer)) alternatives.reveal();
+        }
+        if (!rows.length || data.servers.length) downloadPanel(container, item, data, controls.signal, !data.locked && alternatives?.downloads);
         if (!data.seasons.length && data.episodes.length && ['akwam','egydead','sahid4u'].includes(item.source)) {
             Downloads.seasonButton(item.source, data.episodes, () => render(item, data), null, item.name, container, PublicSave.season);
         }
@@ -545,20 +733,18 @@ const PublicPlayer = (() => {
             appendEpisodeFilter(container, buttons);
             container.append(...buttons);
         }
-        if (data.servers.length && !rows.length) {
+        if (!rows.length) {
             const more = otherSourcesButton(item);
             more.className = 'btn-secondary btn-sm';
             actions.append(more);
         }
         if (!rows.length && !data.servers.length) {
             const text = data.locked ? tr('This title requires verification on ','هذا العمل يحتاج لتأكيد على ') + publisher + '.' :
-                tr('Visit ','افتح ') + publisher + tr(' for its available playback and download options.',' لخيارات المشاهدة والتحميل المتاحة.');
+                tr('Playback is unavailable on ','التشغيل مش متاح حاليًا على ') + publisher + '.';
             container.prepend(element('p', 'publisher-note', text));
-            actions.append(otherSourcesButton(item));
         }
         if (!actions.isConnected) container.append(actions);
         if (playNow && playFirst) playFirst();
-        else if (playNow && href && !rows.length) source.click();
     }
     async function open(item, playNow = false) {
         state.activeItem = item;
@@ -574,9 +760,9 @@ const PublicPlayer = (() => {
         const timer = setTimeout(() => version.abort(), 11500);
         const data = await detail({...item, url:safe}, version.signal).catch(() => empty());
         clearTimeout(timer);
-        if (version === pending && current === modalVersion) render(item, data, playNow);
+        if (version === pending && current === modalVersion) render({...item, url:safe}, data, playNow);
     }
-    return {open, detail, cancel};
+    return {open, detail, groupEditions, cancel};
 })();
 
 document.querySelectorAll('button[data-copy]').forEach(button => {

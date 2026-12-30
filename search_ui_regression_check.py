@@ -344,7 +344,7 @@ def run():
         field.fill('partial')
         field.press('Enter')
         expect(cards).to_have_count(6)
-        expect(page.locator('#searchStatus a')).to_have_attribute('href', 'https://mywecima1.homes/search.php?keywords=partial')
+        expect(page.locator('#searchStatus a')).to_have_attribute('href', 'https://mywecima1.boats/search.php?keywords=partial')
         page.locator('#sourceToggle').click()
         page.locator('#providerEgydead').click()
         field.fill('slow')
@@ -610,6 +610,9 @@ def run():
         with page.expect_request('**/api/akwam-stream?*'):
             watch.click()
         assert featured_requests == ['search'], 'A remake from a different year must be ignored'
+        expect(page.locator('#modalTitle')).to_contain_text('480p')
+        page.get_by_role('button', name='Change quality').click()
+        page.locator('.quality-play').filter(has_text='720p').click()
         expect(page.locator('#modalTitle')).to_contain_text('720p')
         smaller = page.get_by_role('button', name='Switch to 480p')
         expect(smaller).to_be_hidden()
@@ -645,7 +648,7 @@ def run():
             with page.expect_request('**/api/akwam-stream?*'):
                 watch.click()
             assert featured_requests == ['search', 'watch'] + (['resolve'] if featured_mode == 'error' else [])
-            expect(page.locator('#modalTitle')).to_have_text('Dune: Part Two · 720p')
+            expect(page.locator('#modalTitle')).to_have_text('Dune: Part Two · 480p')
             page.keyboard.press('Escape')
         featured_mode = 'stuck'
         with page.expect_request('**/api/stuck.mp4'):
@@ -655,7 +658,7 @@ def run():
         page.locator('video').dispatch_event('progress')
         with page.expect_request('**/api/akwam-stream?*'):
             page.clock.fast_forward(4100)
-        expect(page.locator('#modalTitle')).to_have_text('Dune: Part Two · 720p')
+        expect(page.locator('#modalTitle')).to_have_text('Dune: Part Two · 480p')
         page.get_by_role('button', name='Change quality').click()
         expect(page.locator('#modalBackBtn')).to_be_hidden()
         page.keyboard.press('Escape')
@@ -676,6 +679,8 @@ def run():
         featured_mode = 'broken-mp4'
         featured_results = []
         watch.click()
+        page.get_by_role('button', name='Change quality').click()
+        page.locator('.quality-play').filter(has_text='720p').click()
         expect(smaller).to_be_visible(timeout=3500)
         page.keyboard.press('Escape')
         featured_mode = 'no-qualities'
