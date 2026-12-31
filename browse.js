@@ -2,7 +2,7 @@ function movieKey(name) {
     return name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-// Compact, read-only scores. One shared local index, no per-title lookups.
+// Look up missing scores for the exact title as cards appear.
 const filmRatings = (() => {
     const key = (type, year, name) => [type, year, SearchTitles.fold(name)].join('|');
     const ids = new Map();
@@ -41,19 +41,57 @@ const filmRatings = (() => {
         finally { loading = null; retryAt = Date.now() + 60000; }
     }
 
+    const pending = new Map();
+    let active = 0;
+    const queue = [];
+    async function lookup(type, year, name, k) {
+        if (pending.has(k)) return pending.get(k);
+        const task = new Promise(resolve => {
+            queue.push(async () => {
+                try {
+                    const url = `https://v3-cinemeta.strem.io/catalog/${type}/top/search=${encodeURIComponent(name)}.json`;
+                    const response = await fetch(url, {credentials:'omit', signal:AbortSignal.timeout(8000)});
+                    if (response.ok) {
+                        const data = await response.json();
+                        const matches = (data.metas || []).filter(item => item.type === type &&
+                            /^tt\d{7,10}$/.test(item.id || '') &&
+                            (!year || String(item.releaseInfo || '').slice(0,4) === String(year)) &&
+                            SearchTitles.fold(item.name || '') === SearchTitles.fold(name));
+                        if (matches.length === 1 && (!ids.has(k) || ids.get(k) === matches[0].id)) {
+                            const detail = await fetch(`https://v3-cinemeta.strem.io/meta/${type}/${matches[0].id}.json`, {credentials:'omit', signal:AbortSignal.timeout(8000)});
+                            if (detail.ok) {
+                                const meta = (await detail.json()).meta;
+                                const score = Number(meta?.imdbRating);
+                                if (meta?.id === matches[0].id && score >= 1 && score <= 10)
+                                    ratings.set(k, {id:meta.id, score:score.toFixed(1), date:new Date().toISOString().slice(0,10)});
+                            }
+                        }
+                    }
+                } catch { /* Optional rating service is unavailable. */ }
+                finally { active--; resolve(); drain(); }
+            });
+            drain();
+        });
+        pending.set(k, task);
+        return task;
+    }
+    function drain() {
+        while (active < 3 && queue.length) { active++; queue.shift()(); }
+    }
+
     // A result may gain a year, or split into two remakes while its sheet is
     // open. The marker keeps delayed responses tied to the right render.
     const slots = new WeakMap();
     function add(root, item, mode) {
-        const {name, premiere} = SearchTitles.parsed(item);
-        const k = key(item.type, premiere, item.ratingTitle || name);
+        const {name, premiere, type} = SearchTitles.parsed(item);
+        const k = key(type, premiere, item.ratingTitle || name);
         const prior = slots.get(root);
         if (prior?.key === k && prior.node.parentNode === root) return;
         prior?.node.remove();
-        if (!['movie','series'].includes(item.type) || !premiere) return;
+        if (!['movie','series'].includes(type) || !name) return;
         if (!seeded) seed();
         const known = ratings.has(k);
-        if (!known && (ready || Date.now() < retryAt)) return;
+
         const slot = {key:k, node:document.createComment('rating')};
         slots.set(root, slot);
         root.prepend(slot.node);
@@ -75,7 +113,7 @@ const filmRatings = (() => {
             slot.node = badge;
         }
         if (known) showScore();
-        else (loading ||= load()).then(showScore);
+        else (loading ||= load()).then(() => ratings.has(k) ? null : lookup(type, premiere, item.ratingTitle || name, k)).then(showScore);
     }
     return {add};
 })();

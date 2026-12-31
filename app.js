@@ -2517,7 +2517,7 @@ function titleCard(item, kind, index = 0) {
         // Keep “Open <title> <year>” first for screen readers and voice
         // commands, even when a score arrives after the initial render.
         open.append(action, info, cover);
-        if (kind === 'pick') filmRatings.add(cover, item, 'card');
+        filmRatings.add(cover, item, 'card');
     }
     open.onclick = () => {
         if (kind === 'drawer-item') closeDrawer();

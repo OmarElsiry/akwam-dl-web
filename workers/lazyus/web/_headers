@@ -2,7 +2,7 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; frame-src 'self' https:; media-src https: blob:; connect-src 'self' https://*.downet.net https://*.dl365s.com https://*.egybestvid.com https://mycima-my.com https://ednlink.cddn.space; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; frame-src 'self' https:; media-src https: blob:; connect-src 'self' https://v3-cinemeta.strem.io https://*.downet.net https://*.dl365s.com https://*.egybestvid.com https://mycima-my.com https://ednlink.cddn.space; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'
 /save-worker.js
   Cache-Control: no-cache
 /releases.json
